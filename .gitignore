@@ -1,0 +1,5 @@
+/build/
+*.d2s
+*.d2i
+*.d2x
+*.bak
