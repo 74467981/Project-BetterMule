@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "items.hpp"
+
 #include <bit>
 #include <cstdint>
 #include <filesystem>
@@ -50,7 +52,30 @@ std::vector<std::uint8_t> readSave(const fs::path& path)
     return bytes;
 }
 
-void inspectCharacter(Bytes bytes)
+void printItems(const bettermule::ItemList& list)
+{
+    if (list.stoppedAt == "unsupported_save_version" && list.declaredCount == 0) {
+        std::cout << "items stopped=" << list.stoppedAt << '\n';
+        return;
+    }
+
+    std::cout << "items declared=" << list.declaredCount
+              << " decoded=" << list.compactItems.size();
+    if (!list.stoppedAt.empty()) {
+        std::cout << " stopped=" << list.stoppedAt;
+    }
+    std::cout << '\n';
+    for (const auto& item : list.compactItems) {
+        std::cout << "  item code=" << item.code << " mode=" << item.mode
+                  << " page_id=" << item.page << " x=" << item.x << " y=" << item.y;
+        if (item.stackSize) {
+            std::cout << " stack=" << *item.stackSize;
+        }
+        std::cout << '\n';
+    }
+}
+
+void inspectCharacter(Bytes bytes, bool showItems)
 {
     if (bytes.size() < characterHeaderSize) {
         throw std::runtime_error("Truncated character header");
@@ -71,8 +96,12 @@ void inspectCharacter(Bytes bytes)
         throw std::runtime_error("Character checksum mismatch");
     }
 
-    std::cout << "character version=" << readLittleEndian(bytes.subspan(4, 4))
-              << " bytes=" << bytes.size() << " checksum=valid\n";
+    const auto version = readLittleEndian(bytes.subspan(4, 4));
+    std::cout << "character version=" << version << " bytes=" << bytes.size()
+              << " checksum=valid\n";
+    if (showItems) {
+        printItems(bettermule::readCharacterItems(bytes, version));
+    }
 }
 
 std::string_view tabTypeName(std::uint8_t type)
@@ -89,7 +118,7 @@ std::string_view tabTypeName(std::uint8_t type)
     }
 }
 
-void inspectSharedStash(Bytes bytes)
+void inspectSharedStash(Bytes bytes, bool showItems)
 {
     std::size_t tabNumber = 0;
     while (!bytes.empty()) {
@@ -113,23 +142,32 @@ void inspectSharedStash(Bytes bytes)
 
         const auto type = format == 1 ? std::uint8_t{0} : bytes[20];
         const bool withdrawOnly = readLittleEndian(bytes.subspan(24, 4)) != 0;
+        const auto version = readLittleEndian(bytes.subspan(8, 4));
         std::cout << "stash tab=" << tabNumber << " format=" << format
-                  << " version=" << readLittleEndian(bytes.subspan(8, 4))
+                  << " version=" << version
                   << " type=" << tabTypeName(type) << " type_id=" << unsigned{type}
                   << " bytes=" << size << " withdraw_only=" << std::boolalpha
                   << withdrawOnly << '\n';
+        if (showItems && (type == 0 || type == 1)) {
+            try {
+                printItems(bettermule::readStashItems(
+                    bytes.subspan(stashHeaderSize, size - stashHeaderSize), version));
+            } catch (const std::runtime_error& error) {
+                throw std::runtime_error(tab + error.what());
+            }
+        }
         bytes = bytes.subspan(size);
     }
 }
 
-int inspect(const fs::path& path)
+int inspect(const fs::path& path, bool showItems)
 {
     try {
         const auto extension = path.extension();
         if (extension == ".d2s") {
-            inspectCharacter(readSave(path));
+            inspectCharacter(readSave(path), showItems);
         } else if (extension == ".d2i") {
-            inspectSharedStash(readSave(path));
+            inspectSharedStash(readSave(path), showItems);
         } else {
             throw std::runtime_error("Expected a .d2s or .d2i file");
         }
@@ -148,9 +186,12 @@ int wmain(int argc, wchar_t* argv[])
 int main(int argc, char* argv[])
 #endif
 {
-    if (argc != 2) {
-        std::cerr << "Usage: bettermule-inspect <save.d2s|stash.d2i>\n";
-        return 2;
+    if (argc == 2 && fs::path{argv[1]} != "--items") {
+        return inspect(argv[1], false);
     }
-    return inspect(argv[1]);
+    if (argc == 3 && fs::path{argv[1]} == "--items") {
+        return inspect(argv[2], true);
+    }
+    std::cerr << "Usage: bettermule-inspect [--items] <save.d2s|stash.d2i>\n";
+    return 2;
 }
