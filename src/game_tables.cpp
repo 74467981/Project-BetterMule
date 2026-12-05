@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "game_tables.hpp"
+
+#include <array>
+#include <charconv>
+#include <fstream>
+#include <stdexcept>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+namespace bettermule {
+namespace {
+
+std::vector<std::string_view> columns(std::string_view line)
+{
+    std::vector<std::string_view> result;
+    for (auto tab = line.find('\t'); tab != line.npos; tab = line.find('\t')) {
+        result.push_back(line.substr(0, tab));
+        line.remove_prefix(tab + 1);
+    }
+    result.push_back(line);
+    return result;
+}
+
+class Table {
+public:
+    explicit Table(const std::filesystem::path& path)
+        : input_(path, std::ios::binary), filename_(path.filename().string())
+    {
+        if (!input_ || !std::getline(input_, line_)) {
+            throw std::runtime_error("Cannot read game table " + filename_);
+        }
+        trimCarriageReturn();
+        std::string_view header = line_;
+        if (header.starts_with("\xef\xbb\xbf")) {
+            header.remove_prefix(3);
+        }
+        const auto names = columns(header);
+        for (std::size_t index = 0; index < names.size(); ++index) {
+            indices_.try_emplace(std::string{names[index]}, index);
+        }
+    }
+
+    std::size_t column(const char* name) const
+    {
+        const auto found = indices_.find(name);
+        if (found == indices_.end()) {
+            throw std::runtime_error(filename_ + ": missing column " + name);
+        }
+        return found->second;
+    }
+
+    bool next()
+    {
+        while (std::getline(input_, line_)) {
+            trimCarriageReturn();
+            if (!line_.empty()) {
+                row_ = columns(line_);
+                return true;
+            }
+        }
+        if (input_.bad()) {
+            throw std::runtime_error("Error reading " + filename_);
+        }
+        return false;
+    }
+
+    std::string_view value(std::size_t index) const
+    {
+        return index < row_.size() ? row_[index] : std::string_view{};
+    }
+
+    int number(std::size_t index) const
+    {
+        const auto field = value(index);
+        if (field.empty()) {
+            return 0;
+        }
+        int result = 0;
+        const auto end = field.data() + field.size();
+        const auto parsed = std::from_chars(field.data(), end, result);
+        if (parsed.ec != std::errc{} || parsed.ptr != end) {
+            throw std::runtime_error(filename_ + ": invalid numeric field");
+        }
+        return result;
+    }
+
+private:
+    void trimCarriageReturn()
+    {
+        if (!line_.empty() && line_.back() == '\r') {
+            line_.pop_back();
+        }
+    }
+
+    std::ifstream input_;
+    std::string filename_;
+    std::string line_;
+    std::vector<std::string_view> row_;
+    std::unordered_map<std::string, std::size_t> indices_;
+};
+
+using TypeParents = std::unordered_map<std::string, std::array<std::string, 2>>;
+
+std::unordered_set<std::string> itemAncestors(const TypeParents& types, std::string type)
+{
+    std::unordered_set<std::string> ancestors;
+    std::vector<std::string> pending{std::move(type)};
+    while (!pending.empty()) {
+        auto value = std::move(pending.back());
+        pending.pop_back();
+        if (value.empty() || !ancestors.insert(value).second) {
+            continue;
+        }
+        if (const auto found = types.find(value); found != types.end()) {
+            pending.insert(pending.end(), found->second.begin(), found->second.end());
+        }
+    }
+    return ancestors;
+}
+
+ItemLayout classify(const std::unordered_set<std::string>& ancestors, bool questDifficulty)
+{
+    ItemKind kind = ItemKind::other;
+    if (ancestors.contains("armo")) {
+        kind = ItemKind::armor;
+    } else if (ancestors.contains("weap")) {
+        kind = ItemKind::weapon;
+    } else if (ancestors.contains("gold")) {
+        kind = ItemKind::gold;
+    }
+
+    auto normal = NormalQualityFields::none;
+    if (ancestors.contains("char")) {
+        normal = NormalQualityFields::charm;
+    } else if (ancestors.contains("body") && !ancestors.contains("play")) {
+        normal = NormalQualityFields::bodyPart;
+    } else if (ancestors.contains("scro") || ancestors.contains("book")) {
+        normal = NormalQualityFields::scrollOrBook;
+    }
+    return {kind, normal, questDifficulty};
+}
+
+} // namespace
+
+GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
+{
+    GameTables result;
+    Table stats(directory / "itemstatcost.txt");
+    const auto statName = stats.column("Stat");
+    const auto valueBits = stats.column("Save Bits");
+    const auto parameterBits = stats.column("Save Param Bits");
+    const auto bias = stats.column("Save Add");
+    const auto shift = stats.column("ValShift");
+    // Stat IDs follow the compiled row order. The editor's *ID column is informational.
+    while (stats.next()) {
+        const auto bits = stats.number(valueBits);
+        const auto params = stats.number(parameterBits);
+        const auto scale = stats.number(shift);
+        if (bits < 0 || bits > 32 || params < 0 || params > 32 || scale < 0 || scale > 24) {
+            throw std::runtime_error("Unsupported stat layout in itemstatcost.txt");
+        }
+        result.stats_.push_back({std::string{stats.value(statName)}, static_cast<unsigned>(bits),
+                                 static_cast<unsigned>(params), stats.number(bias),
+                                 static_cast<unsigned>(scale)});
+    }
+    if (result.stats_.empty()) {
+        throw std::runtime_error("itemstatcost.txt has no stat rows");
+    }
+
+    Table typeTable(directory / "itemtypes.txt");
+    const auto typeCode = typeTable.column("Code");
+    const auto firstParent = typeTable.column("Equiv1");
+    const auto secondParent = typeTable.column("Equiv2");
+    TypeParents types;
+    while (typeTable.next()) {
+        if (!typeTable.value(typeCode).empty()) {
+            types.try_emplace(std::string{typeTable.value(typeCode)},
+                              std::array{std::string{typeTable.value(firstParent)},
+                                         std::string{typeTable.value(secondParent)}});
+        }
+    }
+
+    for (const auto* filename : {"armor.txt", "weapons.txt", "misc.txt"}) {
+        Table table(directory / filename);
+        const auto code = table.column("code");
+        const auto type = table.column("type");
+        const auto quest = table.column("quest");
+        const auto checkDifficulty = table.column("questdiffcheck");
+        while (table.next()) {
+            const auto key = table.value(code);
+            if (key.empty() || key.size() > 4) {
+                continue;
+            }
+            const auto category = std::string{table.value(type)};
+            if (!types.contains(category)) {
+                continue;
+            }
+            const bool check = table.number(quest) != 0 && table.number(checkDifficulty) != 0;
+            result.items_.try_emplace(std::string{key}, classify(itemAncestors(types, category), check));
+        }
+    }
+    if (result.items_.empty()) {
+        throw std::runtime_error("Game tables have no recognized item rows");
+    }
+    return result;
+}
+
+std::optional<ItemLayout> GameTables::item(const std::string& code) const
+{
+    if (const auto found = items_.find(code); found != items_.end()) {
+        return found->second;
+    }
+    return std::nullopt;
+}
+
+const StatLayout* GameTables::stat(unsigned id) const
+{
+    if (id >= stats_.size() || stats_[id].name.empty()) {
+        return nullptr;
+    }
+    return &stats_[id];
+}
+
+} // namespace bettermule

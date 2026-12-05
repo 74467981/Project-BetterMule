@@ -11,20 +11,38 @@
 
 namespace bettermule {
 
-struct CompactItem {
+class GameTables;
+
+struct ItemStat {
+    unsigned id;
+    unsigned layer;
+    std::int64_t value;
+    unsigned group; // 0 is the main list, 1–5 are set bonuses, 6 is the runeword.
+};
+
+struct ItemRecord {
     std::string code;
     unsigned mode;
     unsigned page;
     unsigned x;
     unsigned y;
+    bool compact;
+    unsigned quality;
+    unsigned level;
     std::optional<unsigned> stackSize;
+    std::optional<unsigned> quantity;
+    std::optional<std::int64_t> defense;
+    std::optional<std::int64_t> durability;
+    std::optional<std::int64_t> maxDurability;
+    std::vector<ItemStat> stats;
+    std::vector<ItemRecord> socketedItems;
     std::size_t offset;
     std::size_t size;
 };
 
 struct ItemList {
     unsigned declaredCount = 0;
-    std::vector<CompactItem> compactItems;
+    std::vector<ItemRecord> items;
     std::string_view stoppedAt;
     // Offsets are relative to the span passed to the reader.
     std::size_t countOffset = 0;
@@ -33,7 +51,7 @@ struct ItemList {
 
 using SaveBytes = std::span<const std::uint8_t>;
 
-ItemList readCharacterItems(SaveBytes bytes, unsigned version);
-ItemList readStashItems(SaveBytes bytes, unsigned version);
+ItemList readCharacterItems(SaveBytes bytes, unsigned version, const GameTables* tables = nullptr);
+ItemList readStashItems(SaveBytes bytes, unsigned version, const GameTables* tables = nullptr);
 
 } // namespace bettermule

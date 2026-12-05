@@ -20,8 +20,8 @@ def little_bits(value, width):
     return "".join(str((value >> index) & 1) for index in range(width))
 
 
-def compact_rune(version, *, page=5, x=2, y=4, stack=23):
-    fields = ((1 << 21, 32), (3, 3), (0, 3), (0, 4), (x, 4), (y, 4), (page, 3))
+def compact_rune(version, *, mode=0, page=5, x=2, y=4, stack=23):
+    fields = ((1 << 21, 32), (3, 3), (mode, 3), (0, 4), (x, 4), (y, 4), (page, 3))
     bits = "".join(little_bits(value, width) for value, width in fields)
     bits += "11100" "11111011" "1111100" "10"  # r01 with space padding
     bits += "0"  # No realm data.
@@ -57,13 +57,87 @@ def character(version, records=None):
     return data
 
 
-def inspect(executable, path, data, *options):
+def inspect(executable, path, data, *options, tables=None):
     path.write_bytes(data)
+    command = [executable, *options, path]
+    if tables is not None:
+        command.extend(["--tables", tables])
     completed = subprocess.run(
-        [executable, *options, path], capture_output=True, text=True, timeout=10,
+        command, capture_output=True, text=True, timeout=10,
     )
     assert path.read_bytes() == data, "Inspector modified the input"
     return completed
+
+
+def write_test_tables(path):
+    path.mkdir()
+    test_stats = {
+        31: ("defense", 8, 0, 10),
+        39: ("resistance", 6, 0, 10),
+        54: ("cold_min", 8, 0, 0),
+        55: ("cold_max", 8, 0, 0),
+        56: ("cold_length", 8, 0, 0),
+        72: ("durability", 6, 0, 0),
+        73: ("max_durability", 6, 0, 0),
+        107: ("skill_bonus", 4, 7, 0),
+        194: ("sockets", 3, 0, 0),
+    }
+    stats = ["Stat\tSave Bits\tSave Param Bits\tSave Add\tValShift"]
+    for index in range(195):
+        name, width, params, bias = test_stats.get(index, (f"stat{index}", 0, 0, 0))
+        stats.append(f"{name}\t{width}\t{params}\t{bias}\t0")
+    (path / "itemstatcost.txt").write_text("\n".join(stats), encoding="utf-8-sig")
+    (path / "itemtypes.txt").write_text(
+        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nrune\t\t\n", encoding="utf-8",
+    )
+    fields = "name\tname\tcode\ttype\tquest\tquestdiffcheck\n"
+    (path / "armor.txt").write_text(fields + "test\t\tcap\thelm\t\t\n", encoding="utf-8")
+    (path / "weapons.txt").write_text(fields, encoding="utf-8")
+    (path / "misc.txt").write_text(fields + "test\t\tr01\trune\t\t\n", encoding="utf-8")
+
+
+def extended_armor():
+    fields = ((1 << 11, 32), (3, 3), (0, 3), (0, 4), (0, 4), (0, 4), (5, 3))
+    bits = "".join(little_bits(value, width) for value, width in fields)
+    bits += "01000" "11110" "11001" "10"  # cap
+    fields = (
+        (1, 3), (0, 32), (24, 7), (5, 4),  # a socketed set item
+        (1, 1), (2, 3), (0, 1), (7, 12), (0, 1),  # graphics, set ID, realm flag
+        (35, 8), (24, 6), (22, 6), (1, 1), (7, 9), (1, 3), (4, 5),
+        (54, 9), (3, 8), (7, 8), (20, 8),  # paired cold damage and duration
+        (107, 9), (32, 7), (2, 4), (511, 9),
+        (39, 9), (7, 6), (511, 9), (0, 1),  # set bonus and no advanced stack field
+    )
+    bits += "".join(little_bits(value, width) for value, width in fields)
+    return bits_to_bytes(bits)
+
+
+def check_extended_items(executable, root):
+    tables = root / "tables"
+    write_test_tables(tables)
+    child = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    rune = compact_rune(105, stack=None)
+    body = item_list(extended_armor() + child, rune)
+    stash = root / "mixed.d2i"
+    data = stash_tab(0, 105, body)
+
+    basic = inspect(executable, stash, data, "--items")
+    assert basic.returncode == 0 and "declared=2 decoded=0 stopped=extended_item" in basic.stdout
+
+    result = inspect(executable, stash, data, "--items", tables=tables)
+    assert result.returncode == 0, result.stderr
+    assert "declared=2 decoded=2" in result.stdout
+    assert "quality=5 level=24 sockets_filled=1 quantity=7 defense=25 durability=22/24" in result.stdout
+    assert "    item code=r01 mode=6" in result.stdout
+    assert "  item code=r01 mode=0" in result.stdout
+    assert "stat id=55 name=cold_max layer=0 value=7 group=0" in result.stdout
+    assert "stat id=56 name=cold_length layer=0 value=20 group=0" in result.stdout
+    assert "stat id=107 name=skill_bonus layer=32 value=2 group=0" in result.stdout
+    assert "stat id=39 name=resistance layer=0 value=-3 group=3" in result.stdout
+
+    truncated = stash_tab(0, 105, item_list(extended_armor()[:-1]))
+    result = inspect(executable, stash, truncated, "--items", tables=tables)
+    assert result.returncode == 1 and "Truncated bit field" in result.stderr
 
 
 def transfer(executable, direction, hero, stash, tab, item, output):
@@ -193,6 +267,7 @@ def main():
         assert "decoded=" not in output.stdout
 
         check_transfers(executable, root, (advanced, chronicle))
+        check_extended_items(executable, root)
 
     print("Item inspection and transfer checks passed")
 

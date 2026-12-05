@@ -25,7 +25,7 @@ std::optional<Cell> findFreeCell(const ItemList& list, unsigned page, unsigned h
 {
     // Every item in the supported compact list occupies one cell.
     std::array<bool, gridWidth * 10> occupied{};
-    for (const auto& item : list.compactItems) {
+    for (const auto& item : list.items) {
         if (item.page != page && page == inventoryPage) {
             continue;
         }
@@ -70,7 +70,7 @@ void placeItem(SaveBuffer& item, unsigned page, Cell cell)
     }
 }
 
-void removeItem(SaveBuffer& bytes, const ItemList& list, const CompactItem& item)
+void removeItem(SaveBuffer& bytes, const ItemList& list, const ItemRecord& item)
 {
     bytes.erase(bytes.begin() + item.offset, bytes.begin() + item.offset + item.size);
     writeLittleEndian(std::span{bytes}.subspan(list.countOffset, 2), list.declaredCount - 1);
@@ -133,10 +133,10 @@ TransferResult transferCompactItem(SaveBytes character, SaveBytes stash,
     const auto stashCell = findFreeCell(stashItems, stashPage, 10);
     const bool toStash = direction == TransferDirection::toStash;
     const auto& source = toStash ? characterItems : stashItems;
-    if (itemNumber == 0 || itemNumber > source.compactItems.size()) {
+    if (itemNumber == 0 || itemNumber > source.items.size()) {
         throw std::runtime_error("Source item number is out of range");
     }
-    const auto& item = source.compactItems[itemNumber - 1];
+    const auto& item = source.items[itemNumber - 1];
     if (item.mode != storedMode || item.page != (toStash ? inventoryPage : stashPage) ||
         item.stackSize.value_or(0) != 0) {
         throw std::runtime_error("Select a single stored item in the source grid");

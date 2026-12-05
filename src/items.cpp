@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "items.hpp"
+#include "game_tables.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,16 @@ constexpr unsigned itemListMagic = 0x4d4a; // JM
 constexpr unsigned compactFlag = 1u << 21;
 constexpr unsigned earFlag = 1u << 16;
 constexpr unsigned socketedFlag = 1u << 11;
+constexpr unsigned personalizedFlag = 1u << 24;
+constexpr unsigned gambleFlag = 1u << 25;
+constexpr unsigned runewordFlag = 1u << 26;
+constexpr unsigned chronicleFlag = 1u << 28;
+constexpr unsigned shortChronicleFlag = 1u << 29;
+constexpr unsigned armorClassStat = 31;
+constexpr unsigned durabilityStat = 72;
+constexpr unsigned maxDurabilityStat = 73;
+constexpr unsigned socketsStat = 194;
+constexpr unsigned questDifficultyStat = 356;
 
 class BitReader {
 public:
@@ -22,7 +33,7 @@ public:
 
     unsigned read(unsigned count)
     {
-        if (count > data_.size() * 8 - position_) {
+        if (count > 32 || count > data_.size() * 8 - position_) {
             throw std::runtime_error("Truncated bit field in save");
         }
         unsigned value = 0;
@@ -98,7 +109,321 @@ bool hasKnownCompactLayout(std::string_view code)
     return std::ranges::find(codes, code) != codes.end();
 }
 
-ItemList readItemList(BitReader& reader, unsigned version)
+struct UnsupportedRecord {
+    std::string_view reason;
+};
+
+const StatLayout& statLayout(const GameTables& tables, unsigned id)
+{
+    if (const auto* layout = tables.stat(id)) {
+        return *layout;
+    }
+    throw UnsupportedRecord{"unknown_item_stat"};
+}
+
+std::int64_t readBaseStat(BitReader& reader, const GameTables& tables, unsigned id)
+{
+    const auto& layout = statLayout(tables, id);
+    return std::int64_t{reader.read(layout.valueBits)} - layout.bias;
+}
+
+void readStatList(BitReader& reader, ItemRecord& item, const GameTables& tables, unsigned group)
+{
+    for (auto id = reader.read(9); id != 511; id = reader.read(9)) {
+        const auto& layout = statLayout(tables, id);
+        const auto layer = reader.read(layout.parameterBits);
+        const auto raw = std::int64_t{reader.read(layout.valueBits)} - layout.bias;
+        item.stats.push_back({id, layer, raw * (std::int64_t{1} << layout.shift), group});
+
+        unsigned extraValues = 0;
+        switch (id) {
+        case 17: // Enhanced damage.
+        case 48: // Fire damage.
+        case 50: // Lightning damage.
+        case 52: // Magic damage.
+            extraValues = 1;
+            break;
+        case 54: // Cold damage and duration.
+        case 57: // Poison damage and duration.
+            extraValues = 2;
+            break;
+        }
+        for (auto pair = id + 1; pair <= id + extraValues; ++pair) {
+            const auto& paired = statLayout(tables, pair);
+            const auto value = std::int64_t{reader.read(paired.valueBits)} - paired.bias;
+            item.stats.push_back({pair, 0, value * (std::int64_t{1} << paired.shift), group});
+        }
+    }
+}
+
+void readQualityFields(BitReader& reader, unsigned quality, NormalQualityFields normal)
+{
+    switch (quality) {
+    case 1: // Inferior.
+    case 3: // Superior.
+        reader.read(3);
+        break;
+    case 2: // Normal.
+        switch (normal) {
+        case NormalQualityFields::charm: reader.read(12); break;
+        case NormalQualityFields::bodyPart: reader.read(10); break;
+        case NormalQualityFields::scrollOrBook: reader.read(5); break;
+        case NormalQualityFields::none: break;
+        }
+        break;
+    case 4: // Magic prefix and suffix.
+        reader.read(22);
+        break;
+    case 5: // Set.
+    case 7: // Unique.
+        reader.read(12);
+        break;
+    case 6: // Rare.
+    case 8: // Crafted.
+        reader.read(16);
+        for (int affix = 0; affix < 6; ++affix) {
+            if (reader.read(1) != 0) {
+                reader.read(11);
+            }
+        }
+        break;
+    case 9: // Tempered.
+        reader.read(16);
+        break;
+    default:
+        throw UnsupportedRecord{"unknown_item_quality"};
+    }
+}
+
+void readRealmFields(BitReader& reader, bool hasTables)
+{
+    if (reader.read(1) == 0) {
+        return;
+    }
+    if (!hasTables) {
+        throw UnsupportedRecord{"realm_data"};
+    }
+    for (int word = 0; word < 4; ++word) {
+        reader.read(32);
+    }
+}
+
+void readGoldFields(BitReader& reader)
+{
+    const auto amountBits = reader.read(1) != 0 ? 32u : 12u;
+    reader.read(amountBits);
+    reader.read(1); // Player gold flag.
+}
+
+void skipName(BitReader& reader)
+{
+    for (unsigned length = 0; length < 256; ++length) {
+        if (reader.read(8) == 0) {
+            return;
+        }
+    }
+    throw std::runtime_error("Unterminated item name");
+}
+
+void skipEar(BitReader& reader)
+{
+    reader.read(10); // Owner class and level.
+    skipName(reader);
+}
+
+void readPosition(BitReader& reader, ItemRecord& item, bool hasTables)
+{
+    item.mode = reader.read(3);
+    if (item.mode == 7) {
+        throw UnsupportedRecord{"unsupported_position"};
+    }
+    if (item.mode == 3 || item.mode == 5) {
+        if (!hasTables) {
+            throw UnsupportedRecord{"unsupported_position"};
+        }
+        item.x = reader.read(16);
+        item.y = reader.read(16);
+        return;
+    }
+    reader.read(4); // Body slot.
+    item.x = reader.read(4);
+    item.y = reader.read(4);
+    item.page = reader.read(3);
+}
+
+std::string readCode(BitReader& reader)
+{
+    std::string code;
+    for (int character = 0; character < 4; ++character) {
+        code += readCodeCharacter(reader);
+    }
+    while (!code.empty() && code.back() == ' ') {
+        code.pop_back();
+    }
+    return code;
+}
+
+void readStackField(BitReader& reader, ItemRecord& item, unsigned version)
+{
+    if (version >= 104 && reader.read(1) != 0) {
+        item.stackSize = reader.read(8);
+    }
+}
+
+void readCompactFields(BitReader& reader, ItemRecord& item, unsigned flags,
+                       unsigned version, const GameTables* tables)
+{
+    item.quality = 2;
+    item.level = 1;
+    const bool ear = (flags & earFlag) != 0;
+    if (ear) {
+        item.code = "ear";
+        skipEar(reader);
+    } else {
+        item.code = readCode(reader);
+    }
+    if (tables) {
+        const auto layout = tables->item(item.code);
+        if (!layout) {
+            throw UnsupportedRecord{"unknown_item_code"};
+        }
+        if (layout->kind == ItemKind::gold && !ear) {
+            readGoldFields(reader);
+        }
+        if (layout->questDifficulty) {
+            readBaseStat(reader, *tables, questDifficultyStat);
+        }
+    } else if (!hasKnownCompactLayout(item.code)) {
+        throw UnsupportedRecord{"unsupported_compact_code"};
+    }
+    readRealmFields(reader, tables != nullptr);
+    readStackField(reader, item, version);
+}
+
+void skipChronicle(BitReader& reader, unsigned flags)
+{
+    if ((flags & chronicleFlag) == 0) {
+        return;
+    }
+    reader.read(16);
+    unsigned count = 1;
+    if ((flags & shortChronicleFlag) == 0) {
+        reader.read(32);
+        count = reader.read(4);
+        if (count > 8) {
+            throw std::runtime_error("Invalid Chronicle recipient count");
+        }
+    }
+    for (unsigned index = 0; index < count; ++index) {
+        reader.read(32);
+        reader.read(32);
+    }
+}
+
+unsigned readExtendedFields(BitReader& reader, ItemRecord& item, unsigned flags,
+                            const GameTables& tables)
+{
+    item.code = readCode(reader);
+    if ((flags & gambleFlag) != 0) {
+        item.quality = 1;
+        item.level = 1;
+        return 0;
+    }
+    const auto layout = tables.item(item.code);
+    if (!layout) {
+        throw UnsupportedRecord{"unknown_item_code"};
+    }
+    const auto children = reader.read(3);
+    reader.read(32); // Item seed.
+    item.level = std::max(1u, reader.read(7));
+    item.quality = reader.read(4);
+    if (reader.read(1) != 0) {
+        reader.read(3); // Alternate appearance.
+    }
+    if (reader.read(1) != 0) {
+        reader.read(11); // Auto affix ID.
+    }
+    readQualityFields(reader, item.quality, layout->normalQuality);
+    const bool runeword = (flags & runewordFlag) != 0;
+    if (runeword) {
+        reader.read(16);
+    }
+    if ((flags & earFlag) != 0) {
+        skipEar(reader);
+    } else if ((flags & personalizedFlag) != 0) {
+        skipName(reader);
+    }
+    readRealmFields(reader, true);
+
+    if (layout->kind == ItemKind::armor) {
+        item.defense = readBaseStat(reader, tables, armorClassStat);
+    }
+    if (layout->kind == ItemKind::armor || layout->kind == ItemKind::weapon) {
+        item.maxDurability = readBaseStat(reader, tables, maxDurabilityStat);
+        if (*item.maxDurability > 0) {
+            item.durability = readBaseStat(reader, tables, durabilityStat);
+        }
+    } else if (layout->kind == ItemKind::gold) {
+        readGoldFields(reader);
+    }
+    if (reader.read(1) != 0) {
+        item.quantity = reader.read(9);
+    }
+    if ((flags & socketedFlag) != 0) {
+        const auto sockets = reader.read(statLayout(tables, socketsStat).valueBits);
+        if (sockets < children) {
+            throw std::runtime_error("Item has more socketed records than sockets");
+        }
+    }
+    const auto setMask = item.quality == 5 ? reader.read(5) : 0u;
+    readStatList(reader, item, tables, 0);
+    for (unsigned index = 0; index < 5; ++index) {
+        if ((setMask & (1u << index)) != 0) {
+            readStatList(reader, item, tables, index + 1);
+        }
+    }
+    if (runeword) {
+        readStatList(reader, item, tables, 6);
+    }
+    skipChronicle(reader, flags);
+    readStackField(reader, item, 105);
+    return children;
+}
+
+ItemRecord readRecord(BitReader& reader, unsigned version, const GameTables* tables, unsigned depth)
+{
+    if (depth > 8) {
+        throw std::runtime_error("Socket nesting exceeds the supported depth");
+    }
+    ItemRecord item{};
+    item.offset = reader.bytePosition();
+    const auto flags = reader.read(32);
+    item.compact = (flags & compactFlag) != 0;
+    if (!tables) {
+        if (!item.compact) {
+            throw UnsupportedRecord{"extended_item"};
+        }
+        if ((flags & (earFlag | socketedFlag)) != 0) {
+            throw UnsupportedRecord{"unsupported_compact_flags"};
+        }
+    }
+    reader.read(3); // Item-format version field.
+    readPosition(reader, item, tables != nullptr);
+    unsigned children = 0;
+    if (item.compact) {
+        readCompactFields(reader, item, flags, version, tables);
+    } else {
+        children = readExtendedFields(reader, item, flags, *tables);
+    }
+    reader.align();
+    for (unsigned index = 0; index < children; ++index) {
+        item.socketedItems.push_back(readRecord(reader, version, tables, depth + 1));
+    }
+    item.size = reader.bytePosition() - item.offset;
+    return item;
+}
+
+ItemList readItemList(BitReader& reader, unsigned version, const GameTables* tables)
 {
     if (reader.read(16) != itemListMagic) {
         throw std::runtime_error("Missing JM item-list marker");
@@ -110,52 +435,14 @@ ItemList readItemList(BitReader& reader, unsigned version)
         result.stoppedAt = "unsupported_save_version";
         return result;
     }
-
+    const auto* layouts = version == 105 ? tables : nullptr;
     for (unsigned index = 0; index < result.declaredCount; ++index) {
-        const auto recordOffset = reader.bytePosition();
-        const auto flags = reader.read(32);
-        if ((flags & compactFlag) == 0) {
-            result.stoppedAt = "extended_item";
+        try {
+            result.items.push_back(readRecord(reader, version, layouts, 0));
+        } catch (const UnsupportedRecord& error) {
+            result.stoppedAt = error.reason;
             break;
         }
-        if ((flags & (earFlag | socketedFlag)) != 0) {
-            result.stoppedAt = "unsupported_compact_flags";
-            break;
-        }
-
-        reader.read(3); // Item-format version field.
-        CompactItem item{};
-        item.mode = reader.read(3);
-        if (item.mode == 3 || item.mode == 5 || item.mode == 7) {
-            result.stoppedAt = "unsupported_position";
-            break;
-        }
-        reader.read(4); // Body slot.
-        item.x = reader.read(4);
-        item.y = reader.read(4);
-        item.page = reader.read(3);
-        for (int character = 0; character < 4; ++character) {
-            item.code += readCodeCharacter(reader);
-        }
-        while (!item.code.empty() && item.code.back() == ' ') {
-            item.code.pop_back();
-        }
-        if (!hasKnownCompactLayout(item.code)) {
-            result.stoppedAt = "unsupported_compact_code";
-            break;
-        }
-
-        if (reader.read(1) != 0) {
-            result.stoppedAt = "realm_data";
-            break;
-        }
-        if (version >= 104 && reader.read(1) != 0) {
-            item.stackSize = reader.read(8);
-        }
-        reader.align();
-        item.offset = recordOffset;
-        item.size = reader.bytePosition() - recordOffset;
-        result.compactItems.push_back(std::move(item));
     }
     result.endOffset = reader.bytePosition();
     return result;
@@ -163,10 +450,10 @@ ItemList readItemList(BitReader& reader, unsigned version)
 
 } // namespace
 
-ItemList readCharacterItems(SaveBytes bytes, unsigned version)
+ItemList readCharacterItems(SaveBytes bytes, unsigned version, const GameTables* tables)
 {
     if (version != 99 && version != 104 && version != 105) {
-        return {.declaredCount = 0, .compactItems = {}, .stoppedAt = "unsupported_save_version"};
+        return {.declaredCount = 0, .items = {}, .stoppedAt = "unsupported_save_version"};
     }
     // Fixed header, character, quests, waypoints, and dialog history.
     const std::size_t statsOffset = version >= 104 ? 833 : 765;
@@ -193,17 +480,17 @@ ItemList readCharacterItems(SaveBytes bytes, unsigned version)
     for (unsigned index = 0; index < skillCount; ++index) {
         reader.read(8);
     }
-    auto result = readItemList(reader, version);
+    auto result = readItemList(reader, version, tables);
     if (result.stoppedAt.empty() && reader.read(16) != itemListMagic) {
         throw std::runtime_error("Missing corpse marker after character items");
     }
     return result;
 }
 
-ItemList readStashItems(SaveBytes bytes, unsigned version)
+ItemList readStashItems(SaveBytes bytes, unsigned version, const GameTables* tables)
 {
     BitReader reader(bytes);
-    auto result = readItemList(reader, version);
+    auto result = readItemList(reader, version, tables);
     if (result.stoppedAt.empty() && !reader.atEnd()) {
         throw std::runtime_error("Unexpected bytes after stash item list");
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "game_tables.hpp"
 #include "transfer.hpp"
 
 #include <algorithm>
@@ -42,7 +43,42 @@ SaveBuffer readSave(const fs::path& path)
     return bytes;
 }
 
-void printItems(const bettermule::ItemList& list)
+void printRecord(const bettermule::ItemRecord& item, std::size_t index, unsigned depth,
+                 const bettermule::GameTables* tables)
+{
+    const std::string indent(2 + 2 * depth, ' ');
+    std::cout << indent << "item code=" << item.code << " mode=" << item.mode
+              << " page_id=" << item.page << " x=" << item.x << " y=" << item.y
+              << " index=" << index;
+    if (item.stackSize) {
+        std::cout << " stack=" << *item.stackSize;
+    }
+    if (!item.compact) {
+        std::cout << " quality=" << item.quality << " level=" << item.level
+                  << " sockets_filled=" << item.socketedItems.size();
+    }
+    if (item.quantity) {
+        std::cout << " quantity=" << *item.quantity;
+    }
+    if (item.defense) {
+        std::cout << " defense=" << *item.defense;
+    }
+    if (item.maxDurability) {
+        std::cout << " durability=" << item.durability.value_or(0) << '/' << *item.maxDurability;
+    }
+    std::cout << '\n';
+    for (const auto& stat : item.stats) {
+        std::cout << indent << "  stat id=" << stat.id
+                  << " name=" << tables->stat(stat.id)->name << " layer=" << stat.layer
+                  << " value=" << stat.value << " group=" << stat.group << '\n';
+    }
+    std::size_t childIndex = 0;
+    for (const auto& child : item.socketedItems) {
+        printRecord(child, ++childIndex, depth + 1, tables);
+    }
+}
+
+void printItems(const bettermule::ItemList& list, const bettermule::GameTables* tables)
 {
     if (list.stoppedAt == "unsupported_save_version" && list.declaredCount == 0) {
         std::cout << "items stopped=" << list.stoppedAt << '\n';
@@ -50,30 +86,24 @@ void printItems(const bettermule::ItemList& list)
     }
 
     std::cout << "items declared=" << list.declaredCount
-              << " decoded=" << list.compactItems.size();
+              << " decoded=" << list.items.size();
     if (!list.stoppedAt.empty()) {
         std::cout << " stopped=" << list.stoppedAt;
     }
     std::cout << '\n';
     std::size_t itemNumber = 0;
-    for (const auto& item : list.compactItems) {
-        std::cout << "  item code=" << item.code << " mode=" << item.mode
-                  << " page_id=" << item.page << " x=" << item.x << " y=" << item.y
-                  << " index=" << ++itemNumber;
-        if (item.stackSize) {
-            std::cout << " stack=" << *item.stackSize;
-        }
-        std::cout << '\n';
+    for (const auto& item : list.items) {
+        printRecord(item, ++itemNumber, 0, tables);
     }
 }
 
-void inspectCharacter(SaveBytes bytes, bool showItems)
+void inspectCharacter(SaveBytes bytes, bool showItems, const bettermule::GameTables* tables)
 {
     const auto version = bettermule::validateCharacterHeader(bytes);
     std::cout << "character version=" << version << " bytes=" << bytes.size()
               << " checksum=valid\n";
     if (showItems) {
-        printItems(bettermule::readCharacterItems(bytes, version));
+        printItems(bettermule::readCharacterItems(bytes, version, tables), tables);
     }
 }
 
@@ -91,7 +121,7 @@ std::string_view tabTypeName(std::uint8_t type)
     }
 }
 
-void inspectSharedStash(SaveBytes bytes, bool showItems)
+void inspectSharedStash(SaveBytes bytes, bool showItems, const bettermule::GameTables* tables)
 {
     std::size_t tabNumber = 0;
     for (const auto& tab : bettermule::readStashTabs(bytes)) {
@@ -105,7 +135,8 @@ void inspectSharedStash(SaveBytes bytes, bool showItems)
             try {
                 constexpr auto headerSize = bettermule::stashHeaderSize;
                 printItems(bettermule::readStashItems(
-                    bytes.subspan(tab.offset + headerSize, tab.size - headerSize), tab.version));
+                    bytes.subspan(tab.offset + headerSize, tab.size - headerSize), tab.version,
+                    tables), tables);
             } catch (const std::runtime_error& error) {
                 throw std::runtime_error("Stash tab " + std::to_string(tabNumber) + ": " +
                                          error.what());
@@ -114,14 +145,19 @@ void inspectSharedStash(SaveBytes bytes, bool showItems)
     }
 }
 
-int inspect(const fs::path& path, bool showItems)
+int inspect(const fs::path& path, bool showItems, const fs::path& tableDirectory = {})
 {
     try {
+        std::optional<bettermule::GameTables> data;
+        if (!tableDirectory.empty()) {
+            data.emplace(bettermule::GameTables::fromDirectory(tableDirectory));
+        }
+        const auto* tables = data ? &*data : nullptr;
         const auto extension = path.extension();
         if (extension == ".d2s") {
-            inspectCharacter(readSave(path), showItems);
+            inspectCharacter(readSave(path), showItems, tables);
         } else if (extension == ".d2i") {
-            inspectSharedStash(readSave(path), showItems);
+            inspectSharedStash(readSave(path), showItems, tables);
         } else {
             throw std::runtime_error("Expected a .d2s or .d2i file");
         }
@@ -230,10 +266,14 @@ int main(int argc, char* argv[])
     if (argc == 3 && fs::path{argv[1]} == "--items") {
         return inspect(argv[2], true);
     }
+    if (argc == 5 && fs::path{argv[1]} == "--items" && fs::path{argv[3]} == "--tables") {
+        return inspect(argv[2], true, argv[4]);
+    }
     if (argc == 8 && fs::path{argv[1]} == "--transfer") {
         return transfer(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
     }
-    std::cerr << "Usage: bettermule-inspect [--items] <save.d2s|stash.d2i>\n"
+    std::cerr << "Usage: bettermule-inspect <save.d2s|stash.d2i>\n"
+                 "       bettermule-inspect --items <save.d2s|stash.d2i> [--tables <directory>]\n"
                  "       bettermule-inspect --transfer <to-stash|to-character> "
                  "<character.d2s> <stash.d2i> <tab> <item> <new-directory>\n";
     return 2;
