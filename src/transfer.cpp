@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "transfer.hpp"
+#include "game_tables.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <stdexcept>
@@ -15,38 +17,74 @@ constexpr unsigned inventoryPage = 1;
 constexpr unsigned stashPage = 5;
 constexpr unsigned storedMode = 0;
 constexpr unsigned gridWidth = 10;
+constexpr unsigned inventoryHeight = 4;
+constexpr unsigned stashHeight = 10;
 
 struct Cell {
     unsigned x;
     unsigned y;
 };
 
-std::optional<Cell> findFreeCell(const ItemList& list, unsigned page, unsigned height)
+ItemSize readSize(const ItemRecord& item, const GameTables* tables)
 {
-    // Every item in the supported compact list occupies one cell.
-    std::array<bool, gridWidth * 10> occupied{};
-    for (const auto& item : list.items) {
-        if (item.page != page && page == inventoryPage) {
-            continue;
+    if (!tables) {
+        return {1, 1}; // The built-in compact-only reader recognizes one-cell items.
+    }
+    const auto layout = tables->item(item.code);
+    if (!layout || layout->size.width == 0 || layout->size.width > gridWidth ||
+        layout->size.height == 0 || layout->size.height > stashHeight) {
+        throw std::runtime_error("Missing or invalid grid dimensions for " + item.code);
+    }
+    return layout->size;
+}
+
+class Grid {
+public:
+    Grid(const ItemList& list, unsigned page, unsigned height,
+         bool shared, const GameTables* tables) : height_(height)
+    {
+        for (const auto& item : list.items) {
+            if (!shared && item.page != page) {
+                continue;
+            }
+            if (item.mode != storedMode || item.page != page || item.stackSize.value_or(0) != 0) {
+                throw std::runtime_error("Unsupported item placement in transfer grid");
+            }
+            const auto size = readSize(item, tables);
+            const Cell cell{item.x, item.y};
+            if (cell.x + size.width > gridWidth || cell.y + size.height > height_) {
+                throw std::runtime_error("Item extends beyond its transfer grid: " + item.code);
+            }
+            const auto bits = mask(cell.x, size.width);
+            for (auto y = cell.y; y < cell.y + size.height; ++y) {
+                if ((rows_[y] & bits) != 0) {
+                    throw std::runtime_error("Overlapping items in transfer grid");
+                }
+                rows_[y] |= bits;
+            }
         }
-        if (item.mode != storedMode || item.page != page || item.x >= gridWidth ||
-            item.y >= height || item.stackSize.value_or(0) != 0) {
-            throw std::runtime_error("Unsupported item placement in transfer grid");
-        }
-        const auto index = item.y * gridWidth + item.x;
-        if (occupied[index]) {
-            throw std::runtime_error("Overlapping items in transfer grid");
-        }
-        occupied[index] = true;
     }
 
-    for (unsigned index = 0; index < height * gridWidth; ++index) {
-        if (!occupied[index]) {
-            return Cell{index % gridWidth, index / gridWidth};
+    std::optional<Cell> firstFit(ItemSize size) const
+    {
+        for (unsigned y = 0; y + size.height <= height_; ++y) {
+            const auto rows = std::span{rows_}.subspan(y, size.height);
+            for (unsigned x = 0; x + size.width <= gridWidth; ++x) {
+                const auto bits = mask(x, size.width);
+                if (std::ranges::none_of(rows, [bits](unsigned row) { return (row & bits) != 0; })) {
+                    return Cell{x, y};
+                }
+            }
         }
+        return std::nullopt;
     }
-    return std::nullopt;
-}
+
+private:
+    static unsigned mask(unsigned x, unsigned width) { return ((1u << width) - 1) << x; }
+
+    std::array<unsigned, stashHeight> rows_{};
+    unsigned height_;
+};
 
 void requireComplete(const ItemList& list, std::string_view name)
 {
@@ -107,9 +145,9 @@ std::string_view expectedStashName(SaveBytes character)
     }
 }
 
-TransferResult transferCompactItem(SaveBytes character, SaveBytes stash,
-                                   TransferDirection direction,
-                                   std::size_t tabNumber, std::size_t itemNumber)
+TransferResult transferItem(SaveBytes character, SaveBytes stash,
+                            TransferDirection direction, std::size_t tabNumber,
+                            std::size_t itemNumber, const GameTables* tables)
 {
     if (validateCharacterHeader(character) != transferVersion) {
         throw std::runtime_error("Transfer requires a v105 character");
@@ -124,31 +162,41 @@ TransferResult transferCompactItem(SaveBytes character, SaveBytes stash,
     }
 
     const auto tabBody = stash.subspan(tab.offset + stashHeaderSize, tab.size - stashHeaderSize);
-    const auto characterItems = readCharacterItems(character, transferVersion);
-    const auto stashItems = readStashItems(tabBody, transferVersion);
+    const auto characterItems = readCharacterItems(character, transferVersion, tables);
+    const auto stashItems = readStashItems(tabBody, transferVersion, tables);
     requireComplete(characterItems, "Character");
     requireComplete(stashItems, "Shared stash tab");
 
-    const auto inventoryCell = findFreeCell(characterItems, inventoryPage, 4);
-    const auto stashCell = findFreeCell(stashItems, stashPage, 10);
     const bool toStash = direction == TransferDirection::toStash;
     const auto& source = toStash ? characterItems : stashItems;
     if (itemNumber == 0 || itemNumber > source.items.size()) {
         throw std::runtime_error("Source item number is out of range");
     }
     const auto& item = source.items[itemNumber - 1];
-    if (item.mode != storedMode || item.page != (toStash ? inventoryPage : stashPage) ||
-        item.stackSize.value_or(0) != 0) {
+    const bool sourcePage = item.page == stashPage || (toStash && item.page == inventoryPage);
+    if (item.mode != storedMode || !sourcePage || item.stackSize.value_or(0) != 0) {
         throw std::runtime_error("Select a single stored item in the source grid");
     }
-    const auto cell = toStash ? stashCell : inventoryCell;
+    if (tables) {
+        const auto layout = tables->item(item.code);
+        if (!layout || layout->questItem || layout->kind == ItemKind::gold || item.code == "ear") {
+            throw std::runtime_error("This item type is excluded from transfers: " + item.code);
+        }
+    }
+    const auto characterPage = toStash ? item.page :
+        (direction == TransferDirection::toPersonalStash ? stashPage : inventoryPage);
+    const auto characterHeight = characterPage == inventoryPage ? inventoryHeight : stashHeight;
+    const Grid heroGrid(characterItems, characterPage, characterHeight, false, tables);
+    const Grid sharedGrid(stashItems, stashPage, stashHeight, true, tables);
+    const auto size = readSize(item, tables);
+    const auto cell = (toStash ? sharedGrid : heroGrid).firstFit(size);
     if (!cell) {
-        throw std::runtime_error("Destination grid is full");
+        throw std::runtime_error("Destination grid is full or has no contiguous space for this item");
     }
 
     const auto record = (toStash ? character : tabBody).subspan(item.offset, item.size);
     SaveBuffer moved(record.begin(), record.end());
-    placeItem(moved, toStash ? stashPage : inventoryPage, *cell);
+    placeItem(moved, toStash ? stashPage : characterPage, *cell);
     SaveBuffer newCharacter(character.begin(), character.end());
     SaveBuffer newTabBody(tabBody.begin(), tabBody.end());
     if (toStash) {

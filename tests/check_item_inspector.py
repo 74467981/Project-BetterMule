@@ -90,14 +90,14 @@ def write_test_tables(path):
     (path / "itemtypes.txt").write_text(
         "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nrune\t\t\n", encoding="utf-8",
     )
-    fields = "name\tname\tcode\ttype\tquest\tquestdiffcheck\n"
-    (path / "armor.txt").write_text(fields + "test\t\tcap\thelm\t\t\n", encoding="utf-8")
+    fields = "name\tname\tcode\ttype\tquest\tquestdiffcheck\tinvwidth\tinvheight\n"
+    (path / "armor.txt").write_text(fields + "test\t\tcap\thelm\t\t\t2\t2\n", encoding="utf-8")
     (path / "weapons.txt").write_text(fields, encoding="utf-8")
-    (path / "misc.txt").write_text(fields + "test\t\tr01\trune\t\t\n", encoding="utf-8")
+    (path / "misc.txt").write_text(fields + "test\t\tr01\trune\t\t\t1\t1\n", encoding="utf-8")
 
 
-def extended_armor():
-    fields = ((1 << 11, 32), (3, 3), (0, 3), (0, 4), (0, 4), (0, 4), (5, 3))
+def extended_armor(*, page=5, x=0, y=0):
+    fields = ((1 << 11, 32), (3, 3), (0, 3), (0, 4), (x, 4), (y, 4), (page, 3))
     bits = "".join(little_bits(value, width) for value, width in fields)
     bits += "01000" "11110" "11001" "10"  # cap
     fields = (
@@ -140,14 +140,60 @@ def check_extended_items(executable, root):
     assert result.returncode == 1 and "Truncated bit field" in result.stderr
 
 
-def transfer(executable, direction, hero, stash, tab, item, output):
+def transfer(executable, direction, hero, stash, tab, item, output, *, tables=None):
     originals = [path.read_bytes() for path in (hero, stash)]
+    command = [executable, "--transfer", direction, hero, stash, str(tab), str(item), output]
+    if tables is not None:
+        command.extend(["--tables", tables])
     result = subprocess.run(
-        [executable, "--transfer", direction, hero, stash, str(tab), str(item), output],
-        capture_output=True, text=True, timeout=10,
+        command, capture_output=True, text=True, timeout=10,
     )
     assert [path.read_bytes() for path in (hero, stash)] == originals
     return result
+
+
+def check_equipment_transfer(executable, root):
+    tables = root / "tables"
+    hero = root / "equipment.d2s"
+    stash = root / "ModernSharedStashSoftCoreV2.d2i"
+    child = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    armor = extended_armor() + child
+    blocker = compact_rune(105, x=1, y=1, stack=None)
+    hero_input = character(105, [armor])
+    stash_input = stash_tab(0, 105, item_list(blocker))
+    hero.write_bytes(hero_input)
+    stash.write_bytes(stash_input)
+
+    forward = root / "equipment-forward"
+    result = transfer(executable, "to-stash", hero, stash, 1, 1, forward, tables=tables)
+    assert result.returncode == 0, result.stderr
+    hero_after = forward / "saves" / hero.name
+    stash_after = forward / "saves" / stash.name
+    assert hero_after.read_bytes() == character(105, [])
+    relocated = extended_armor(x=2, y=0) + child
+    assert stash_after.read_bytes() == stash_tab(0, 105, item_list(blocker, relocated))
+
+    reverse = root / "equipment-reverse"
+    result = transfer(executable, "to-personal-stash", hero_after, stash_after, 1, 2, reverse,
+                      tables=tables)
+    assert result.returncode == 0, result.stderr
+    assert (reverse / "saves" / hero.name).read_bytes() == hero_input
+    assert (reverse / "saves" / stash.name).read_bytes() == stash_input
+
+    full_rows = [compact_rune(105, page=1, x=x, y=y, stack=None)
+                 for y in range(4) for x in range(10) if (x + y) % 2 == 0]
+    hero.write_bytes(character(105, full_rows))
+    refused = root / "equipment-refused"
+    result = transfer(executable, "to-character", hero, stash_after, 1, 2, refused, tables=tables)
+    assert result.returncode == 1 and "no contiguous space" in result.stderr
+    assert not refused.exists()
+
+    hero.write_bytes(character(105, []))
+    result = transfer(executable, "to-character", hero, stash_after, 1, 2, refused, tables=tables)
+    assert result.returncode == 0, result.stderr
+    assert (refused / "saves" / hero.name).read_bytes() == character(
+        105, [extended_armor(page=1) + child],
+    )
 
 
 def check_transfers(executable, root, siblings):
@@ -268,6 +314,7 @@ def main():
 
         check_transfers(executable, root, (advanced, chronicle))
         check_extended_items(executable, root)
+        check_equipment_transfer(executable, root)
 
     print("Item inspection and transfer checks passed")
 

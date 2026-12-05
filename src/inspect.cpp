@@ -66,6 +66,12 @@ void printRecord(const bettermule::ItemRecord& item, std::size_t index, unsigned
     if (item.maxDurability) {
         std::cout << " durability=" << item.durability.value_or(0) << '/' << *item.maxDurability;
     }
+    if (tables) {
+        const auto layout = tables->item(item.code);
+        if (layout && layout->size.width != 0 && layout->size.height != 0) {
+            std::cout << " size=" << layout->size.width << 'x' << layout->size.height;
+        }
+    }
     std::cout << '\n';
     for (const auto& stat : item.stats) {
         std::cout << indent << "  stat id=" << stat.id
@@ -216,12 +222,18 @@ void publishCopies(const fs::path& output, const fs::path& characterName,
 }
 
 int transfer(const fs::path& direction, const fs::path& characterPath, const fs::path& stashPath,
-             const fs::path& tab, const fs::path& item, const fs::path& output)
+             const fs::path& tab, const fs::path& item, const fs::path& output,
+             const fs::path& tableDirectory = {})
 {
     using bettermule::TransferDirection;
     try {
-        if (direction != "to-stash" && direction != "to-character") {
-            throw std::runtime_error("Direction must be to-stash or to-character");
+        auto transferDirection = TransferDirection::toCharacter;
+        if (direction == "to-stash") {
+            transferDirection = TransferDirection::toStash;
+        } else if (direction == "to-personal-stash") {
+            transferDirection = TransferDirection::toPersonalStash;
+        } else if (direction != "to-character") {
+            throw std::runtime_error("Direction must be to-stash, to-character, or to-personal-stash");
         }
         if (characterPath.extension() != ".d2s") {
             throw std::runtime_error("Expected a .d2s character file");
@@ -238,10 +250,12 @@ int transfer(const fs::path& direction, const fs::path& characterPath, const fs:
                                      std::string{expected});
         }
         const auto stash = readSave(stashPath);
-        const auto result = bettermule::transferCompactItem(
-            character, stash, direction == "to-stash" ? TransferDirection::toStash
-                                                      : TransferDirection::toCharacter,
-            tabNumber, itemNumber);
+        std::optional<bettermule::GameTables> data;
+        if (!tableDirectory.empty()) {
+            data.emplace(bettermule::GameTables::fromDirectory(tableDirectory));
+        }
+        const auto result = bettermule::transferItem(
+            character, stash, transferDirection, tabNumber, itemNumber, data ? &*data : nullptr);
         publishCopies(output, characterPath.filename(), stashPath.filename(), result);
         std::cout << "Transferred " << result.itemCode
                   << " into the new save pair in the output directory's saves folder\n";
@@ -272,9 +286,12 @@ int main(int argc, char* argv[])
     if (argc == 8 && fs::path{argv[1]} == "--transfer") {
         return transfer(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
     }
+    if (argc == 10 && fs::path{argv[1]} == "--transfer" && fs::path{argv[8]} == "--tables") {
+        return transfer(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[9]);
+    }
     std::cerr << "Usage: bettermule-inspect <save.d2s|stash.d2i>\n"
                  "       bettermule-inspect --items <save.d2s|stash.d2i> [--tables <directory>]\n"
-                 "       bettermule-inspect --transfer <to-stash|to-character> "
-                 "<character.d2s> <stash.d2i> <tab> <item> <new-directory>\n";
+                 "       bettermule-inspect --transfer <to-stash|to-character|to-personal-stash> "
+                 "<character.d2s> <stash.d2i> <tab> <item> <new-directory> [--tables <directory>]\n";
     return 2;
 }

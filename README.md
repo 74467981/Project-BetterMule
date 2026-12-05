@@ -6,12 +6,14 @@ BetterMule is an offline item manager in development for Diablo II: Resurrected 
 
 The C++ command-line inspector checks character saves and lists shared stash tabs. With `--items`, it reads the declared item count and supported compact records such as runes, gems, and potions. With matching game tables it also reads v105 equipment, affix stat values, and socket contents. It stops that list at the first unhandled record and reports how many entries it decoded. Inspection opens saves read-only.
 
-The experimental transfer command moves a single supported item between a v105 offline character's inventory and a writable normal tab of the matching shared stash. It publishes the resulting save pair in a new directory. A Warlock test pair made from local copies produced the same bytes as D2SSharp, including neighboring stash tabs. Diablo II: Resurrected build 3.0.91735 loaded the exported pair and showed the potion in the shared stash, then loaded the reverse transfer from its own rewritten saves and showed the potion in the character inventory.
+The experimental transfer command moves a single supported item between a v105 offline character's inventory or personal stash and a writable normal tab of the matching shared stash. For equipment, it uses the matching game tables to find a contiguous space of the right size. It publishes the resulting save pair in a new directory and preserves the item's encoded properties and socket contents.
+
+The equipment check moved a 1×4 runeword staff with two socketed runes between the personal and shared stashes in a mixed save with 56 top-level items. Both directions matched D2SSharp byte for byte. D2R build 3.0.91735 opened each exported pair and showed the same runeword, properties, and runes after the return.
 
 | Input | Checked with local D2R samples | Item transfer |
 | --- | --- | --- |
-| Character `.d2s` v99 and v105 | Header and checksum, compact prefixes, and two complete v105 item lists with matching tables | Experimental for v105 compact-only item lists |
-| Shared stash `.d2i` format 2, item version 105 | Tab boundaries, item-list counts, and 55 compact entries from one advanced tab | Experimental for normal tabs with compact-only item lists |
+| Character `.d2s` v99 and v105 | Header and checksum, compact prefixes, and two complete v105 item lists with matching tables | Experimental v105 inventory and personal stash. Equipment requires tables. |
+| Shared stash `.d2i` format 2, item version 105 | Tab boundaries, item-list counts, and 55 compact entries from one advanced tab | Experimental for writable normal tabs. Equipment requires tables. |
 | GoMule archive `.d2x` | Pending | Pending |
 
 ## Build and run
@@ -31,7 +33,7 @@ For extended v105 item inspection, supply a folder containing the matching D2R d
 .\build\bettermule-inspect.exe --items 'C:\path\to\offline-copy.d2s' --tables 'C:\path\to\exported\data\global\excel'
 ```
 
-In the stat output, group 0 is the main stat list, groups 1 through 5 are set bonuses, and group 6 is the runeword. Nested item rows are socket contents. The development check matched 126 item records, including sockets, and 225 serialized stat values against D2SSharp. Transfer still uses the compact-only reader.
+In the stat output, group 0 is the main stat list, groups 1 through 5 are set bonuses, and group 6 is the runeword. Nested item rows are socket contents. The development check matched 126 item records, including sockets, and 225 serialized stat values against D2SSharp.
 
 Run the format checks with Python 3:
 
@@ -41,14 +43,16 @@ python tests/check_item_inspector.py build/bettermule-inspect.exe
 
 ## Experimental transfer
 
-Use offline test copies and keep the shared stash's original filename. Use `--items` to find the one-based tab and source item indexes. The first free destination cell is chosen automatically. The input pair stays intact and both new saves appear under `<new-directory>/saves`.
+Use offline test copies and keep the shared stash's original filename. Use `--items` to find the one-based tab and source item indexes. BetterMule chooses the first space that fits the entire item. The input pair stays intact and both new saves appear under `<new-directory>/saves`.
 
 ```powershell
 .\build\bettermule-inspect.exe --transfer to-stash 'test\Hero.d2s' 'test\ModernSharedStashSoftCoreV2.d2i' 1 1 'test\forward'
 .\build\bettermule-inspect.exe --transfer to-character 'test\forward\saves\Hero.d2s' 'test\forward\saves\ModernSharedStashSoftCoreV2.d2i' 1 1 'test\reverse'
 ```
 
-In this example tab 1 is empty before the first transfer. For a populated tab, inspect the new stash again to locate the appended record before reversing the transfer. Both item lists must decode completely. The prototype covers single compact items and preserves the other tabs as raw bytes. Extended items, stacks, personal stash transfers, and direct updates to the game save directory are pending.
+For equipment or a mixed item list, pass `--tables <directory>` to both inspection and transfer. `to-stash` accepts a stored item from the character inventory or personal stash. `to-character` places it in the inventory and `to-personal-stash` places it in the personal stash. For a populated shared tab, inspect the new stash to locate the appended record before reversing the transfer.
+
+Both item lists must decode completely. The command keeps the other tabs intact and rejects incomplete layouts, overlapping items, and fragmented space too small for the selected item. Direct updates to the game save directory and transfers in advanced stacking tabs are pending.
 
 ## Roadmap
 

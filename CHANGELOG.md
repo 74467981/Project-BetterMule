@@ -10,5 +10,8 @@
 - Verified both transfer directions in D2R 3.0.91735 using an isolated offline save profile.
 - Added read-only v105 equipment inspection with externally supplied D2R tables, including item properties, durability, socketed items, set bonuses, and runeword stats.
 - Checked two complete v105 character item lists against D2SSharp and added regression tests for mixed and truncated lists.
+- Added equipment transfers on v105 copies with the matching game tables. Placement uses each item's width and height, and the original item and socket records are carried together.
+- Added transfers between personal and shared stashes and checks for fragmented destination space.
+- Verified a socketed runeword transfer in both directions against D2SSharp and in an isolated offline session of D2R 3.0.91735.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.

@@ -2,6 +2,7 @@
 
 #include "game_tables.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <fstream>
@@ -121,7 +122,8 @@ std::unordered_set<std::string> itemAncestors(const TypeParents& types, std::str
     return ancestors;
 }
 
-ItemLayout classify(const std::unordered_set<std::string>& ancestors, bool questDifficulty)
+ItemLayout classify(const std::unordered_set<std::string>& ancestors, bool questItem,
+                    bool questDifficulty, ItemSize size)
 {
     ItemKind kind = ItemKind::other;
     if (ancestors.contains("armo")) {
@@ -140,7 +142,7 @@ ItemLayout classify(const std::unordered_set<std::string>& ancestors, bool quest
     } else if (ancestors.contains("scro") || ancestors.contains("book")) {
         normal = NormalQualityFields::scrollOrBook;
     }
-    return {kind, normal, questDifficulty};
+    return {kind, normal, questDifficulty, questItem, size};
 }
 
 } // namespace
@@ -189,6 +191,8 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
         const auto type = table.column("type");
         const auto quest = table.column("quest");
         const auto checkDifficulty = table.column("questdiffcheck");
+        const auto width = table.column("invwidth");
+        const auto height = table.column("invheight");
         while (table.next()) {
             const auto key = table.value(code);
             if (key.empty() || key.size() > 4) {
@@ -198,8 +202,12 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
             if (!types.contains(category)) {
                 continue;
             }
-            const bool check = table.number(quest) != 0 && table.number(checkDifficulty) != 0;
-            result.items_.try_emplace(std::string{key}, classify(itemAncestors(types, category), check));
+            const bool isQuest = table.number(quest) != 0;
+            const bool check = isQuest && table.number(checkDifficulty) != 0;
+            const ItemSize size{static_cast<unsigned>(std::max(0, table.number(width))),
+                                static_cast<unsigned>(std::max(0, table.number(height)))};
+            result.items_.try_emplace(std::string{key},
+                                      classify(itemAncestors(types, category), isQuest, check, size));
         }
     }
     if (result.items_.empty()) {

@@ -13,10 +13,17 @@ namespace bettermule {
 enum class ItemKind { other, armor, weapon, gold };
 enum class NormalQualityFields { none, charm, bodyPart, scrollOrBook };
 
+struct ItemSize {
+    unsigned width;
+    unsigned height;
+};
+
 struct ItemLayout {
     ItemKind kind;
     NormalQualityFields normalQuality;
     bool questDifficulty;
+    bool questItem;
+    ItemSize size;
 };
 
 struct StatLayout {
