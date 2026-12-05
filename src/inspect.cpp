@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "items.hpp"
+#include "transfer.hpp"
 
-#include <bit>
+#include <algorithm>
+#include <charconv>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -16,22 +18,10 @@
 namespace {
 
 namespace fs = std::filesystem;
-using Bytes = std::span<const std::uint8_t>;
+using bettermule::SaveBuffer;
+using bettermule::SaveBytes;
 
-constexpr std::uint32_t saveMagic = 0xaa55aa55;
-constexpr std::size_t characterHeaderSize = 16;
-constexpr std::size_t stashHeaderSize = 64;
-
-std::uint32_t readLittleEndian(Bytes bytes)
-{
-    std::uint32_t value = 0;
-    for (std::size_t index = 0; index < bytes.size(); ++index) {
-        value |= std::uint32_t{bytes[index]} << (8 * index);
-    }
-    return value;
-}
-
-std::vector<std::uint8_t> readSave(const fs::path& path)
+SaveBuffer readSave(const fs::path& path)
 {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input) {
@@ -44,7 +34,7 @@ std::vector<std::uint8_t> readSave(const fs::path& path)
         throw std::runtime_error("Save file is empty, unreadable, or exceeds 32 MiB");
     }
 
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    SaveBuffer bytes(static_cast<std::size_t>(size));
     input.seekg(0);
     if (!input.read(reinterpret_cast<char*>(bytes.data()), size)) {
         throw std::runtime_error("Cannot read complete save file");
@@ -65,9 +55,11 @@ void printItems(const bettermule::ItemList& list)
         std::cout << " stopped=" << list.stoppedAt;
     }
     std::cout << '\n';
+    std::size_t itemNumber = 0;
     for (const auto& item : list.compactItems) {
         std::cout << "  item code=" << item.code << " mode=" << item.mode
-                  << " page_id=" << item.page << " x=" << item.x << " y=" << item.y;
+                  << " page_id=" << item.page << " x=" << item.x << " y=" << item.y
+                  << " index=" << ++itemNumber;
         if (item.stackSize) {
             std::cout << " stack=" << *item.stackSize;
         }
@@ -75,28 +67,9 @@ void printItems(const bettermule::ItemList& list)
     }
 }
 
-void inspectCharacter(Bytes bytes, bool showItems)
+void inspectCharacter(SaveBytes bytes, bool showItems)
 {
-    if (bytes.size() < characterHeaderSize) {
-        throw std::runtime_error("Truncated character header");
-    }
-    if (readLittleEndian(bytes.subspan(0, 4)) != saveMagic) {
-        throw std::runtime_error("Invalid character signature");
-    }
-    if (readLittleEndian(bytes.subspan(8, 4)) != bytes.size()) {
-        throw std::runtime_error("Character size field does not match the file");
-    }
-
-    std::uint32_t checksum = 0;
-    for (std::size_t index = 0; index < bytes.size(); ++index) {
-        const auto value = index >= 12 && index < 16 ? 0u : bytes[index];
-        checksum = std::rotl(checksum, 1) + value;
-    }
-    if (checksum != readLittleEndian(bytes.subspan(12, 4))) {
-        throw std::runtime_error("Character checksum mismatch");
-    }
-
-    const auto version = readLittleEndian(bytes.subspan(4, 4));
+    const auto version = bettermule::validateCharacterHeader(bytes);
     std::cout << "character version=" << version << " bytes=" << bytes.size()
               << " checksum=valid\n";
     if (showItems) {
@@ -118,45 +91,26 @@ std::string_view tabTypeName(std::uint8_t type)
     }
 }
 
-void inspectSharedStash(Bytes bytes, bool showItems)
+void inspectSharedStash(SaveBytes bytes, bool showItems)
 {
     std::size_t tabNumber = 0;
-    while (!bytes.empty()) {
+    for (const auto& tab : bettermule::readStashTabs(bytes)) {
         ++tabNumber;
-        const auto tab = "Stash tab " + std::to_string(tabNumber) + ": ";
-        if (bytes.size() < stashHeaderSize) {
-            throw std::runtime_error(tab + "truncated header");
-        }
-        if (readLittleEndian(bytes.subspan(0, 4)) != saveMagic) {
-            throw std::runtime_error(tab + "invalid signature");
-        }
-
-        const auto format = readLittleEndian(bytes.subspan(4, 4));
-        if (format != 1 && format != 2) {
-            throw std::runtime_error(tab + "unsupported stash format");
-        }
-        const auto size = readLittleEndian(bytes.subspan(16, 2));
-        if (size <= stashHeaderSize || size > bytes.size()) {
-            throw std::runtime_error(tab + "invalid size");
-        }
-
-        const auto type = format == 1 ? std::uint8_t{0} : bytes[20];
-        const bool withdrawOnly = readLittleEndian(bytes.subspan(24, 4)) != 0;
-        const auto version = readLittleEndian(bytes.subspan(8, 4));
-        std::cout << "stash tab=" << tabNumber << " format=" << format
-                  << " version=" << version
-                  << " type=" << tabTypeName(type) << " type_id=" << unsigned{type}
-                  << " bytes=" << size << " withdraw_only=" << std::boolalpha
-                  << withdrawOnly << '\n';
-        if (showItems && (type == 0 || type == 1)) {
+        std::cout << "stash tab=" << tabNumber << " format=" << tab.format
+                  << " version=" << tab.version
+                  << " type=" << tabTypeName(tab.type) << " type_id=" << tab.type
+                  << " bytes=" << tab.size << " withdraw_only=" << std::boolalpha
+                  << tab.withdrawOnly << '\n';
+        if (showItems && (tab.type == 0 || tab.type == 1)) {
             try {
+                constexpr auto headerSize = bettermule::stashHeaderSize;
                 printItems(bettermule::readStashItems(
-                    bytes.subspan(stashHeaderSize, size - stashHeaderSize), version));
+                    bytes.subspan(tab.offset + headerSize, tab.size - headerSize), tab.version));
             } catch (const std::runtime_error& error) {
-                throw std::runtime_error(tab + error.what());
+                throw std::runtime_error("Stash tab " + std::to_string(tabNumber) + ": " +
+                                         error.what());
             }
         }
-        bytes = bytes.subspan(size);
     }
 }
 
@@ -178,6 +132,90 @@ int inspect(const fs::path& path, bool showItems)
     }
 }
 
+std::size_t parseNumber(const fs::path& argument)
+{
+    const auto value = argument.string();
+    std::size_t number = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, number);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || number == 0) {
+        throw std::runtime_error("Tab and item numbers must be positive integers");
+    }
+    return number;
+}
+
+void writeSave(const fs::path& path, SaveBytes bytes)
+{
+    std::ofstream output(path, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(bytes.data()),
+                 static_cast<std::streamsize>(bytes.size()));
+    output.close();
+    if (!output) {
+        throw std::runtime_error("Could not write an output save");
+    }
+}
+
+void publishCopies(const fs::path& output, const fs::path& characterName,
+                   const fs::path& stashName, const bettermule::TransferResult& result)
+{
+    const auto staging = output / ".pending";
+    const auto character = staging / characterName;
+    const auto stash = staging / stashName;
+    if (!fs::create_directory(output)) {
+        throw std::runtime_error("Output directory already exists");
+    }
+    try {
+        fs::create_directory(staging);
+        writeSave(character, result.character);
+        writeSave(stash, result.stash);
+        fs::rename(staging, output / "saves");
+    } catch (...) {
+        std::error_code cleanupError;
+        fs::remove(character, cleanupError);
+        fs::remove(stash, cleanupError);
+        fs::remove(staging, cleanupError);
+        fs::remove(output, cleanupError);
+        throw;
+    }
+}
+
+int transfer(const fs::path& direction, const fs::path& characterPath, const fs::path& stashPath,
+             const fs::path& tab, const fs::path& item, const fs::path& output)
+{
+    using bettermule::TransferDirection;
+    try {
+        if (direction != "to-stash" && direction != "to-character") {
+            throw std::runtime_error("Direction must be to-stash or to-character");
+        }
+        if (characterPath.extension() != ".d2s") {
+            throw std::runtime_error("Expected a .d2s character file");
+        }
+        const auto tabNumber = parseNumber(tab);
+        const auto itemNumber = parseNumber(item);
+        const auto character = readSave(characterPath);
+        const auto expected = bettermule::expectedStashName(character);
+        const auto name = stashPath.filename().string();
+        if (!std::ranges::equal(name, expected, [](unsigned char a, unsigned char b) {
+                return std::tolower(a) == std::tolower(b);
+            })) {
+            throw std::runtime_error("Shared stash filename must match the character mode and era: " +
+                                     std::string{expected});
+        }
+        const auto stash = readSave(stashPath);
+        const auto result = bettermule::transferCompactItem(
+            character, stash, direction == "to-stash" ? TransferDirection::toStash
+                                                      : TransferDirection::toCharacter,
+            tabNumber, itemNumber);
+        publishCopies(output, characterPath.filename(), stashPath.filename(), result);
+        std::cout << "Transferred " << result.itemCode
+                  << " into the new save pair in the output directory's saves folder\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Transfer failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
 } // namespace
 
 #ifdef _WIN32
@@ -186,12 +224,17 @@ int wmain(int argc, wchar_t* argv[])
 int main(int argc, char* argv[])
 #endif
 {
-    if (argc == 2 && fs::path{argv[1]} != "--items") {
+    if (argc == 2 && fs::path{argv[1]} != "--items" && fs::path{argv[1]} != "--transfer") {
         return inspect(argv[1], false);
     }
     if (argc == 3 && fs::path{argv[1]} == "--items") {
         return inspect(argv[2], true);
     }
-    std::cerr << "Usage: bettermule-inspect [--items] <save.d2s|stash.d2i>\n";
+    if (argc == 8 && fs::path{argv[1]} == "--transfer") {
+        return transfer(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
+    }
+    std::cerr << "Usage: bettermule-inspect [--items] <save.d2s|stash.d2i>\n"
+                 "       bettermule-inspect --transfer <to-stash|to-character> "
+                 "<character.d2s> <stash.d2i> <tab> <item> <new-directory>\n";
     return 2;
 }

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "save_format.hpp"
+
+#include <bit>
+#include <stdexcept>
+
+namespace bettermule {
+namespace {
+
+constexpr std::uint32_t saveMagic = 0xaa55aa55;
+constexpr std::size_t characterHeaderSize = 16;
+constexpr std::size_t characterSizeOffset = 8;
+constexpr std::size_t checksumOffset = 12;
+
+std::uint32_t characterChecksum(SaveBytes bytes)
+{
+    std::uint32_t checksum = 0;
+    for (std::size_t index = 0; index < bytes.size(); ++index) {
+        const auto value = index >= checksumOffset && index < characterHeaderSize
+            ? 0u : bytes[index];
+        checksum = std::rotl(checksum, 1) + value;
+    }
+    return checksum;
+}
+
+} // namespace
+
+std::uint32_t readLittleEndian(SaveBytes bytes)
+{
+    std::uint32_t value = 0;
+    for (std::size_t index = 0; index < bytes.size(); ++index) {
+        value |= std::uint32_t{bytes[index]} << (8 * index);
+    }
+    return value;
+}
+
+void writeLittleEndian(std::span<std::uint8_t> bytes, std::uint32_t value)
+{
+    for (auto& byte : bytes) {
+        byte = static_cast<std::uint8_t>(value);
+        value >>= 8;
+    }
+}
+
+unsigned validateCharacterHeader(SaveBytes bytes)
+{
+    if (bytes.size() < characterHeaderSize) {
+        throw std::runtime_error("Truncated character header");
+    }
+    if (readLittleEndian(bytes.subspan(0, 4)) != saveMagic) {
+        throw std::runtime_error("Invalid character signature");
+    }
+    if (readLittleEndian(bytes.subspan(characterSizeOffset, 4)) != bytes.size()) {
+        throw std::runtime_error("Character size field does not match the file");
+    }
+    if (characterChecksum(bytes) != readLittleEndian(bytes.subspan(checksumOffset, 4))) {
+        throw std::runtime_error("Character checksum mismatch");
+    }
+    return readLittleEndian(bytes.subspan(4, 4));
+}
+
+void updateCharacterHeader(SaveBuffer& bytes)
+{
+    auto fields = std::span{bytes};
+    writeLittleEndian(fields.subspan(characterSizeOffset, 4),
+                      static_cast<std::uint32_t>(bytes.size()));
+    writeLittleEndian(fields.subspan(checksumOffset, 4), characterChecksum(bytes));
+}
+
+std::vector<StashTab> readStashTabs(SaveBytes bytes)
+{
+    std::vector<StashTab> tabs;
+    for (std::size_t offset = 0; offset < bytes.size();) {
+        const auto tab = bytes.subspan(offset);
+        const auto context = "Stash tab " + std::to_string(tabs.size() + 1) + ": ";
+        if (tab.size() < stashHeaderSize) {
+            throw std::runtime_error(context + "truncated header");
+        }
+        if (readLittleEndian(tab.subspan(0, 4)) != saveMagic) {
+            throw std::runtime_error(context + "invalid signature");
+        }
+        const auto format = readLittleEndian(tab.subspan(4, 4));
+        if (format != 1 && format != 2) {
+            throw std::runtime_error(context + "unsupported stash format");
+        }
+        const auto size = readLittleEndian(tab.subspan(16, 2));
+        if (size <= stashHeaderSize || size > tab.size()) {
+            throw std::runtime_error(context + "invalid size");
+        }
+        tabs.push_back({
+            .offset = offset,
+            .size = size,
+            .format = format,
+            .version = readLittleEndian(tab.subspan(8, 4)),
+            .type = format == 1 ? 0u : tab[20],
+            .withdrawOnly = readLittleEndian(tab.subspan(24, 4)) != 0,
+        });
+        offset += size;
+    }
+    return tabs;
+}
+
+} // namespace bettermule

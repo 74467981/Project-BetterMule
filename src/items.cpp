@@ -17,7 +17,8 @@ constexpr unsigned socketedFlag = 1u << 11;
 
 class BitReader {
 public:
-    explicit BitReader(SaveBytes data) : data_(data) {}
+    explicit BitReader(SaveBytes data, std::size_t start = 0)
+        : data_(data), position_(start * 8) {}
 
     unsigned read(unsigned count)
     {
@@ -34,6 +35,7 @@ public:
 
     void align() { position_ = (position_ + 7) & ~std::size_t{7}; }
     bool atEnd() const { return position_ == data_.size() * 8; }
+    std::size_t bytePosition() const { return position_ / 8; }
 
 private:
     SaveBytes data_;
@@ -102,6 +104,7 @@ ItemList readItemList(BitReader& reader, unsigned version)
         throw std::runtime_error("Missing JM item-list marker");
     }
     ItemList result;
+    result.countOffset = reader.bytePosition();
     result.declaredCount = reader.read(16);
     if (version != 99 && version != 104 && version != 105) {
         result.stoppedAt = "unsupported_save_version";
@@ -109,6 +112,7 @@ ItemList readItemList(BitReader& reader, unsigned version)
     }
 
     for (unsigned index = 0; index < result.declaredCount; ++index) {
+        const auto recordOffset = reader.bytePosition();
         const auto flags = reader.read(32);
         if ((flags & compactFlag) == 0) {
             result.stoppedAt = "extended_item";
@@ -149,8 +153,11 @@ ItemList readItemList(BitReader& reader, unsigned version)
             item.stackSize = reader.read(8);
         }
         reader.align();
+        item.offset = recordOffset;
+        item.size = reader.bytePosition() - recordOffset;
         result.compactItems.push_back(std::move(item));
     }
+    result.endOffset = reader.bytePosition();
     return result;
 }
 
@@ -166,7 +173,7 @@ ItemList readCharacterItems(SaveBytes bytes, unsigned version)
     if (bytes.size() < statsOffset) {
         throw std::runtime_error("Truncated character before player stats");
     }
-    BitReader reader(bytes.subspan(statsOffset));
+    BitReader reader(bytes, statsOffset);
     if (reader.read(16) != 0x6667) { // gf
         throw std::runtime_error("Missing player stats marker");
     }

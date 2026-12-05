@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include "items.hpp"
+
+namespace bettermule {
+
+using SaveBuffer = std::vector<std::uint8_t>;
+
+inline constexpr std::size_t stashHeaderSize = 64;
+
+struct StashTab {
+    std::size_t offset;
+    std::size_t size;
+    unsigned format;
+    unsigned version;
+    unsigned type;
+    bool withdrawOnly;
+};
+
+std::uint32_t readLittleEndian(SaveBytes bytes);
+void writeLittleEndian(std::span<std::uint8_t> bytes, std::uint32_t value);
+unsigned validateCharacterHeader(SaveBytes bytes);
+void updateCharacterHeader(SaveBuffer& bytes);
+std::vector<StashTab> readStashTabs(SaveBytes bytes);
+
+} // namespace bettermule
