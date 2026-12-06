@@ -14,6 +14,20 @@ struct ArchiveBatch {
     bool repeated;
 };
 
+struct GoMuleImportFile {
+    std::filesystem::path source;
+    ArchiveBatch batch{};
+    std::string error;
+};
+
+struct GoMuleImportReport {
+    std::vector<GoMuleImportFile> files;
+    std::size_t imported = 0;
+    std::size_t repeated = 0;
+    std::size_t empty = 0;
+    std::size_t failed = 0;
+};
+
 struct ArchiveEntry {
     std::int64_t id;
     std::int64_t batch;
@@ -54,6 +68,10 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
 ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
                               const std::filesystem::path& source, CharacterProfile profile,
                               const GameTables& tables);
+GoMuleImportReport importGoMuleCollection(const std::filesystem::path& archive,
+                                          const std::filesystem::path& source,
+                                          CharacterProfile profile,
+                                          const std::filesystem::path& tableDirectory);
 ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBytes character,
                                     const std::filesystem::path& filename,
                                     CharacterDestination destination,

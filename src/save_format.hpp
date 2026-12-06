@@ -3,10 +3,12 @@
 #pragma once
 
 #include "items.hpp"
+#include <filesystem>
 
 namespace bettermule {
 
 using SaveBuffer = std::vector<std::uint8_t>;
+SaveBuffer readSave(const std::filesystem::path& path);
 
 inline constexpr std::size_t stashHeaderSize = 64;
 

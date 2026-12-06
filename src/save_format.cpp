@@ -3,6 +3,7 @@
 #include "save_format.hpp"
 
 #include <bit>
+#include <fstream>
 #include <stdexcept>
 
 namespace bettermule {
@@ -14,6 +15,25 @@ constexpr std::size_t characterSizeOffset = 8;
 constexpr std::size_t checksumOffset = 12;
 
 } // namespace
+
+SaveBuffer readSave(const std::filesystem::path& path)
+{
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input) {
+        throw std::runtime_error("Cannot open save file");
+    }
+    constexpr std::streamoff maxBytes = 32 * 1024 * 1024;
+    const std::streamoff size = input.tellg();
+    if (size <= 0 || size > maxBytes) {
+        throw std::runtime_error("Save file is empty, unreadable, or exceeds 32 MiB");
+    }
+    SaveBuffer bytes(static_cast<std::size_t>(size));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), size)) {
+        throw std::runtime_error("Cannot read complete save file");
+    }
+    return bytes;
+}
 
 std::uint32_t saveChecksum(SaveBytes bytes, std::size_t offset)
 {

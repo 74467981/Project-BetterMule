@@ -28,26 +28,7 @@ namespace fs = std::filesystem;
 using bettermule::SaveBuffer;
 using bettermule::SaveBytes;
 
-SaveBuffer readSave(const fs::path& path)
-{
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
-    if (!input) {
-        throw std::runtime_error("Cannot open save file");
-    }
-
-    constexpr std::streamoff maxBytes = 32 * 1024 * 1024;
-    const std::streamoff size = input.tellg();
-    if (size <= 0 || size > maxBytes) {
-        throw std::runtime_error("Save file is empty, unreadable, or exceeds 32 MiB");
-    }
-
-    SaveBuffer bytes(static_cast<std::size_t>(size));
-    input.seekg(0);
-    if (!input.read(reinterpret_cast<char*>(bytes.data()), size)) {
-        throw std::runtime_error("Cannot read complete save file");
-    }
-    return bytes;
-}
+using bettermule::readSave;
 
 void printRecord(const bettermule::ItemRecord& item, std::size_t index, unsigned depth,
                  const bettermule::GameTables* tables)
@@ -351,56 +332,23 @@ int archiveImportGoMule(const fs::path& archive, const fs::path& source,
             throw std::runtime_error("Choose expansion-sc, expansion-hc, warlock-sc, or warlock-hc");
         }
         const bettermule::CharacterProfile profile{expansion ? 2u : 3u, mode.ends_with("-hc")};
-        const auto tables = bettermule::GameTables::fromDirectory(tableDirectory);
-        const auto isGoMule = [](const fs::path& path) {
-            auto extension = path.extension().string();
-            std::ranges::transform(extension, extension.begin(),
-                                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            return extension == ".d2x";
-        };
-        std::vector<fs::path> stashes;
-        if (fs::is_directory(source)) {
-            for (const auto& entry : fs::directory_iterator(source)) {
-                if (fs::is_regular_file(entry.symlink_status()) && isGoMule(entry.path())) {
-                    stashes.push_back(entry.path());
-                }
-            }
-        } else if (isGoMule(source) && fs::is_regular_file(source)) {
-            stashes.push_back(source);
-        }
-        if (stashes.empty()) {
-            throw std::runtime_error("No GoMule .d2x files found");
-        }
-        std::ranges::sort(stashes);
-        std::size_t imported = 0;
-        std::size_t repeated = 0;
-        std::size_t empty = 0;
-        std::size_t failed = 0;
-        for (const auto& stash : stashes) {
-            const auto filename = stash.filename().u8string();
+        const auto report = bettermule::importGoMuleCollection(archive, source, profile, tableDirectory);
+        for (const auto& file : report.files) {
+            const auto filename = file.source.filename().u8string();
             const std::string name(filename.begin(), filename.end());
-            try {
-                const auto result = bettermule::importGoMuleItems(
-                    archive, readSave(stash), stash, profile, tables);
-                std::cout << name << ": ";
-                if (result.count == 0) {
-                    ++empty;
-                    std::cout << "empty\n";
-                } else {
-                    imported += result.repeated ? 0 : result.count;
-                    repeated += result.repeated;
-                    std::cout << "batch=" << result.batch << " items=" << result.count
-                              << " already_imported=" << std::boolalpha << result.repeated << '\n';
-                }
-            } catch (const std::exception& error) {
-                ++failed;
-                std::cerr << name << ": " << error.what() << '\n';
+            if (!file.error.empty()) {
+                std::cerr << name << ": " << file.error << '\n';
+            } else if (file.batch.count == 0) {
+                std::cout << name << ": empty\n";
+            } else {
+                std::cout << name << ": batch=" << file.batch.batch << " items=" << file.batch.count
+                          << " already_imported=" << std::boolalpha << file.batch.repeated << '\n';
             }
         }
-        std::cout << "files=" << stashes.size() << " imported_items=" << imported
-                  << " repeated_files=" << repeated << " empty_files=" << empty
-                  << " failed_files=" << failed << '\n';
-        return failed == 0 ? 0 : 1;
+        std::cout << "files=" << report.files.size() << " imported_items=" << report.imported
+                  << " repeated_files=" << report.repeated << " empty_files=" << report.empty
+                  << " failed_files=" << report.failed << '\n';
+        return report.failed == 0 ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "GoMule import failed: " << error.what() << '\n';
         return 1;

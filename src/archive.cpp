@@ -425,6 +425,53 @@ ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes s
     return {batch, list.items.size(), false};
 }
 
+GoMuleImportReport importGoMuleCollection(const std::filesystem::path& archive,
+                                          const std::filesystem::path& source,
+                                          CharacterProfile profile,
+                                          const std::filesystem::path& tableDirectory)
+{
+    const auto tables = GameTables::fromDirectory(tableDirectory);
+    const auto isGoMule = [](const std::filesystem::path& path) {
+        auto extension = path.extension().u8string();
+        std::ranges::transform(extension, extension.begin(),
+                               [](unsigned char ch) { return static_cast<char8_t>(std::tolower(ch)); });
+        return extension == u8".d2x";
+    };
+    std::vector<std::filesystem::path> stashes;
+    if (std::filesystem::is_directory(source)) {
+        for (const auto& entry : std::filesystem::directory_iterator(source)) {
+            if (std::filesystem::is_regular_file(entry.symlink_status()) && isGoMule(entry.path())) {
+                stashes.push_back(entry.path());
+            }
+        }
+    } else if (isGoMule(source) && std::filesystem::is_regular_file(source)) {
+        stashes.push_back(source);
+    }
+    if (stashes.empty()) {
+        throw std::runtime_error("No GoMule .d2x files found");
+    }
+    std::ranges::sort(stashes);
+    GoMuleImportReport report;
+    report.files.reserve(stashes.size());
+    for (auto& stash : stashes) {
+        auto& file = report.files.emplace_back(GoMuleImportFile{std::move(stash), {}, {}});
+        try {
+            file.batch = importGoMuleItems(archive, readSave(file.source), file.source, profile, tables);
+            if (file.batch.repeated) {
+                ++report.repeated;
+            } else if (file.batch.count == 0) {
+                ++report.empty;
+            } else {
+                report.imported += file.batch.count;
+            }
+        } catch (const std::exception& error) {
+            file.error = error.what();
+            ++report.failed;
+        }
+    }
+    return report;
+}
+
 namespace {
 
 ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,

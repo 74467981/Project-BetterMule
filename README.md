@@ -1,6 +1,6 @@
 # BetterMule
 
-BetterMule is an offline item manager in development for Diablo II: Resurrected on Windows. The first release will have a graphical desktop interface for finding items, importing GoMule collections, sorting loot with rules you control, and returning items to a character or the shared stash.
+BetterMule is a standalone offline item manager in development for Diablo II: Resurrected on Windows. The goal is to replace GoMule for day-to-day collection management, with automatic sorting and a graphical workflow for importing, browsing, and moving items.
 
 ## Current milestone
 
@@ -14,7 +14,7 @@ The internal SQLite archive accepts batches from character save copies and can w
 
 Archive sorting uses virtual categories. One rule can collect runes, gems, or an entire family of equipment across the whole archive. Rule updates apply to the existing collection and future imports and deposits.
 
-The Windows desktop preview opens an existing BetterMule archive for browsing. It shows category counts and supports live search by base item code or exact archive item ID.
+The Windows desktop preview opens an existing BetterMule archive for browsing or imports a GoMule collection into an existing or new archive. It shows category counts and supports live search by base item code or exact archive item ID.
 
 | Input | Verification | Item transfer |
 | --- | --- | --- |
@@ -58,7 +58,9 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static src/desktop.
 .\build\BetterMule.exe
 ```
 
-Drop an existing BetterMule SQLite file onto the window, or paste its path into **Archive file** and choose **Open archive**. You can also pass the archive path as the executable's argument. Select a category to narrow the item list and search for a base item code such as `r01` or an exact archive item ID. Use **Previous** and **Next** to browse the results. Press **Ctrl+O** to focus the archive path, **Ctrl+F** to focus search, or **F5** to refresh after a command-line change. The desktop preview opens archives read-only. Imports, rule edits, and withdrawals are available through the command line.
+Drop an existing BetterMule SQLite file onto the window, or paste its path into **Archive file** and choose **Open archive**. You can also pass the archive path as the executable's argument. Select a category to narrow the item list and search for a base item code such as `r01` or an exact archive item ID. Use **Previous** and **Next** to browse the results. Press **Ctrl+O** to focus the archive path, **Ctrl+F** to focus search, or **F5** to refresh after a command-line change.
+
+Choose **Import GoMule**. Enter the destination archive, a `.d2x` file or folder, and the matching D2R tables folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection. Rule editing and withdrawals are currently available through the command line.
 
 ## Experimental transfer
 
@@ -142,7 +144,9 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 1. Verify native save formats and test item transfers on copies in D2R.
 2. Build the internal archive and recoverable transfers to and from offline saves.
 3. Add folder-wide GoMule import and rule-based sorting in the internal archive.
-4. Extend the Windows desktop archive preview with import, rules, withdrawals, character and shared stash views, and item images from the local game installation.
+4. Bring the offline workflow into the desktop app. Add character inventory, equipment, cube, personal and shared stash grids, including Warlock tabs. Support multi-select, batch deposit into sorting, preview of item placement, recoverable withdrawals, and visible undo or recovery options. Keep numbered storage files out of the daily workflow and add game-format overflow export.
+5. Add item sprites, grid and container artwork, and tooltips with item names, properties, and sockets. Use D2R artwork from a local game installation by default where available. Add an optional Classic artwork setting and handle items with artwork available in only one style. Read the selected installation or extracted asset copies and keep any generated cache in BetterMule's own directory. Keep game artwork out of the source repository and releases.
+6. Track GoMule feature parity through release testing. Cover collection management, character and stash inspection and transfer, saved filters, item search, gold management, backups, and collection reports such as Flavie. Treat drop-probability calculation as a later companion feature. [GoMule project overview](https://gomule.sourceforge.io/).
 
 See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp](https://github.com/ResurrectedTrader/D2SSharp) as a reference. BetterMule was developed with AI assistance.
 

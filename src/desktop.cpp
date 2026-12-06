@@ -15,7 +15,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cwctype>
+#include <future>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -25,7 +27,9 @@ namespace {
 namespace fs = std::filesystem;
 
 enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemList,
-               focusSearch, archivePath, focusArchivePath, previousPage, nextPage };
+               focusSearch, archivePath, focusArchivePath, previousPage, nextPage, importPane, startImport,
+               importSource, importTables, importProfile, importResults };
+constexpr UINT_PTR importTimer = 1;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
 constexpr std::array columnNames{L"Code", L"Quality", L"Level", L"Category", L"Item ID", L"Batch"};
@@ -50,6 +54,18 @@ std::wstring readText(HWND control)
     std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(control)) + 1, L'\0');
     text.resize(GetWindowTextW(control, text.data(), static_cast<int>(text.size())));
     return text;
+}
+
+fs::path readPath(HWND control)
+{
+    const auto text = readText(control);
+    const auto first = text.find_first_not_of(L" \t");
+    if (first == std::wstring::npos) return {};
+    auto path = std::wstring_view{text}.substr(first, text.find_last_not_of(L" \t") - first + 1);
+    if (path.size() > 1 && path.front() == L'"' && path.back() == L'"') {
+        path = path.substr(1, path.size() - 2);
+    }
+    return fs::path{path};
 }
 
 struct Row {
@@ -95,7 +111,7 @@ public:
 
     void showError(std::string_view message)
     {
-        SetWindowTextW(status_, wide(message).c_str());
+        SetWindowTextW(importVisible_ ? importReport_ : status_, wide(message).c_str());
     }
 
     void load(const fs::path& path)
@@ -144,7 +160,7 @@ public:
         if (!sameArchive) {
             SetWindowTextW(search_, L"");
         }
-        filter();
+        if (!importVisible_) filter();
     }
 
 private:
@@ -165,6 +181,7 @@ private:
         title_ = makeControl(0, L"STATIC", L"Archive", SS_LEFT);
         open_ = makeControl(0, L"BUTTON", L"&Open archive", WS_TABSTOP | BS_PUSHBUTTON, openArchive);
         refresh_ = makeControl(0, L"BUTTON", L"&Refresh", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, refreshArchive);
+        importButton_ = makeControl(0, L"BUTTON", L"Import GoMule", WS_TABSTOP | BS_PUSHBUTTON, importPane);
         pathLabel_ = makeControl(0, L"STATIC", L"Archive file", SS_LEFT);
         pathEntry_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, archivePath);
         SendMessageW(pathEntry_, EM_SETLIMITTEXT, 32767, 0);
@@ -179,6 +196,22 @@ private:
                              LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, itemList);
         previous_ = makeControl(0, L"BUTTON", L"Previous", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, previousPage);
         next_ = makeControl(0, L"BUTTON", L"Next", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, nextPage);
+        sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
+        source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
+        tablesLabel_ = makeControl(0, L"STATIC", L"Game tables folder", SS_LEFT);
+        tables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importTables);
+        profileLabel_ = makeControl(0, L"STATIC", L"Collection profile", SS_LEFT);
+        profile_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, importProfile);
+        for (const auto* label : {L"Select a profile", L"Warlock · Softcore", L"Warlock · Hardcore",
+                                  L"Expansion · Softcore", L"Expansion · Hardcore"}) {
+            SendMessageW(profile_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        }
+        SendMessageW(profile_, CB_SETCURSEL, 0, 0);
+        runImport_ = makeControl(0, L"BUTTON", L"Import items", WS_TABSTOP | BS_PUSHBUTTON, startImport);
+        importReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"Enter an archive path, a GoMule source, and the matching D2R tables.",
+                                    WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                                    importResults);
+        showImportPane(false);
         ListView_SetExtendedListViewStyle(items_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         for (std::size_t index = 0; index < columnNames.size(); ++index) {
             LVCOLUMNW column{};
@@ -201,8 +234,9 @@ private:
         };
         const auto nextFont = makeFont(16, FW_NORMAL);
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
-        for (const auto control : {open_, refresh_, pathLabel_, pathEntry_, categoryLabel_, categories_,
-                                    searchLabel_, search_, items_, status_, previous_, next_}) {
+        for (const auto control : {open_, refresh_, importButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
+                                    searchLabel_, search_, items_, status_, previous_, next_, sourceLabel_, source_,
+                                    tablesLabel_, tables_, profileLabel_, profile_, runImport_, importReport_}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
         }
         SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(nextTitle), TRUE);
@@ -227,10 +261,19 @@ private:
             MoveWindow(control, scaled(x), scaled(y), std::max(0, width), std::max(0, height), TRUE);
         };
         place(title_, 22, 14, scaled(220), scaled(42));
+        MoveWindow(importButton_, right - scaled(398), scaled(19), scaled(148), scaled(34), TRUE);
         MoveWindow(open_, right - scaled(241), scaled(19), scaled(146), scaled(34), TRUE);
         MoveWindow(refresh_, right - scaled(86), scaled(19), scaled(86), scaled(34), TRUE);
         place(pathLabel_, 22, 70, scaled(92), scaled(25));
         place(pathEntry_, 122, 62, right - scaled(122), scaled(31));
+        place(sourceLabel_, 22, 116, scaled(168), scaled(25));
+        place(source_, 193, 108, right - scaled(193), scaled(31));
+        place(tablesLabel_, 22, 158, scaled(168), scaled(25));
+        place(tables_, 193, 150, right - scaled(193), scaled(31));
+        place(profileLabel_, 22, 200, scaled(168), scaled(25));
+        place(profile_, 193, 192, scaled(243), scaled(156));
+        MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
+        place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
         place(categories_, 22, 147, scaled(206), tableBottom - tableTop);
         place(searchLabel_, 248, 116, scaled(129), scaled(25));
@@ -251,17 +294,91 @@ private:
 
     void openPath()
     {
-        const auto name = readText(pathEntry_);
-        const auto first = name.find_first_not_of(L" \t");
-        if (first == std::wstring::npos) {
+        const auto path = readPath(pathEntry_);
+        if (path.empty()) {
             SetFocus(pathEntry_);
             throw std::runtime_error("Enter the path to a BetterMule archive.");
         }
-        auto path = std::wstring_view(name).substr(first, name.find_last_not_of(L" \t") - first + 1);
-        if (path.size() > 1 && path.front() == L'"' && path.back() == L'"') {
-            path = path.substr(1, path.size() - 2);
+        load(path);
+    }
+
+    void showImportPane(bool visible)
+    {
+        importVisible_ = visible;
+        SetWindowTextW(importButton_, visible ? L"Back to archive" : L"Import GoMule");
+        for (const auto control : {open_, refresh_, categoryLabel_, categories_, searchLabel_, search_,
+                                    items_, status_, previous_, next_}) {
+            ShowWindow(control, visible ? SW_HIDE : SW_SHOW);
         }
-        load(fs::path{path});
+        for (const auto control : {sourceLabel_, source_, tablesLabel_, tables_, profileLabel_, profile_,
+                                    runImport_, importReport_}) {
+            ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+        }
+        if (!visible) filter();
+    }
+
+    void beginImport()
+    {
+        if (importJob_.valid()) return;
+        const auto destination = readPath(pathEntry_);
+        const auto source = readPath(source_);
+        const auto directory = readPath(tables_);
+        const auto index = SendMessageW(profile_, CB_GETCURSEL, 0, 0);
+        if (destination.empty() || source.empty() || directory.empty() || index < 1 || index > 4) {
+            throw std::runtime_error("Enter all three paths and select the collection profile.");
+        }
+        const auto extension = destination.extension().wstring();
+        if (_wcsicmp(extension.c_str(), L".sqlite3") && _wcsicmp(extension.c_str(), L".sqlite") &&
+            _wcsicmp(extension.c_str(), L".db")) {
+            throw std::runtime_error("Use an archive filename ending in .sqlite3, .sqlite, or .db.");
+        }
+        const bettermule::CharacterProfile profile{index <= 2 ? 3u : 2u, index % 2 == 0};
+        if (!SetTimer(window_, importTimer, 100, nullptr)) {
+            throw std::runtime_error("Cannot start the import worker.");
+        }
+        try {
+            importJob_ = std::async(std::launch::async, bettermule::importGoMuleCollection,
+                                    destination, source, profile, directory);
+        } catch (...) {
+            KillTimer(window_, importTimer);
+            throw;
+        }
+        for (const auto control : {importButton_, runImport_, pathEntry_, source_, tables_, profile_}) {
+            EnableWindow(control, FALSE);
+        }
+        SetWindowTextW(importReport_, L"Importing GoMule items…");
+    }
+
+    void finishImport()
+    {
+        if (!importJob_.valid() || importJob_.wait_for(std::chrono::seconds{0}) != std::future_status::ready) {
+            return;
+        }
+        KillTimer(window_, importTimer);
+        for (const auto control : {importButton_, runImport_, pathEntry_, source_, tables_, profile_}) {
+            EnableWindow(control, TRUE);
+        }
+        const auto report = importJob_.get();
+        std::wstring details = L"Imported " + std::to_wstring(report.imported) + L" items from " +
+            std::to_wstring(report.files.size()) + L" files\r\n" + std::to_wstring(report.repeated) +
+            L" already imported · " + std::to_wstring(report.empty) + L" empty · " +
+            std::to_wstring(report.failed) + L" failed\r\n\r\n";
+        for (const auto& file : report.files) {
+            details += file.source.filename().wstring() + L"   ";
+            if (!file.error.empty()) details += wide(file.error);
+            else if (file.batch.repeated) details += L"Already imported";
+            else if (file.batch.count == 0) details += L"Empty";
+            else details += std::to_wstring(file.batch.count) + L" items imported";
+            details += L"\r\n";
+        }
+        if (report.imported || report.repeated) {
+            try {
+                load(readPath(pathEntry_));
+            } catch (const std::exception& error) {
+                details += L"\r\nArchive refresh failed. " + wide(error.what());
+            }
+        }
+        SetWindowTextW(importReport_, details.c_str());
     }
 
     void openDroppedFile(HDROP drop)
@@ -354,19 +471,31 @@ private:
         }
         case WM_COMMAND:
             switch (LOWORD(wParam)) {
-            case openArchive: openPath(); return 0;
-            case refreshArchive: if (!path_.empty()) load(path_); return 0;
-            case focusSearch: if (!path_.empty()) SetFocus(search_); return 0;
+            case openArchive: if (!importVisible_) openPath(); return 0;
+            case refreshArchive: if (!importVisible_ && !path_.empty()) load(path_); return 0;
+            case focusSearch: if (!importVisible_ && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
+            case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
+            case startImport: beginImport(); return 0;
             case categoryList: if (HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
-            case searchBox: if (HIWORD(wParam) == EN_CHANGE) filter(); return 0;
+            case searchBox: if (!importVisible_ && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case previousPage: if (firstVisible_ >= pageSize) showPage(firstVisible_ - pageSize); return 0;
             case nextPage: if (visible_.size() - firstVisible_ > pageSize) showPage(firstVisible_ + pageSize); return 0;
             }
             break;
         case WM_DROPFILES:
+            if (importVisible_) {
+                DragFinish(reinterpret_cast<HDROP>(wParam));
+                return 0;
+            }
             openDroppedFile(reinterpret_cast<HDROP>(wParam));
             return 0;
+        case WM_TIMER:
+            if (wParam == importTimer) finishImport();
+            return 0;
+        case WM_CLOSE:
+            if (importJob_.valid()) return 0;
+            break;
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
@@ -376,6 +505,10 @@ private:
 
     HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{},
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, previous_{}, next_{};
+    HWND importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
+         profileLabel_{}, profile_{}, runImport_{}, importReport_{};
+    bool importVisible_ = false;
+    std::future<bettermule::GoMuleImportReport> importJob_;
     HFONT font_{}, titleFont_{};
     UINT dpi_ = 96;
     fs::path path_;
