@@ -17,5 +17,7 @@
 - Tested duplicate retries, concurrent deposits, and rollback after a forced failure in the middle of a batch.
 - Added batch withdrawals from the SQLite archive into v105 inventories and personal stashes, including recoverable export and migration of existing archives.
 - Verified rollback for insufficient space and simulated database failure, preserved socketed records, and two-item export parity with D2SSharp.
+- Added batch archive withdrawals to writable normal shared stash tabs, preserving other tabs and using the existing recovery and re-export flow.
+- Verified shared stash profile isolation, migration from existing archives, and export parity with D2SSharp. D2R 3.0.91735 displayed both withdrawn items on the selected shared page in an isolated offline session.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.

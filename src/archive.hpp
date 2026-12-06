@@ -35,6 +35,9 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
                                     const std::filesystem::path& filename,
                                     CharacterDestination destination,
                                     std::vector<std::size_t> ids, const GameTables* tables);
+ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes stash,
+                                 const std::filesystem::path& filename, std::size_t tab,
+                                 std::vector<std::size_t> ids, const GameTables* tables);
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);

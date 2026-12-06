@@ -147,18 +147,15 @@ int checkSchema(const Database& db, bool write)
     constexpr int applicationId = 0x424d554c; // BMUL
     const auto identity = readInteger(db, "PRAGMA application_id");
     const auto version = readInteger(db, "PRAGMA user_version");
-    if (identity == applicationId && version == 2) {
-        return 2;
+    const bool supported = identity == applicationId && version >= 1 && version <= 3;
+    if (supported && (!write || version == 3)) {
+        return static_cast<int>(version);
     }
-    const bool versionOne = identity == applicationId && version == 1;
-    if (versionOne && !write) {
-        return 1;
-    }
-    if (!versionOne && (!write || identity != 0 || version != 0 ||
-        readInteger(db, "SELECT count(*) FROM sqlite_schema") != 0)) {
+    if (!supported && (!write || identity != 0 || version != 0 ||
+                       readInteger(db, "SELECT count(*) FROM sqlite_schema") != 0)) {
         throw std::runtime_error("Not a supported BetterMule archive");
     }
-    if (!versionOne) {
+    if (version == 0) {
         db.execute(R"sql(
         CREATE TABLE deposits (
             id INTEGER PRIMARY KEY,
@@ -183,7 +180,8 @@ int checkSchema(const Database& db, bool write)
         const auto setApplicationId = "PRAGMA application_id = " + std::to_string(applicationId);
         db.execute(setApplicationId.c_str());
     }
-    db.execute(R"sql(
+    if (version <= 1) {
+        db.execute(R"sql(
         CREATE TABLE withdrawals (
             id INTEGER PRIMARY KEY,
             filename TEXT NOT NULL,
@@ -196,9 +194,11 @@ int checkSchema(const Database& db, bool write)
             item_id INTEGER PRIMARY KEY REFERENCES items(id),
             withdrawal_id INTEGER NOT NULL REFERENCES withdrawals(id)
         );
-        PRAGMA user_version = 2;
-    )sql");
-    return 2;
+        )sql");
+    }
+    db.execute("ALTER TABLE withdrawals ADD COLUMN shared INTEGER NOT NULL DEFAULT 0 "
+               "CHECK(shared IN (0, 1)); PRAGMA user_version = 3");
+    return 3;
 }
 
 void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* sql)
@@ -209,12 +209,14 @@ void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* 
         throw std::runtime_error("This save snapshot was already used. Export the recorded batch first.");
     }
 }
-std::string checkedFilename(const std::filesystem::path& filename)
+std::string checkedFilename(const std::filesystem::path& filename, bool shared = false)
 {
     const auto utf8 = filename.u8string();
     const std::string result(utf8.begin(), utf8.end());
-    if (result.find_first_of("/\\:") != result.npos || result.find('\0') != result.npos ||
-        filename.extension() != ".d2s") {
+    if (result.find_first_of("/\\:") != result.npos || result.find('\0') != result.npos) {
+        throw std::runtime_error("Invalid save filename");
+    }
+    if (!shared && filename.extension() != ".d2s") {
         throw std::runtime_error("Expected a character filename ending in .d2s");
     }
     return result;
@@ -310,13 +312,23 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
     return {batch, indices.size(), false};
 }
 
-ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBytes character,
-                                    const std::filesystem::path& filename,
-                                    CharacterDestination destination,
-                                    std::vector<std::size_t> ids, const GameTables* tables)
+namespace {
+
+ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
+                           const std::filesystem::path& filename, std::int64_t destination,
+                           bool shared, std::vector<std::size_t> ids, const GameTables* tables)
 {
-    const auto name = checkedFilename(filename);
-    const auto profile = offlineCharacterProfile(character);
+    const auto name = checkedFilename(filename, shared);
+    const auto profile = shared ? sharedStashProfile(name) : offlineCharacterProfile(save);
+    // Two empty shared stashes can be byte-identical across eras and modes.
+    // Namespace their retry keys while retaining the complete original bytes.
+    SaveBuffer sharedSnapshot;
+    if (shared) {
+        sharedSnapshot = {0, 'B', 'M', 'S', static_cast<std::uint8_t>(profile.era),
+                          static_cast<std::uint8_t>(profile.hardcore)};
+        sharedSnapshot.insert(sharedSnapshot.end(), save.begin(), save.end());
+    }
+    const SaveBytes snapshot = shared ? SaveBytes{sharedSnapshot} : save;
     std::ranges::sort(ids);
     if (ids.empty() || ids.front() == 0 ||
         ids.back() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) ||
@@ -327,22 +339,23 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
     for (const auto id : ids) {
         selection += std::to_string(id) + ',';
     }
-    const auto page = destination == CharacterDestination::inventory ? 1 : 5;
-
     Database db(archive, SQLITE_OPEN_READWRITE);
     Transaction transaction(db);
     checkSchema(db, true);
     {
-        Statement existing(db, "SELECT id, selection, destination FROM withdrawals WHERE original = ?1");
-        existing.bind(1, character);
+        Statement existing(db, "SELECT id, selection, destination, shared FROM withdrawals WHERE original = ?1");
+        existing.bind(1, snapshot);
         if (existing.next()) {
-            if (existing.string(1) != selection || existing.integer(2) != page) {
+            if (existing.string(1) != selection || existing.integer(2) != destination ||
+                existing.integer(3) != shared) {
                 throw std::runtime_error("This save snapshot already has a withdrawal. Export it first.");
             }
             return {existing.integer(0), ids.size(), true};
         }
     }
-    requireUnusedSnapshot(db, character, "SELECT 1 FROM deposits WHERE original = ?1");
+    if (!shared) {
+        requireUnusedSnapshot(db, save, "SELECT 1 FROM deposits WHERE original = ?1");
+    }
 
     Statement find(db, "SELECT items.record, deposits.era, deposits.hardcore "
                        "FROM items JOIN deposits ON deposits.id = items.deposit_id "
@@ -356,20 +369,23 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
             throw std::runtime_error("Archive item is unavailable: " + std::to_string(id));
         }
         if (find.integer(1) != profile.era || find.integer(2) != profile.hardcore) {
-            throw std::runtime_error("Archive item and character must match era and hardcore mode");
+            throw std::runtime_error("Archive item and destination must match era and hardcore mode");
         }
         records.push_back(find.bytes(0));
         find.reset();
     }
 
-    const auto edited = insertArchivedItems(character, records, destination, tables);
-    Statement withdrawal(db, "INSERT INTO withdrawals(filename, original, edited, selection, destination) "
-                             "VALUES(?1, ?2, ?3, ?4, ?5)");
+    const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables)
+        : insertArchivedItems(save, records, destination == 1 ? CharacterDestination::inventory
+                                                              : CharacterDestination::personalStash, tables);
+    Statement withdrawal(db, "INSERT INTO withdrawals(filename, original, edited, selection, destination, shared) "
+                             "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
     withdrawal.bind(1, name);
-    withdrawal.bind(2, character);
+    withdrawal.bind(2, snapshot);
     withdrawal.bind(3, edited);
     withdrawal.bind(4, selection);
-    withdrawal.bind(5, page);
+    withdrawal.bind(5, destination);
+    withdrawal.bind(6, shared);
     withdrawal.next();
     const std::int64_t batch = sqlite3_last_insert_rowid(db.get());
     Statement mark(db, "INSERT INTO withdrawn_items(item_id, withdrawal_id) VALUES(?1, ?2)");
@@ -381,6 +397,28 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
     }
     transaction.commit();
     return {batch, ids.size(), false};
+}
+
+} // namespace
+
+ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBytes character,
+                                    const std::filesystem::path& filename,
+                                    CharacterDestination destination,
+                                    std::vector<std::size_t> ids, const GameTables* tables)
+{
+    const auto page = destination == CharacterDestination::inventory ? 1 : 5;
+    return withdrawItems(archive, character, filename, page, false, std::move(ids), tables);
+}
+
+ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes stash,
+                                 const std::filesystem::path& filename, std::size_t tab,
+                                 std::vector<std::size_t> ids, const GameTables* tables)
+{
+    if (tab == 0 || tab > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        throw std::runtime_error("Shared stash tab number is out of range");
+    }
+    return withdrawItems(archive, stash, filename, static_cast<std::int64_t>(tab), true,
+                         std::move(ids), tables);
 }
 
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive)
@@ -411,17 +449,29 @@ ArchiveExport readExport(const std::filesystem::path& archive, std::int64_t batc
     if (withdrawal && version == 1) {
         throw std::runtime_error("Archive has no withdrawals");
     }
-    Statement query(db, withdrawal ? "SELECT filename, edited FROM withdrawals WHERE id = ?1"
-                                   : "SELECT filename, edited FROM deposits WHERE id = ?1");
+    const char* sql = "SELECT filename, edited, 0 FROM deposits WHERE id = ?1";
+    if (withdrawal) {
+        sql = version == 2 ? "SELECT filename, edited, 0 FROM withdrawals WHERE id = ?1"
+                           : "SELECT filename, edited, shared FROM withdrawals WHERE id = ?1";
+    }
+    Statement query(db, sql);
     query.bind(1, batch);
     if (!query.next()) {
         throw std::runtime_error("Archive batch does not exist");
     }
     const auto name = query.string(0);
     const std::filesystem::path filename{std::u8string(name.begin(), name.end())};
-    checkedFilename(filename);
+    const bool shared = query.integer(2) != 0;
+    checkedFilename(filename, shared);
     auto bytes = query.bytes(1);
-    validateCharacterHeader(bytes);
+    if (shared) {
+        sharedStashProfile(name);
+        if (readStashTabs(bytes).empty()) {
+            throw std::runtime_error("Archive export has no shared stash tabs");
+        }
+    } else {
+        validateCharacterHeader(bytes);
+    }
     return {filename, std::move(bytes)};
 }
 

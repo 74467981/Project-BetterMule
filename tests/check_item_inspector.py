@@ -242,7 +242,8 @@ def check_archive(executable, root):
 
     for label in ("archive-export", "archive-retry"):
         output = root / label
-        assert run("--archive-export", database, "1", output).returncode == 0
+        exported = run("--archive-export", database, "1", output)
+        assert exported.returncode == 0, exported.stderr
         assert (output / "saves" / hero.name).read_bytes() == character(105, [kept])
 
     edited = root / "archive-export" / "saves" / hero.name
@@ -338,7 +339,7 @@ def check_archive_withdrawal(executable, root):
         assert (destination / "saves" / patient.name).read_bytes() == expected
 
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -355,6 +356,91 @@ def check_archive_withdrawal(executable, root):
     with closing(sqlite3.connect(rollback)) as db:
         assert db.execute("SELECT count(*) FROM withdrawals").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (0,)
+
+
+def check_shared_archive_withdrawal(executable, root):
+    database = root / "shared-archive.sqlite3"
+    hero = root / "stash-donor.d2s"
+    tables = root / "tables"
+    socket = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    armor = extended_armor() + socket
+    small = compact_rune(105, page=1, x=3, y=0, stack=None)
+    hero.write_bytes(character(105, [armor, small, small]))
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    def withdraw(path, tab, ids):
+        before = path.read_bytes()
+        completed = run("--archive-withdraw-shared", database, path, tab, ids, "--tables", tables)
+        assert path.read_bytes() == before
+        return completed
+
+    deposit = run("--archive-deposit", database, hero, "1,2,3", "--tables", tables)
+    assert deposit.returncode == 0, deposit.stderr
+    edited = root / "shared-archive-deposit"
+    assert run("--archive-export", database, "1", edited).returncode == 0
+    withdrawn = run("--archive-withdraw", database, edited / "saves" / hero.name,
+                    "inventory", "3", "--tables", tables)
+    assert withdrawn.returncode == 0, withdrawn.stderr
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript("ALTER TABLE withdrawals DROP COLUMN shared; PRAGMA user_version=2;")
+
+    sibling = stash_tab(1, 105, item_list(compact_rune(105)))
+    chronicle = stash_tab(2, 105, b"\xc0\xed\xea\xc0" + b"\x00" * 16)
+    normal = stash_tab(0, 105, item_list(compact_rune(105, x=1, y=1, stack=None)))
+    stash_input = sibling + normal + chronicle
+    canonical = "ModernSharedStashSoftCoreV2.d2i"
+    stash = root / canonical
+    stash.write_bytes(stash_input)
+
+    assert "writable normal tab" in withdraw(stash, "1", "1,2").stderr
+    assert "writable normal tab" in withdraw(stash, "3", "1,2").stderr
+    assert "out of range" in withdraw(stash, "4", "1,2").stderr
+    wrong = root / "ModernSharedStashHardCoreV2.d2i"
+    wrong.write_bytes(stash_input)
+    assert "match era and hardcore" in withdraw(wrong, "2", "1,2").stderr
+    renamed = root / "renamed.d2i"
+    renamed.write_bytes(stash_input)
+    assert "original shared stash filename" in withdraw(renamed, "2", "1,2").stderr
+
+    crowded = root / "crowded"
+    crowded.mkdir()
+    full = crowded / canonical
+    fillers = [compact_rune(105, x=x, y=y, stack=None)
+               for y in range(10) for x in range(10) if x >= 2 or y >= 2]
+    full.write_bytes(stash_tab(0, 105, item_list(*fillers)))
+    assert "no contiguous space" in withdraw(full, "1", "1,2").stderr
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+
+    result = withdraw(stash, "2", "2,1")
+    assert result.returncode == 0 and "batch=2 withdrawn=2 already_withdrawn=false" in result.stdout
+    assert "batch=2 withdrawn=2 already_withdrawn=true" in withdraw(stash, "2", "1,2").stdout
+    assert withdraw(stash, "1", "1,2").returncode == 1
+    assert "archive items=0" in run("--archive-list", database).stdout
+
+    body = item_list(compact_rune(105, x=1, y=1, stack=None),
+                     extended_armor(x=2, y=0) + socket,
+                     compact_rune(105, x=0, y=0, stack=None))
+    expected = sibling + stash_tab(0, 105, body) + chronicle
+    for label in ("shared-result", "shared-retry"):
+        output = root / label
+        result = run("--archive-export-withdrawal", database, "2", output)
+        assert result.returncode == 0, result.stderr
+        assert (output / "saves" / canonical).read_bytes() == expected
+
+    previous = root / "previous-character-withdrawal"
+    assert run("--archive-export-withdrawal", database, "1", previous).returncode == 0
+    assert (previous / "saves" / hero.name).read_bytes() == character(
+        105, [compact_rune(105, page=1, x=0, y=0, stack=None)],
+    )
+
+    hard_hero = root / "hardcore-donor.d2s"
+    hard_hero.write_bytes(character(105, [small], hardcore=True))
+    assert run("--archive-deposit", database, hard_hero, "1", "--tables", tables).returncode == 0
+    result = withdraw(wrong, "2", "4")
+    assert result.returncode == 0, result.stderr  # The hard and soft stash inputs match byte for byte.
 
 
 def check_transfers(executable, root, siblings):
@@ -478,6 +564,7 @@ def main():
         check_equipment_transfer(executable, root)
         check_archive(executable, root)
         check_archive_withdrawal(executable, root)
+        check_shared_archive_withdrawal(executable, root)
 
     print("Item inspection, transfer, and archive checks passed")
 

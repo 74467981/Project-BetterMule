@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -126,15 +127,67 @@ void appendItem(SaveBuffer& bytes, const ItemList& list, SaveBytes item)
     writeLittleEndian(std::span{bytes}.subspan(list.countOffset, 2), list.declaredCount + 1);
 }
 
-} // namespace
-
-std::string_view expectedStashName(SaveBytes character)
+std::string_view stashName(CharacterProfile profile)
 {
-    const auto profile = offlineCharacterProfile(character);
     if (profile.era == 2) {
         return profile.hardcore ? "SharedStashHardCoreV2.d2i" : "SharedStashSoftCoreV2.d2i";
     }
     return profile.hardcore ? "ModernSharedStashHardCoreV2.d2i" : "ModernSharedStashSoftCoreV2.d2i";
+}
+
+StashTab writableStashTab(SaveBytes stash, std::size_t tabNumber)
+{
+    const auto tabs = readStashTabs(stash);
+    if (tabNumber == 0 || tabNumber > tabs.size()) {
+        throw std::runtime_error("Shared stash tab number is out of range");
+    }
+    const auto& tab = tabs[tabNumber - 1];
+    if (tab.format != 2 || tab.version != transferVersion || tab.type != 0 || tab.withdrawOnly) {
+        throw std::runtime_error("Select a writable normal tab in a format-2 v105 shared stash");
+    }
+    return tab;
+}
+
+SaveBytes stashContents(SaveBytes stash, StashTab tab)
+{
+    return stash.subspan(tab.offset + stashHeaderSize, tab.size - stashHeaderSize);
+}
+
+SaveBuffer replaceStashContents(SaveBytes stash, StashTab tab, SaveBytes body)
+{
+    const auto newTabSize = stashHeaderSize + body.size();
+    if (newTabSize > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::runtime_error("Shared stash tab size is at the format limit");
+    }
+    const auto prefix = stash.first(tab.offset + stashHeaderSize);
+    const auto suffix = stash.subspan(tab.offset + tab.size);
+    SaveBuffer result(prefix.begin(), prefix.end());
+    result.insert(result.end(), body.begin(), body.end());
+    result.insert(result.end(), suffix.begin(), suffix.end());
+    writeLittleEndian(std::span{result}.subspan(tab.offset + 16, 2),
+                      static_cast<std::uint32_t>(newTabSize));
+    return result;
+}
+
+} // namespace
+
+std::string_view expectedStashName(SaveBytes character)
+{
+    return stashName(offlineCharacterProfile(character));
+}
+
+CharacterProfile sharedStashProfile(std::string_view filename)
+{
+    constexpr std::array profiles{CharacterProfile{2, false}, CharacterProfile{2, true},
+                                  CharacterProfile{3, false}, CharacterProfile{3, true}};
+    for (const auto profile : profiles) {
+        if (std::ranges::equal(filename, stashName(profile), [](unsigned char a, unsigned char b) {
+                return std::tolower(a) == std::tolower(b);
+            })) {
+            return profile;
+        }
+    }
+    throw std::runtime_error("Use the original shared stash filename to identify era and hardcore mode");
 }
 
 TransferResult transferItem(SaveBytes character, SaveBytes stash,
@@ -144,16 +197,9 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
     if (validateCharacterHeader(character) != transferVersion) {
         throw std::runtime_error("Transfer requires a v105 character");
     }
-    const auto tabs = readStashTabs(stash);
-    if (tabNumber == 0 || tabNumber > tabs.size()) {
-        throw std::runtime_error("Shared stash tab number is out of range");
-    }
-    const auto& tab = tabs[tabNumber - 1];
-    if (tab.format != 2 || tab.version != transferVersion || tab.type != 0 || tab.withdrawOnly) {
-        throw std::runtime_error("Select a writable normal tab in a format-2 v105 shared stash");
-    }
+    const auto tab = writableStashTab(stash, tabNumber);
 
-    const auto tabBody = stash.subspan(tab.offset + stashHeaderSize, tab.size - stashHeaderSize);
+    const auto tabBody = stashContents(stash, tab);
     const auto characterItems = readCharacterItems(character, transferVersion, tables);
     const auto stashItems = readStashItems(tabBody, transferVersion, tables);
     requireComplete(characterItems, "Character");
@@ -200,33 +246,22 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
     }
     updateCharacterHeader(newCharacter);
 
-    const auto newTabSize = stashHeaderSize + newTabBody.size();
-    if (newTabSize > std::numeric_limits<std::uint16_t>::max()) {
-        throw std::runtime_error("Shared stash tab size is at the format limit");
-    }
-    const auto prefix = stash.first(tab.offset + stashHeaderSize);
-    const auto suffix = stash.subspan(tab.offset + tab.size);
-    SaveBuffer newStash(prefix.begin(), prefix.end());
-    newStash.insert(newStash.end(), newTabBody.begin(), newTabBody.end());
-    newStash.insert(newStash.end(), suffix.begin(), suffix.end());
-    writeLittleEndian(std::span{newStash}.subspan(tab.offset + 16, 2),
-                      static_cast<std::uint32_t>(newTabSize));
-    return {std::move(newCharacter), std::move(newStash), item.code};
+    return {std::move(newCharacter), replaceStashContents(stash, tab, newTabBody), item.code};
 }
 
-SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
-                               CharacterDestination destination, const GameTables* tables)
+namespace {
+
+SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
+                           std::span<const SaveBuffer> records, unsigned page,
+                           bool shared, const GameTables* tables)
 {
-    const auto list = readCharacterItems(character, transferVersion, tables);
-    requireComplete(list, "Character");
     if (records.size() > std::numeric_limits<std::uint16_t>::max() - list.declaredCount) {
         throw std::runtime_error("Destination item count is at the format limit");
     }
-    const auto page = destination == CharacterDestination::inventory ? inventoryPage : stashPage;
     const auto height = page == inventoryPage ? inventoryHeight : stashHeight;
-    Grid grid(list, page, height, false, tables);
+    Grid grid(list, page, height, shared, tables);
 
-    SaveBuffer edited(character.begin(), character.begin() + list.endOffset);
+    SaveBuffer edited(destination.begin(), destination.begin() + list.endOffset);
     for (const auto& record : records) {
         const auto item = readArchivedItem(record, tables);
         if (item.mode != storedMode || (item.page != inventoryPage && item.page != stashPage) ||
@@ -241,11 +276,33 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
         placeItem(placed, page, *cell);
         edited.insert(edited.end(), placed.begin(), placed.end());
     }
-    edited.insert(edited.end(), character.begin() + list.endOffset, character.end());
+    edited.insert(edited.end(), destination.begin() + list.endOffset, destination.end());
     writeLittleEndian(std::span{edited}.subspan(list.countOffset, 2),
                      list.declaredCount + static_cast<unsigned>(records.size()));
+    return edited;
+}
+
+} // namespace
+
+SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
+                               CharacterDestination destination, const GameTables* tables)
+{
+    const auto list = readCharacterItems(character, transferVersion, tables);
+    requireComplete(list, "Character");
+    const auto page = destination == CharacterDestination::inventory ? inventoryPage : stashPage;
+    auto edited = fillFromArchive(character, list, records, page, false, tables);
     updateCharacterHeader(edited);
     return edited;
+}
+
+SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
+                                            std::size_t tabNumber, const GameTables* tables)
+{
+    const auto tab = writableStashTab(stash, tabNumber);
+    const auto body = stashContents(stash, tab);
+    const auto list = readStashItems(body, transferVersion, tables);
+    requireComplete(list, "Shared stash tab");
+    return replaceStashContents(stash, tab, fillFromArchive(body, list, records, stashPage, true, tables));
 }
 
 } // namespace bettermule
