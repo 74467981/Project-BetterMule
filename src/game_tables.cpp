@@ -195,6 +195,7 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
     for (const auto* filename : {"armor.txt", "weapons.txt", "misc.txt"}) {
         Table table(directory / filename);
         const auto code = table.column("code");
+        const auto name = table.findColumn("name");
         const auto type = table.column("type");
         const auto secondaryType = table.findColumn("type2");
         const auto quest = table.column("quest");
@@ -218,6 +219,9 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
             const auto [item, inserted] = result.items_.try_emplace(
                 std::string{key}, classify(ancestors, isQuest, check, size));
             if (inserted) {
+                if (name && !table.value(*name).empty()) {
+                    result.itemNames_.emplace(item->first, table.value(*name));
+                }
                 if (secondaryType) {
                     ancestors.merge(itemAncestors(types, std::string{table.value(*secondaryType)}));
                 }
@@ -239,6 +243,12 @@ std::optional<ItemLayout> GameTables::item(const std::string& code) const
         return found->second;
     }
     return std::nullopt;
+}
+
+std::string_view GameTables::itemName(const std::string& code) const
+{
+    const auto found = itemNames_.find(code);
+    return found == itemNames_.end() ? std::string_view{code} : std::string_view{found->second};
 }
 
 const std::vector<std::string>* GameTables::codesForType(const std::string& type) const

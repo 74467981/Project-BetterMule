@@ -54,13 +54,15 @@ Build the native desktop program on Windows with MinGW-w64 and its static SQLite
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
 windres -I src src/desktop.rc -O coff -o build/desktop-res.o
-g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static src/desktop.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o -lsqlite3 -lcomctl32 -lgdi32 -lshell32 -o build/BetterMule.exe
+g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static src/desktop.cpp src/character_view.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o -lsqlite3 -lcomctl32 -lgdi32 -lshell32 -o build/BetterMule.exe
 .\build\BetterMule.exe
 ```
 
 Drop an existing BetterMule SQLite file onto the window, or paste its path into **Archive file** and choose **Open archive**. You can also pass the archive path as the executable's argument. Select a category to narrow the item list and search for a base item code such as `r01` or an exact archive item ID. Use **Previous** and **Next** to browse the results. Press **Ctrl+O** to focus the archive path, **Ctrl+F** to focus search, or **F5** to refresh after a command-line change.
 
 Choose **Import GoMule**. Enter the destination archive, a `.d2x` file or folder, and the matching D2R tables folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection. Rule editing and withdrawals are currently available through the command line.
+
+Choose **Character storage** and supply an offline v105 `.d2s` file and its matching game tables. **Load preview** shows the inventory and personal stash at their saved positions. Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. The preview opens the save read-only. Item sprites and the remaining containers are planned.
 
 ## Experimental transfer
 

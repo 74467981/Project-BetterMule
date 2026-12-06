@@ -26,5 +26,7 @@
 - Added a native Windows desktop preview with read-only archive browsing, virtual category counts, paginated results, and live search by item code or archive ID.
 - Checked opening, category changes, pagination, search, and refresh in the Windows desktop preview with a 3,600-item test archive.
 - Added a GoMule import screen with profile selection, background import, per-file results, and automatic archive refresh. The desktop and command-line tools share the same import service.
+- Added a read-only character storage preview with inventory and personal stash grids, item footprints, and item details.
+- Checked a four-cell socketed item on a synthetic save and 34 stored items on a public v105 reference save in the Windows preview.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.

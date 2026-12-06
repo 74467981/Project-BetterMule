@@ -12,6 +12,7 @@
 #include <shellapi.h>
 
 #include "archive.hpp"
+#include "desktop_ui.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,7 +29,7 @@ namespace fs = std::filesystem;
 
 enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemList,
                focusSearch, archivePath, focusArchivePath, previousPage, nextPage, importPane, startImport,
-               importSource, importTables, importProfile, importResults };
+               importSource, importTables, importProfile, importResults, characterPreview };
 constexpr UINT_PTR importTimer = 1;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
@@ -37,36 +38,9 @@ constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"
                                   L"Set", L"Rare", L"Unique", L"Crafted", L"Tempered"};
 constexpr std::size_t pageSize = 100;
 
-std::wstring wide(std::string_view text)
-{
-    if (text.empty()) {
-        return {};
-    }
-    const auto length = static_cast<int>(text.size());
-    const int units = MultiByteToWideChar(CP_UTF8, 0, text.data(), length, nullptr, 0);
-    std::wstring result(units, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), length, result.data(), units);
-    return result;
-}
-
-std::wstring readText(HWND control)
-{
-    std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(control)) + 1, L'\0');
-    text.resize(GetWindowTextW(control, text.data(), static_cast<int>(text.size())));
-    return text;
-}
-
-fs::path readPath(HWND control)
-{
-    const auto text = readText(control);
-    const auto first = text.find_first_not_of(L" \t");
-    if (first == std::wstring::npos) return {};
-    auto path = std::wstring_view{text}.substr(first, text.find_last_not_of(L" \t") - first + 1);
-    if (path.size() > 1 && path.front() == L'"' && path.back() == L'"') {
-        path = path.substr(1, path.size() - 2);
-    }
-    return fs::path{path};
-}
+using bettermule::desktop::readPath;
+using bettermule::desktop::readText;
+using bettermule::desktop::wide;
 
 struct Row {
     std::array<std::wstring, columnNames.size()> cells;
@@ -182,6 +156,7 @@ private:
         open_ = makeControl(0, L"BUTTON", L"&Open archive", WS_TABSTOP | BS_PUSHBUTTON, openArchive);
         refresh_ = makeControl(0, L"BUTTON", L"&Refresh", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, refreshArchive);
         importButton_ = makeControl(0, L"BUTTON", L"Import GoMule", WS_TABSTOP | BS_PUSHBUTTON, importPane);
+        characterButton_ = makeControl(0, L"BUTTON", L"Character storage", WS_TABSTOP | BS_PUSHBUTTON, characterPreview);
         pathLabel_ = makeControl(0, L"STATIC", L"Archive file", SS_LEFT);
         pathEntry_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, archivePath);
         SendMessageW(pathEntry_, EM_SETLIMITTEXT, 32767, 0);
@@ -234,7 +209,7 @@ private:
         };
         const auto nextFont = makeFont(16, FW_NORMAL);
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
-        for (const auto control : {open_, refresh_, importButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
+        for (const auto control : {open_, refresh_, importButton_, characterButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
                                     searchLabel_, search_, items_, status_, previous_, next_, sourceLabel_, source_,
                                     tablesLabel_, tables_, profileLabel_, profile_, runImport_, importReport_}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
@@ -261,6 +236,7 @@ private:
             MoveWindow(control, scaled(x), scaled(y), std::max(0, width), std::max(0, height), TRUE);
         };
         place(title_, 22, 14, scaled(220), scaled(42));
+        MoveWindow(characterButton_, right - scaled(558), scaled(19), scaled(150), scaled(34), TRUE);
         MoveWindow(importButton_, right - scaled(398), scaled(19), scaled(148), scaled(34), TRUE);
         MoveWindow(open_, right - scaled(241), scaled(19), scaled(146), scaled(34), TRUE);
         MoveWindow(refresh_, right - scaled(86), scaled(19), scaled(86), scaled(34), TRUE);
@@ -306,7 +282,7 @@ private:
     {
         importVisible_ = visible;
         SetWindowTextW(importButton_, visible ? L"Back to archive" : L"Import GoMule");
-        for (const auto control : {open_, refresh_, categoryLabel_, categories_, searchLabel_, search_,
+        for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
                                     items_, status_, previous_, next_}) {
             ShowWindow(control, visible ? SW_HIDE : SW_SHOW);
         }
@@ -476,6 +452,14 @@ private:
             case focusSearch: if (!importVisible_ && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
+            case characterPreview:
+                if (IsWindow(characterWindow_)) {
+                    ShowWindow(characterWindow_, SW_RESTORE);
+                    SetForegroundWindow(characterWindow_);
+                } else {
+                    characterWindow_ = bettermule::desktop::showCharacterView(window_, readPath(tables_));
+                }
+                return 0;
             case startImport: beginImport(); return 0;
             case categoryList: if (HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
             case searchBox: if (!importVisible_ && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
@@ -497,6 +481,7 @@ private:
             if (importJob_.valid()) return 0;
             break;
         case WM_DESTROY:
+            if (IsWindow(characterWindow_)) DestroyWindow(characterWindow_);
             PostQuitMessage(0);
             return 0;
         }
@@ -505,7 +490,7 @@ private:
 
     HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{},
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, previous_{}, next_{};
-    HWND importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
+    HWND characterWindow_{}, characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, runImport_{}, importReport_{};
     bool importVisible_ = false;
     std::future<bettermule::GoMuleImportReport> importJob_;
@@ -560,7 +545,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     MSG message{};
     BOOL result;
     while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
-        if (TranslateAcceleratorW(window, accelerators, &message)) {
+        const auto root = GetAncestor(message.hwnd, GA_ROOT);
+        if (root == window && TranslateAcceleratorW(window, accelerators, &message)) {
             continue;
         }
         if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN &&
@@ -568,7 +554,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
             SendMessageW(window, WM_COMMAND, openArchive, 0);
             continue;
         }
-        if (message.message != WM_KEYDOWN || message.wParam != VK_TAB || !IsDialogMessageW(window, &message)) {
+        if (message.message != WM_KEYDOWN || message.wParam != VK_TAB ||
+            !IsDialogMessageW(root, &message)) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
