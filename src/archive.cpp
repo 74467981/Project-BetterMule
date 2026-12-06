@@ -11,6 +11,7 @@
 #include <memory>
 #include <numeric>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace bettermule {
 namespace {
@@ -153,8 +154,8 @@ int checkSchema(const Database& db, bool write)
     constexpr int applicationId = 0x424d554c; // BMUL
     const auto identity = readInteger(db, "PRAGMA application_id");
     const auto version = readInteger(db, "PRAGMA user_version");
-    const bool supported = identity == applicationId && version >= 1 && version <= 4;
-    if (supported && (!write || version == 4)) {
+    const bool supported = identity == applicationId && version >= 1 && version <= 5;
+    if (supported && (!write || version == 5)) {
         return static_cast<int>(version);
     }
     if (!supported && (!write || identity != 0 || version != 0 ||
@@ -206,11 +207,44 @@ int checkSchema(const Database& db, bool write)
         db.execute("ALTER TABLE withdrawals ADD COLUMN shared INTEGER NOT NULL DEFAULT 0 "
                    "CHECK(shared IN (0, 1))");
     }
-    db.execute("ALTER TABLE deposits ADD COLUMN gomule INTEGER NOT NULL DEFAULT 0 "
-               "CHECK(gomule IN (0, 1)); "
-               "CREATE UNIQUE INDEX gomule_source ON deposits(selection) WHERE gomule = 1; "
-               "PRAGMA user_version = 4");
-    return 4;
+    if (version <= 3) {
+        db.execute("ALTER TABLE deposits ADD COLUMN gomule INTEGER NOT NULL DEFAULT 0 "
+                   "CHECK(gomule IN (0, 1)); "
+                   "CREATE UNIQUE INDEX gomule_source ON deposits(selection) WHERE gomule = 1");
+    }
+    db.execute(R"sql(
+        CREATE TABLE sorting_rules (
+            priority INTEGER PRIMARY KEY,
+            category TEXT NOT NULL,
+            item_type TEXT NOT NULL,
+            code TEXT NOT NULL,
+            quality INTEGER NOT NULL,
+            min_level INTEGER NOT NULL,
+            max_level INTEGER NOT NULL
+        );
+        CREATE TABLE sorting_item_types (
+            item_type TEXT NOT NULL,
+            code TEXT NOT NULL,
+            PRIMARY KEY (item_type, code)
+        ) WITHOUT ROWID;
+        CREATE VIEW sorted_archive AS
+            SELECT id, deposit_id, source_index, code, quality, level,
+                   coalesce((
+                       SELECT rule.category FROM sorting_rules AS rule
+                       WHERE (rule.code = '' OR rule.code = items.code)
+                         AND (rule.quality = 0 OR rule.quality = items.quality)
+                         AND items.level BETWEEN rule.min_level AND rule.max_level
+                         AND (rule.item_type = '' OR EXISTS (
+                             SELECT 1 FROM sorting_item_types AS type
+                             WHERE type.item_type = rule.item_type AND type.code = items.code
+                         ))
+                       ORDER BY rule.priority LIMIT 1
+                   ), 'Unsorted') AS category
+            FROM items
+            WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id);
+        PRAGMA user_version = 5;
+    )sql");
+    return 5;
 }
 
 void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* sql)
@@ -500,20 +534,106 @@ ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes
                          std::move(ids), tables);
 }
 
-std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive)
+void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
+                     const GameTables& tables)
+{
+    for (const auto& rule : rules) {
+        if (rule.category.empty() || rule.category == "Unsorted" ||
+            std::ranges::any_of(rule.category, [](unsigned char ch) { return ch < 32 || ch == 127; })) {
+            throw std::runtime_error("Invalid category name: " + rule.category);
+        }
+        if (rule.minLevel > rule.maxLevel || rule.maxLevel > 127 || rule.quality > 9) {
+            throw std::runtime_error("Invalid level or quality in category " + rule.category);
+        }
+        if (!rule.type.empty() && !tables.codesForType(rule.type)) {
+            throw std::runtime_error("Unknown item type in category " + rule.category + ": " + rule.type);
+        }
+        if (!rule.code.empty() && !tables.item(rule.code)) {
+            throw std::runtime_error("Unknown item code in category " + rule.category + ": " + rule.code);
+        }
+    }
+
+    Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    Transaction transaction(db);
+    checkSchema(db, true);
+    db.execute("DELETE FROM sorting_rules; DELETE FROM sorting_item_types");
+    Statement insertRule(db, "INSERT INTO sorting_rules(category, item_type, code, quality, min_level, max_level) "
+                             "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
+    Statement insertType(db, "INSERT INTO sorting_item_types(item_type, code) VALUES(?1, ?2)");
+    std::unordered_set<std::string> loadedTypes;
+    for (const auto& rule : rules) {
+        insertRule.bind(1, rule.category);
+        insertRule.bind(2, rule.type);
+        insertRule.bind(3, rule.code);
+        insertRule.bind(4, rule.quality);
+        insertRule.bind(5, rule.minLevel);
+        insertRule.bind(6, rule.maxLevel);
+        insertRule.next();
+        insertRule.reset();
+        if (!rule.type.empty() && loadedTypes.insert(rule.type).second) {
+            for (const auto& code : *tables.codesForType(rule.type)) {
+                insertType.bind(1, rule.type);
+                insertType.bind(2, code);
+                insertType.next();
+                insertType.reset();
+            }
+        }
+    }
+    transaction.commit();
+}
+
+std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive)
 {
     Database db(archive, SQLITE_OPEN_READONLY);
     db.execute("BEGIN");
     const auto version = checkSchema(db, false);
-    Statement query(db, version == 1 ?
-        "SELECT id, deposit_id, source_index, code, quality, level FROM items ORDER BY id" :
-        "SELECT id, deposit_id, source_index, code, quality, level FROM items "
-        "WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id) ORDER BY id");
+    if (version < 5) {
+        const auto count = readInteger(db, version == 1 ? "SELECT count(*) FROM items" :
+            "SELECT count(*) FROM items WHERE NOT EXISTS "
+            "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id)");
+        return {{"Unsorted", static_cast<std::size_t>(count)}};
+    }
+    Statement query(db, R"sql(
+        SELECT category, sum(item_count) FROM (
+            SELECT category, count(*) AS item_count FROM sorted_archive GROUP BY category
+            UNION ALL SELECT DISTINCT category, 0 FROM sorting_rules
+            UNION ALL SELECT 'Unsorted', 0
+        )
+        GROUP BY category
+        ORDER BY category = 'Unsorted', category
+    )sql");
+    std::vector<ArchiveCategory> result;
+    while (query.next()) {
+        result.push_back({query.string(0), static_cast<std::size_t>(query.integer(1))});
+    }
+    return result;
+}
+
+std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    const auto version = checkSchema(db, false);
+    if (version < 5 && !category.empty() && category != "Unsorted") {
+        return {};
+    }
+    const char* sql = "SELECT id, deposit_id, source_index, code, quality, level, category "
+                      "FROM sorted_archive WHERE (?1 = '' OR category = ?1) ORDER BY id";
+    if (version < 5) {
+        sql = version == 1 ?
+            "SELECT id, deposit_id, source_index, code, quality, level, 'Unsorted' FROM items ORDER BY id" :
+            "SELECT id, deposit_id, source_index, code, quality, level, 'Unsorted' FROM items "
+            "WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id) ORDER BY id";
+    }
+    Statement query(db, sql);
+    if (version >= 5) {
+        query.bind(1, category);
+    }
     std::vector<ArchiveEntry> result;
     while (query.next()) {
         result.push_back({query.integer(0), query.integer(1), static_cast<std::size_t>(query.integer(2)),
                           query.string(3), static_cast<unsigned>(query.integer(4)),
-                          static_cast<unsigned>(query.integer(5))});
+                          static_cast<unsigned>(query.integer(5)), query.string(6)});
     }
     return result;
 }

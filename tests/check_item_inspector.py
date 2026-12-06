@@ -72,6 +72,12 @@ def inspect(executable, path, data, *options, tables=None):
     return completed
 
 
+def drop_sorting_schema(database):
+    database.executescript(
+        "DROP VIEW sorted_archive; DROP TABLE sorting_item_types; DROP TABLE sorting_rules;"
+    )
+
+
 def write_test_tables(path):
     path.mkdir()
     test_stats = {
@@ -91,10 +97,13 @@ def write_test_tables(path):
         stats.append(f"{name}\t{width}\t{params}\t{bias}\t0")
     (path / "itemstatcost.txt").write_text("\n".join(stats), encoding="utf-8-sig")
     (path / "itemtypes.txt").write_text(
-        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nrune\t\t\n", encoding="utf-8",
+        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\n", encoding="utf-8",
     )
     fields = "name\tname\tcode\ttype\tquest\tquestdiffcheck\tinvwidth\tinvheight\n"
-    (path / "armor.txt").write_text(fields + "test\t\tcap\thelm\t\t\t2\t2\n", encoding="utf-8")
+    (path / "armor.txt").write_text(
+        fields.rstrip("\n") + "\ttype2\n" + "test\t\tcap\thelm\t\t\t2\t2\thead\n",
+        encoding="utf-8",
+    )
     (path / "weapons.txt").write_text(fields, encoding="utf-8")
     (path / "misc.txt").write_text(fields + "test\t\tr01\trune\t\t\t1\t1\n", encoding="utf-8")
 
@@ -302,6 +311,7 @@ def check_archive_withdrawal(executable, root):
     setup = run("--archive-deposit", database, patient, "1,3", "--tables", tables)
     assert setup.returncode == 0, setup.stderr
     with closing(sqlite3.connect(database)) as db, db:
+        drop_sorting_schema(db)
         db.executescript("DROP TABLE withdrawn_items; DROP TABLE withdrawals; DROP INDEX gomule_source; "
                          "ALTER TABLE deposits DROP COLUMN gomule; PRAGMA user_version=1;")
     assert "archive items=2" in run("--archive-list", database).stdout
@@ -340,7 +350,7 @@ def check_archive_withdrawal(executable, root):
         assert (destination / "saves" / patient.name).read_bytes() == expected
 
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert db.execute("PRAGMA user_version").fetchone() == (5,)
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -385,6 +395,7 @@ def check_shared_archive_withdrawal(executable, root):
                     "inventory", "3", "--tables", tables)
     assert withdrawn.returncode == 0, withdrawn.stderr
     with closing(sqlite3.connect(database)) as db, db:
+        drop_sorting_schema(db)
         db.executescript("ALTER TABLE withdrawals DROP COLUMN shared; DROP INDEX gomule_source; "
                          "ALTER TABLE deposits DROP COLUMN gomule; PRAGMA user_version=2;")
 
@@ -636,6 +647,7 @@ def check_gomule_import(executable, root):
     previous_hero.write_bytes(character(105, (rune,)))
     assert run("--archive-deposit", previous, previous_hero, "1").returncode == 0
     with closing(sqlite3.connect(previous)) as db:
+        drop_sorting_schema(db)
         db.executescript("DROP INDEX gomule_source; ALTER TABLE deposits DROP COLUMN gomule; "
                          "PRAGMA user_version=3;")
     assert "archive items=1" in run("--archive-list", previous).stdout
@@ -644,6 +656,105 @@ def check_gomule_import(executable, root):
     assert "archive items=3" in run("--archive-list", previous).stdout
     saved = run("--archive-export", previous, "1", root / "gomule-upgrade-export")
     assert saved.returncode == 0, saved.stderr
+
+
+def check_archive_sorting(executable, root):
+    database = root / "sorted.sqlite3"
+    tables = root / "tables"
+    hero = root / "SortingQA.d2s"
+    rune = compact_rune(105, stack=None)
+    child = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    armor = extended_armor() + child
+    hero_save = character(105, (armor, rune))
+    hero.write_bytes(hero_save)
+    rules = root / "rules.txt"
+
+    def run(*args):
+        return subprocess.run([executable, *args], capture_output=True, encoding="utf-8", timeout=10)
+
+    def install(text):
+        rules.write_bytes(text.encode("utf-8-sig"))
+        return run("--archive-set-rules", database, rules, "--tables", tables)
+
+    def categories():
+        result = run("--archive-categories", database)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.splitlines()
+
+    deposit = run("--archive-deposit", database, hero, "1,2", "--tables", tables)
+    assert deposit.returncode == 0, deposit.stderr
+    with closing(sqlite3.connect(database)) as db:
+        drop_sorting_schema(db)
+        db.execute("PRAGMA user_version=4")
+        original_rows = db.execute("SELECT id, record FROM items ORDER BY id").fetchall()
+    assert categories() == ['category="Unsorted" items=2']
+    assert "archive items=0" in run("--archive-list", database, "--category", "Runes").stdout
+
+    first_rules = ("# First match wins\r\n\r\n"
+                   "Наборы | type=head quality=set min_level=24 max_level=24\r\n"
+                   "Other armor | type=armo\r\n"
+                   "Unused | code=r01 max_level=0\r\n"
+                   "Runes | type=rune quality=normal\r\n"
+                   "Loose runes | code=r01\r\n")
+    applied = install(first_rules)
+    assert applied.returncode == 0 and "rules=5" in applied.stdout, applied
+    listing = run("--archive-list", database, "--category", "Наборы")
+    assert listing.returncode == 0 and "archive items=1" in listing.stdout, listing
+    assert 'code=cap quality=5 level=24 category="Наборы"' in listing.stdout
+    assert 'category="Runes" items=1' in categories()
+    assert 'category="Other armor" items=0' in categories()
+    assert 'category="Unused" items=0' in categories()
+    assert 'category="Loose runes" items=0' in categories()
+    assert categories()[-1] == 'category="Unsorted" items=0'
+    assert "archive items=0" in run("--archive-list", database, "--category", "' OR 1=1 --").stdout
+
+    stash = root / "new-runes.d2x"
+    stash_contents = gomule_stash(rune, rune)
+    stash.write_bytes(stash_contents)
+    imported = run("--archive-import-gomule", database, stash, "warlock-sc", "--tables", tables)
+    assert imported.returncode == 0, imported.stderr
+    assert 'category="Runes" items=3' in categories()
+
+    previous_counts = categories()
+    for invalid in (
+        "Other | type=typo\n",
+        "Other | code=xxxx\n",
+        "Other | quality=legendary\n",
+        "Other | min_level=25 max_level=24\n",
+        "Other | max_level=128\n",
+        "Other | code=r01 code=cap\n",
+        "Other | type=rune rubbish\n",
+        "Other |\n",
+        "Unsorted | *\n",
+    ):
+        denied = install(first_rules + invalid)
+        assert denied.returncode == 1, denied
+        assert categories() == previous_counts
+
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""CREATE TRIGGER stop_rules BEFORE INSERT ON sorting_rules
+                         WHEN NEW.category = 'Stop'
+                         BEGIN SELECT RAISE(ABORT, 'test rule rollback'); END;""")
+    denied = install("Runes again | type=rune\nStop | type=armo\n")
+    assert denied.returncode == 1 and "test rule rollback" in denied.stderr
+    assert categories() == previous_counts
+
+    changed = install("Armor | type=armo\nSpare | code=r01 quality=normal\nOther | *\n")
+    assert changed.returncode == 0, changed.stderr
+    assert categories() == ['category="Armor" items=1', 'category="Other" items=0',
+                            'category="Spare" items=3', 'category="Unsorted" items=0']
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT id, record FROM items WHERE deposit_id=1 ORDER BY id").fetchall() == original_rows
+        assert db.execute("PRAGMA user_version").fetchone() == (5,)
+
+    empty_save = root / "SortingWithdrawQA.d2s"
+    empty_save.write_bytes(character(105, ()))
+    withdrawn = run("--archive-withdraw", database, empty_save, "inventory", "2", "--tables", tables)
+    assert withdrawn.returncode == 0, withdrawn.stderr
+    assert 'category="Spare" items=2' in categories()
+    assert install("# Remove custom rules\n").returncode == 0
+    assert categories() == ['category="Unsorted" items=3']
+    assert hero.read_bytes() == hero_save and stash.read_bytes() == stash_contents
 
 
 def main():
@@ -688,6 +799,7 @@ def main():
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)
+        check_archive_sorting(executable, root)
 
     print("Item inspection, transfer, and archive checks passed")
 

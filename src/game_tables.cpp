@@ -46,11 +46,17 @@ public:
 
     std::size_t column(const char* name) const
     {
-        const auto found = indices_.find(name);
-        if (found == indices_.end()) {
+        const auto index = findColumn(name);
+        if (!index) {
             throw std::runtime_error(filename_ + ": missing column " + name);
         }
-        return found->second;
+        return *index;
+    }
+
+    std::optional<std::size_t> findColumn(const char* name) const
+    {
+        const auto found = indices_.find(name);
+        return found == indices_.end() ? std::nullopt : std::optional{found->second};
     }
 
     bool next()
@@ -182,6 +188,7 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
             types.try_emplace(std::string{typeTable.value(typeCode)},
                               std::array{std::string{typeTable.value(firstParent)},
                                          std::string{typeTable.value(secondParent)}});
+            result.codesByType_.try_emplace(std::string{typeTable.value(typeCode)});
         }
     }
 
@@ -189,6 +196,7 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
         Table table(directory / filename);
         const auto code = table.column("code");
         const auto type = table.column("type");
+        const auto secondaryType = table.findColumn("type2");
         const auto quest = table.column("quest");
         const auto checkDifficulty = table.column("questdiffcheck");
         const auto width = table.column("invwidth");
@@ -206,8 +214,17 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
             const bool check = isQuest && table.number(checkDifficulty) != 0;
             const ItemSize size{static_cast<unsigned>(std::max(0, table.number(width))),
                                 static_cast<unsigned>(std::max(0, table.number(height)))};
-            result.items_.try_emplace(std::string{key},
-                                      classify(itemAncestors(types, category), isQuest, check, size));
+            auto ancestors = itemAncestors(types, category);
+            const auto [item, inserted] = result.items_.try_emplace(
+                std::string{key}, classify(ancestors, isQuest, check, size));
+            if (inserted) {
+                if (secondaryType) {
+                    ancestors.merge(itemAncestors(types, std::string{table.value(*secondaryType)}));
+                }
+                for (const auto& ancestor : ancestors) {
+                    result.codesByType_[ancestor].push_back(item->first);
+                }
+            }
         }
     }
     if (result.items_.empty()) {
@@ -222,6 +239,12 @@ std::optional<ItemLayout> GameTables::item(const std::string& code) const
         return found->second;
     }
     return std::nullopt;
+}
+
+const std::vector<std::string>* GameTables::codesForType(const std::string& type) const
+{
+    const auto found = codesByType_.find(type);
+    return found == codesByType_.end() ? nullptr : &found->second;
 }
 
 const StatLayout* GameTables::stat(unsigned id) const

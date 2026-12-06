@@ -21,6 +21,21 @@ struct ArchiveEntry {
     std::string code;
     unsigned quality;
     unsigned level;
+    std::string category;
+};
+
+struct ArchiveRule {
+    std::string category;
+    std::string type;
+    std::string code;
+    unsigned quality = 0;
+    unsigned minLevel = 0;
+    unsigned maxLevel = 127;
+};
+
+struct ArchiveCategory {
+    std::string name;
+    std::size_t count;
 };
 
 struct ArchiveExport {
@@ -41,7 +56,10 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
 ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes stash,
                                  const std::filesystem::path& filename, std::size_t tab,
                                  std::vector<std::size_t> ids, const GameTables* tables);
-std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive);
+void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
+                     const GameTables& tables);
+std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);
+std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {});
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);
 

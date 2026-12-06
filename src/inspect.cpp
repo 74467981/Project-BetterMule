@@ -11,12 +11,15 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -404,15 +407,142 @@ int archiveImportGoMule(const fs::path& archive, const fs::path& source,
     }
 }
 
-int archiveList(const fs::path& archive)
+std::string_view trimRuleSpace(std::string_view text)
+{
+    const auto start = text.find_first_not_of(" \t\r");
+    if (start == text.npos) {
+        return {};
+    }
+    return text.substr(start, text.find_last_not_of(" \t\r") - start + 1);
+}
+
+unsigned parseItemLevel(std::string_view text)
+{
+    unsigned level = 0;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, level);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || level > 127) {
+        throw std::runtime_error("Item level must be an integer from 0 to 127");
+    }
+    return level;
+}
+
+unsigned parseQuality(std::string_view text)
+{
+    constexpr std::array<std::string_view, 9> qualities{
+        "low", "normal", "superior", "magic", "set", "rare", "unique", "crafted", "tempered"
+    };
+    const auto found = std::ranges::find(qualities, text);
+    if (found == qualities.end()) {
+        throw std::runtime_error("Unknown item quality: " + std::string{text});
+    }
+    return static_cast<unsigned>(found - qualities.begin() + 1);
+}
+
+bettermule::ArchiveRule parseArchiveRule(std::string_view line)
+{
+    const auto separator = line.find('|');
+    if (separator == line.npos || trimRuleSpace(line.substr(0, separator)).empty()) {
+        throw std::runtime_error("Expected a category followed by | and its conditions");
+    }
+    bettermule::ArchiveRule rule;
+    rule.category = trimRuleSpace(line.substr(0, separator));
+    const auto conditions = trimRuleSpace(line.substr(separator + 1));
+    if (conditions == "*") {
+        return rule;
+    }
+    if (conditions.empty()) {
+        throw std::runtime_error("Expected a condition or *");
+    }
+
+    std::istringstream tokens{std::string{conditions}};
+    std::unordered_set<std::string> seen;
+    for (std::string token; tokens >> token;) {
+        const auto equals = token.find('=');
+        if (equals == token.npos || equals == 0 || equals + 1 == token.size()) {
+            throw std::runtime_error("Expected a key=value condition");
+        }
+        const auto key = token.substr(0, equals);
+        const auto value = std::string_view{token}.substr(equals + 1);
+        if (!seen.insert(key).second) {
+            throw std::runtime_error("Repeated condition: " + key);
+        }
+        if (key == "type") {
+            rule.type = value;
+        } else if (key == "code") {
+            rule.code = value;
+        } else if (key == "quality") {
+            rule.quality = parseQuality(value);
+        } else if (key == "min_level") {
+            rule.minLevel = parseItemLevel(value);
+        } else if (key == "max_level") {
+            rule.maxLevel = parseItemLevel(value);
+        } else {
+            throw std::runtime_error("Unknown condition: " + key);
+        }
+    }
+    return rule;
+}
+
+int archiveSetRules(const fs::path& archive, const fs::path& rulesPath, const fs::path& tableDirectory)
 {
     try {
-        const auto entries = bettermule::listArchive(archive);
+        std::ifstream input(rulesPath, std::ios::binary);
+        if (!input) {
+            throw std::runtime_error("Cannot open rules file");
+        }
+        std::vector<bettermule::ArchiveRule> rules;
+        unsigned lineNumber = 0;
+        for (std::string line; std::getline(input, line);) {
+            std::string_view text = line;
+            if (++lineNumber == 1 && text.starts_with("\xef\xbb\xbf")) {
+                text.remove_prefix(3);
+            }
+            text = trimRuleSpace(text);
+            if (!text.empty() && !text.starts_with('#')) {
+                try {
+                    rules.push_back(parseArchiveRule(text));
+                } catch (const std::exception& error) {
+                    throw std::runtime_error("Rules line " + std::to_string(lineNumber) + ": " + error.what());
+                }
+            }
+        }
+        if (input.bad()) {
+            throw std::runtime_error("Cannot read complete rules file");
+        }
+        bettermule::setArchiveRules(archive, rules, bettermule::GameTables::fromDirectory(tableDirectory));
+        std::cout << "rules=" << rules.size() << '\n';
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Archive rules failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+int archiveCategories(const fs::path& archive)
+{
+    try {
+        for (const auto& category : bettermule::listArchiveCategories(archive)) {
+            std::cout << "category=" << std::quoted(category.name) << " items=" << category.count << '\n';
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Archive categories failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+int archiveList(const fs::path& archive, const fs::path& categoryName = {})
+{
+    try {
+        const auto category = categoryName.u8string();
+        const auto entries = bettermule::listArchive(archive, std::string(category.begin(), category.end()));
         std::cout << "archive items=" << entries.size() << '\n';
         for (const auto& entry : entries) {
             std::cout << "id=" << entry.id << " batch=" << entry.batch
                       << " source_index=" << entry.sourceIndex << " code=" << entry.code
-                      << " quality=" << entry.quality << " level=" << entry.level << '\n';
+                      << " quality=" << entry.quality << " level=" << entry.level
+                      << " category=" << std::quoted(entry.category) << '\n';
         }
         return 0;
     } catch (const std::exception& error) {
@@ -478,6 +608,15 @@ int main(int argc, char* argv[])
     if (argc == 3 && operation == "--archive-list") {
         return archiveList(argv[2]);
     }
+    if (argc == 5 && operation == "--archive-list" && fs::path{argv[3]} == "--category") {
+        return archiveList(argv[2], argv[4]);
+    }
+    if (argc == 3 && operation == "--archive-categories") {
+        return archiveCategories(argv[2]);
+    }
+    if (argc == 6 && operation == "--archive-set-rules" && fs::path{argv[4]} == "--tables") {
+        return archiveSetRules(argv[2], argv[3], argv[5]);
+    }
     if (argc == 5 && operation == "--archive-export") {
         return archiveExport(argv[2], argv[3], argv[4]);
     }
@@ -501,7 +640,9 @@ int main(int argc, char* argv[])
                  "<item-indexes> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-import-gomule <archive> <stash.d2x|directory> "
                  "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
-                 "       bettermule-inspect --archive-list <archive>\n"
+                 "       bettermule-inspect --archive-set-rules <archive> <rules.txt> --tables <directory>\n"
+                 "       bettermule-inspect --archive-categories <archive>\n"
+                 "       bettermule-inspect --archive-list <archive> [--category <name>]\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
                  "       bettermule-inspect --archive-withdraw <archive> <character.d2s> "
                  "<inventory|personal-stash> <item-ids> [--tables <directory>]\n"

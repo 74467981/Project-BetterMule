@@ -38,10 +38,12 @@ class GameTables {
 public:
     static GameTables fromDirectory(const std::filesystem::path& directory);
     std::optional<ItemLayout> item(const std::string& code) const;
+    const std::vector<std::string>* codesForType(const std::string& type) const;
     const StatLayout* stat(unsigned id) const;
 
 private:
     std::unordered_map<std::string, ItemLayout> items_;
+    std::unordered_map<std::string, std::vector<std::string>> codesByType_;
     std::vector<StatLayout> stats_;
 };
 
