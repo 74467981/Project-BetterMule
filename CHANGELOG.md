@@ -19,5 +19,7 @@
 - Verified rollback for insufficient space and simulated database failure, preserved socketed records, and two-item export parity with D2SSharp.
 - Added batch archive withdrawals to writable normal shared stash tabs, preserving other tabs and using the existing recovery and re-export flow.
 - Verified shared stash profile isolation, migration from existing archives, and export parity with D2SSharp. D2R 3.0.91735 displayed both withdrawn items on the selected shared page in an isolated offline session.
+- Added read-only import of a GoMule v105 stash or a folder of stashes with per-file results, era and mode validation, and safe retries by source path.
+- Verified that BetterMule imports socketed equipment from the official GoMule R5.10 writer and that GoMule reads the item in the exported character's personal stash.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.

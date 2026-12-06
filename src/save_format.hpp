@@ -26,6 +26,7 @@ struct CharacterProfile {
 
 std::uint32_t readLittleEndian(SaveBytes bytes);
 void writeLittleEndian(std::span<std::uint8_t> bytes, std::uint32_t value);
+std::uint32_t saveChecksum(SaveBytes bytes, std::size_t checksumOffset);
 unsigned validateCharacterHeader(SaveBytes bytes);
 CharacterProfile offlineCharacterProfile(SaveBytes bytes);
 void updateCharacterHeader(SaveBuffer& bytes);

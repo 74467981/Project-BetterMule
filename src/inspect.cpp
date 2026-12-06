@@ -337,6 +337,73 @@ int archiveWithdraw(bool shared, const fs::path& archive, const fs::path& save,
     }
 }
 
+int archiveImportGoMule(const fs::path& archive, const fs::path& source,
+                        const fs::path& profileName, const fs::path& tableDirectory)
+{
+    try {
+        const auto mode = profileName.string();
+        const bool expansion = mode == "expansion-sc" || mode == "expansion-hc";
+        const bool warlock = mode == "warlock-sc" || mode == "warlock-hc";
+        if (!expansion && !warlock) {
+            throw std::runtime_error("Choose expansion-sc, expansion-hc, warlock-sc, or warlock-hc");
+        }
+        const bettermule::CharacterProfile profile{expansion ? 2u : 3u, mode.ends_with("-hc")};
+        const auto tables = bettermule::GameTables::fromDirectory(tableDirectory);
+        const auto isGoMule = [](const fs::path& path) {
+            auto extension = path.extension().string();
+            std::ranges::transform(extension, extension.begin(),
+                                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            return extension == ".d2x";
+        };
+        std::vector<fs::path> stashes;
+        if (fs::is_directory(source)) {
+            for (const auto& entry : fs::directory_iterator(source)) {
+                if (fs::is_regular_file(entry.symlink_status()) && isGoMule(entry.path())) {
+                    stashes.push_back(entry.path());
+                }
+            }
+        } else if (isGoMule(source) && fs::is_regular_file(source)) {
+            stashes.push_back(source);
+        }
+        if (stashes.empty()) {
+            throw std::runtime_error("No GoMule .d2x files found");
+        }
+        std::ranges::sort(stashes);
+        std::size_t imported = 0;
+        std::size_t repeated = 0;
+        std::size_t empty = 0;
+        std::size_t failed = 0;
+        for (const auto& stash : stashes) {
+            const auto filename = stash.filename().u8string();
+            const std::string name(filename.begin(), filename.end());
+            try {
+                const auto result = bettermule::importGoMuleItems(
+                    archive, readSave(stash), stash, profile, tables);
+                std::cout << name << ": ";
+                if (result.count == 0) {
+                    ++empty;
+                    std::cout << "empty\n";
+                } else {
+                    imported += result.repeated ? 0 : result.count;
+                    repeated += result.repeated;
+                    std::cout << "batch=" << result.batch << " items=" << result.count
+                              << " already_imported=" << std::boolalpha << result.repeated << '\n';
+                }
+            } catch (const std::exception& error) {
+                ++failed;
+                std::cerr << name << ": " << error.what() << '\n';
+            }
+        }
+        std::cout << "files=" << stashes.size() << " imported_items=" << imported
+                  << " repeated_files=" << repeated << " empty_files=" << empty
+                  << " failed_files=" << failed << '\n';
+        return failed == 0 ? 0 : 1;
+    } catch (const std::exception& error) {
+        std::cerr << "GoMule import failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
 int archiveList(const fs::path& archive)
 {
     try {
@@ -405,6 +472,9 @@ int main(int argc, char* argv[])
     if (argc == 7 && operation == "--archive-deposit" && fs::path{argv[5]} == "--tables") {
         return archiveDeposit(argv[2], argv[3], argv[4], argv[6]);
     }
+    if (argc == 7 && operation == "--archive-import-gomule" && fs::path{argv[5]} == "--tables") {
+        return archiveImportGoMule(argv[2], argv[3], argv[4], argv[6]);
+    }
     if (argc == 3 && operation == "--archive-list") {
         return archiveList(argv[2]);
     }
@@ -429,6 +499,8 @@ int main(int argc, char* argv[])
                  "<character.d2s> <stash.d2i> <tab> <item> <new-directory> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-deposit <archive> <character.d2s> "
                  "<item-indexes> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-import-gomule <archive> <stash.d2x|directory> "
+                 "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
                  "       bettermule-inspect --archive-list <archive>\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
                  "       bettermule-inspect --archive-withdraw <archive> <character.d2s> "

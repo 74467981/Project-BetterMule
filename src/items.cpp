@@ -2,6 +2,7 @@
 
 #include "items.hpp"
 #include "game_tables.hpp"
+#include "save_format.hpp"
 
 #include <algorithm>
 #include <array>
@@ -423,6 +424,19 @@ ItemRecord readRecord(BitReader& reader, unsigned version, const GameTables* tab
     return item;
 }
 
+void readRecords(BitReader& reader, ItemList& result, unsigned version, const GameTables* tables)
+{
+    for (unsigned index = 0; index < result.declaredCount; ++index) {
+        try {
+            result.items.push_back(readRecord(reader, version, tables, 0));
+        } catch (const UnsupportedRecord& error) {
+            result.stoppedAt = error.reason;
+            break;
+        }
+    }
+    result.endOffset = reader.bytePosition();
+}
+
 ItemList readItemList(BitReader& reader, unsigned version, const GameTables* tables)
 {
     if (reader.read(16) != itemListMagic) {
@@ -435,16 +449,7 @@ ItemList readItemList(BitReader& reader, unsigned version, const GameTables* tab
         result.stoppedAt = "unsupported_save_version";
         return result;
     }
-    const auto* layouts = version == 105 ? tables : nullptr;
-    for (unsigned index = 0; index < result.declaredCount; ++index) {
-        try {
-            result.items.push_back(readRecord(reader, version, layouts, 0));
-        } catch (const UnsupportedRecord& error) {
-            result.stoppedAt = error.reason;
-            break;
-        }
-    }
-    result.endOffset = reader.bytePosition();
+    readRecords(reader, result, version, version == 105 ? tables : nullptr);
     return result;
 }
 
@@ -509,6 +514,47 @@ ItemRecord readArchivedItem(SaveBytes bytes, const GameTables* tables)
     } catch (const UnsupportedRecord& error) {
         throw std::runtime_error("Archived item is unsupported (" + std::string{error.reason} + ")");
     }
+}
+
+bool canPlaceArchiveItem(const ItemRecord& item)
+{
+    const bool stored = item.mode == 0 && (item.page == 1 || item.page == 4 || item.page == 5);
+    const bool equippedOrBelt = (item.mode == 1 || item.mode == 2) && item.page == 0;
+    return (stored || equippedOrBelt) && item.stackSize.value_or(0) == 0;
+}
+
+ItemList readGoMuleItems(SaveBytes bytes, unsigned era, const GameTables& tables)
+{
+    constexpr std::size_t headerSize = 13;
+    constexpr std::size_t checksumOffset = 9;
+    if (bytes.size() < 7 || bytes[0] != 'D' || bytes[1] != '2' || bytes[2] != 'X') {
+        throw std::runtime_error("Invalid GoMule D2X header");
+    }
+    const auto version = readLittleEndian(bytes.subspan(5, 2));
+    if (version != 105) {
+        throw std::runtime_error("GoMule import requires D2R 3.x D2X version 105");
+    }
+    if (bytes.size() < headerSize) {
+        throw std::runtime_error("Truncated GoMule D2X header");
+    }
+    if (saveChecksum(bytes, checksumOffset) != readLittleEndian(bytes.subspan(checksumOffset, 4))) {
+        throw std::runtime_error("GoMule D2X checksum mismatch");
+    }
+    if (readLittleEndian(bytes.subspan(7, 2)) != era) {
+        throw std::runtime_error("GoMule stash era does not match the selected profile");
+    }
+    ItemList result;
+    result.countOffset = 3;
+    result.declaredCount = readLittleEndian(bytes.subspan(3, 2));
+    BitReader reader(bytes, headerSize);
+    readRecords(reader, result, version, &tables);
+    if (!result.stoppedAt.empty()) {
+        throw std::runtime_error("Unsupported GoMule item (" + std::string{result.stoppedAt} + ")");
+    }
+    if (!reader.atEnd()) {
+        throw std::runtime_error("Unexpected bytes after GoMule item list");
+    }
+    return result;
 }
 
 } // namespace bettermule

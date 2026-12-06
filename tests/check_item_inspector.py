@@ -99,8 +99,8 @@ def write_test_tables(path):
     (path / "misc.txt").write_text(fields + "test\t\tr01\trune\t\t\t1\t1\n", encoding="utf-8")
 
 
-def extended_armor(*, page=5, x=0, y=0):
-    fields = ((1 << 11, 32), (3, 3), (0, 3), (0, 4), (x, 4), (y, 4), (page, 3))
+def extended_armor(*, page=5, x=0, y=0, mode=0, slot=0):
+    fields = ((1 << 11, 32), (3, 3), (mode, 3), (slot, 4), (x, 4), (y, 4), (page, 3))
     bits = "".join(little_bits(value, width) for value, width in fields)
     bits += "01000" "11110" "11001" "10"  # cap
     fields = (
@@ -302,7 +302,8 @@ def check_archive_withdrawal(executable, root):
     setup = run("--archive-deposit", database, patient, "1,3", "--tables", tables)
     assert setup.returncode == 0, setup.stderr
     with closing(sqlite3.connect(database)) as db, db:
-        db.executescript("DROP TABLE withdrawn_items; DROP TABLE withdrawals; PRAGMA user_version=1;")
+        db.executescript("DROP TABLE withdrawn_items; DROP TABLE withdrawals; DROP INDEX gomule_source; "
+                         "ALTER TABLE deposits DROP COLUMN gomule; PRAGMA user_version=1;")
     assert "archive items=2" in run("--archive-list", database).stdout
     assert withdraw(patient, "1,2").returncode == 1
 
@@ -339,7 +340,7 @@ def check_archive_withdrawal(executable, root):
         assert (destination / "saves" / patient.name).read_bytes() == expected
 
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -384,7 +385,8 @@ def check_shared_archive_withdrawal(executable, root):
                     "inventory", "3", "--tables", tables)
     assert withdrawn.returncode == 0, withdrawn.stderr
     with closing(sqlite3.connect(database)) as db, db:
-        db.executescript("ALTER TABLE withdrawals DROP COLUMN shared; PRAGMA user_version=2;")
+        db.executescript("ALTER TABLE withdrawals DROP COLUMN shared; DROP INDEX gomule_source; "
+                         "ALTER TABLE deposits DROP COLUMN gomule; PRAGMA user_version=2;")
 
     sibling = stash_tab(1, 105, item_list(compact_rune(105)))
     chronicle = stash_tab(2, 105, b"\xc0\xed\xea\xc0" + b"\x00" * 16)
@@ -524,6 +526,126 @@ def check_transfers(executable, root, siblings):
     assert not refused.exists()
 
 
+def gomule_stash(*records, version=105, era=3, count=None):
+    header = struct.pack("<3sHHHI", b"D2X", len(records) if count is None else count, version, era, 0)
+    data = header + b"".join(records)
+    checksum = 0
+    for byte in data:
+        checksum = ((checksum << 1) + (checksum >> 31) + byte) & 0xFFFFFFFF
+    return data[:9] + struct.pack("<I", checksum) + data[13:]
+
+
+def check_gomule_import(executable, root):
+    tables = root / "tables"
+    source = root / "GoMule"
+    source.mkdir()
+    database = root / "gomule.sqlite3"
+    rune = compact_rune(105, stack=None)
+    child = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    armor = extended_armor(mode=1, slot=1, page=0) + child
+    mixed = source / "mixed.d2x"
+    other = source / "sC_runes.D2X"
+    duplicate = source / "runes-copy.d2x"
+    broken = source / "broken.d2x"
+    malformed = gomule_stash(rune, count=2)
+    original = {
+        mixed: gomule_stash(armor, rune),
+        other: gomule_stash(rune),
+        duplicate: gomule_stash(rune),
+        broken: malformed,
+        source / "empty.d2x": gomule_stash(),
+        source / "ignored.bak": b"ignored",
+    }
+    for path, data in original.items():
+        path.write_bytes(data)
+    backups = source / "backups"
+    backups.mkdir()
+    (backups / "ignored.d2x").write_bytes(b"ignored")
+    hero = root / "GoMuleQA.d2s"
+    hero.write_bytes(character(105, (), era=3))
+
+    def run(*args):
+        return subprocess.run([executable, *args], capture_output=True, text=True, timeout=10)
+
+    def import_from(path, profile="warlock-sc"):
+        return run("--archive-import-gomule", database, path, profile, "--tables", tables)
+
+    assert import_from(broken).returncode == 1
+    assert not database.exists()
+    assert import_from(mixed, "unknown").returncode == 1
+    mixed_only = import_from(mixed)
+    assert mixed_only.returncode == 0, mixed_only.stderr
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT filename, era, hardcore, gomule FROM deposits").fetchone() == (
+            "mixed.d2x", 3, 0, 1
+        )
+        assert db.execute("SELECT record FROM items ORDER BY id").fetchall() == [(armor,), (rune,)]
+
+    result = import_from(source)
+    assert result.returncode == 1 and "broken.d2x:" in result.stderr, result
+    assert "files=5 imported_items=2 repeated_files=1 empty_files=1 failed_files=1" in result.stdout
+    assert "different profile" in import_from(mixed, "warlock-hc").stderr
+    assert "filename prefix" in import_from(other, "warlock-hc").stderr
+    assert "stash era" in import_from(mixed, "expansion-sc").stderr
+    assert all(path.read_bytes() == data for path, data in original.items())
+    for changed in (gomule_stash(armor), gomule_stash()):
+        mixed.write_bytes(changed)
+        assert "changed after import" in import_from(mixed).stderr
+    mixed.write_bytes(original[mixed])
+    assert "no edited save" in run("--archive-export", database, "1", root / "invalid-export").stderr
+    assert not (root / "invalid-export").exists()
+
+    for data, error in (
+        (gomule_stash(rune)[:-1] + bytes([rune[-1] ^ 1]), "checksum mismatch"),
+        (gomule_stash(rune, version=99), "version 105"),
+        (gomule_stash(rune, rune, count=1), "Unexpected bytes"),
+        (gomule_stash(rune, compact_rune(105)), "position or stack"),
+    ):
+        broken.write_bytes(data)
+        refused = import_from(broken)
+        assert refused.returncode == 1 and error in refused.stderr, refused
+        assert broken.read_bytes() == data
+    assert "archive items=4" in run("--archive-list", database).stdout
+
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("""CREATE TRIGGER stop_import BEFORE INSERT ON items
+                      WHEN NEW.source_index = 2 BEGIN SELECT RAISE(ABORT, 'test rollback'); END""")
+        db.commit()
+    broken.write_bytes(gomule_stash(rune, armor))
+    assert "test rollback" in import_from(broken).stderr
+    assert "archive items=4" in run("--archive-list", database).stdout
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT count(*) FROM deposits").fetchone() == (3,)
+
+    withdraw = run("--archive-withdraw", database, hero, "inventory", "1,2", "--tables", tables)
+    assert withdraw.returncode == 0, withdraw.stderr
+    output = root / "gomule-withdrawal"
+    exported = run("--archive-export-withdrawal", database, "1", output)
+    assert exported.returncode == 0, exported.stderr
+    inspection = run("--items", output / "saves" / hero.name, "--tables", tables)
+    assert inspection.returncode == 0, inspection.stderr
+    assert "declared=2 decoded=2" in inspection.stdout and "sockets_filled=1" in inspection.stdout
+    assert "code=cap mode=0" in inspection.stdout
+    assert "code=r01 mode=6" in inspection.stdout
+    assert "already_imported=true" in import_from(mixed).stdout
+    assert "archive items=2" in run("--archive-list", database).stdout
+    assert hero.read_bytes() == character(105, (), era=3)
+
+    previous = root / "gomule-upgrade.sqlite3"
+    previous_hero = root / "GoMuleUpgradeQA.d2s"
+    previous_hero.write_bytes(character(105, (rune,)))
+    assert run("--archive-deposit", previous, previous_hero, "1").returncode == 0
+    with closing(sqlite3.connect(previous)) as db:
+        db.executescript("DROP INDEX gomule_source; ALTER TABLE deposits DROP COLUMN gomule; "
+                         "PRAGMA user_version=3;")
+    assert "archive items=1" in run("--archive-list", previous).stdout
+    upgraded = run("--archive-import-gomule", previous, mixed, "warlock-sc", "--tables", tables)
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert "archive items=3" in run("--archive-list", previous).stdout
+    saved = run("--archive-export", previous, "1", root / "gomule-upgrade-export")
+    assert saved.returncode == 0, saved.stderr
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -565,6 +687,7 @@ def main():
         check_archive(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
+        check_gomule_import(executable, root)
 
     print("Item inspection, transfer, and archive checks passed")
 

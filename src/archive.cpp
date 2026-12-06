@@ -6,8 +6,10 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 
 namespace bettermule {
@@ -70,7 +72,11 @@ public:
 
     void bind(int index, SaveBytes value)
     {
-        database_.check(sqlite3_bind_blob64(get(), index, value.data(), value.size(), SQLITE_TRANSIENT));
+        if (value.empty()) {
+            database_.check(sqlite3_bind_zeroblob(get(), index, 0));
+        } else {
+            database_.check(sqlite3_bind_blob64(get(), index, value.data(), value.size(), SQLITE_TRANSIENT));
+        }
     }
 
     bool next()
@@ -147,8 +153,8 @@ int checkSchema(const Database& db, bool write)
     constexpr int applicationId = 0x424d554c; // BMUL
     const auto identity = readInteger(db, "PRAGMA application_id");
     const auto version = readInteger(db, "PRAGMA user_version");
-    const bool supported = identity == applicationId && version >= 1 && version <= 3;
-    if (supported && (!write || version == 3)) {
+    const bool supported = identity == applicationId && version >= 1 && version <= 4;
+    if (supported && (!write || version == 4)) {
         return static_cast<int>(version);
     }
     if (!supported && (!write || identity != 0 || version != 0 ||
@@ -196,9 +202,15 @@ int checkSchema(const Database& db, bool write)
         );
         )sql");
     }
-    db.execute("ALTER TABLE withdrawals ADD COLUMN shared INTEGER NOT NULL DEFAULT 0 "
-               "CHECK(shared IN (0, 1)); PRAGMA user_version = 3");
-    return 3;
+    if (version <= 2) {
+        db.execute("ALTER TABLE withdrawals ADD COLUMN shared INTEGER NOT NULL DEFAULT 0 "
+                   "CHECK(shared IN (0, 1))");
+    }
+    db.execute("ALTER TABLE deposits ADD COLUMN gomule INTEGER NOT NULL DEFAULT 0 "
+               "CHECK(gomule IN (0, 1)); "
+               "CREATE UNIQUE INDEX gomule_source ON deposits(selection) WHERE gomule = 1; "
+               "PRAGMA user_version = 4");
+    return 4;
 }
 
 void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* sql)
@@ -209,24 +221,24 @@ void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* 
         throw std::runtime_error("This save snapshot was already used. Export the recorded batch first.");
     }
 }
-std::string checkedFilename(const std::filesystem::path& filename, bool shared = false)
+std::string checkedFilename(const std::filesystem::path& filename, bool requireCharacter = true)
 {
     const auto utf8 = filename.u8string();
     const std::string result(utf8.begin(), utf8.end());
     if (result.find_first_of("/\\:") != result.npos || result.find('\0') != result.npos) {
         throw std::runtime_error("Invalid save filename");
     }
-    if (!shared && filename.extension() != ".d2s") {
+    if (requireCharacter && filename.extension() != ".d2s") {
         throw std::runtime_error("Expected a character filename ending in .d2s");
     }
     return result;
 }
 
-void checkItem(const ItemRecord& item, const GameTables* tables)
+void checkItem(const ItemRecord& item, const GameTables* tables, bool gomule = false)
 {
-    // Mode 0 and pages 1/5 are stored items in the inventory or personal stash.
-    if (item.mode != 0 || (item.page != 1 && item.page != 5) || item.stackSize.value_or(0) != 0) {
-        throw std::runtime_error("Archive accepts single items from the inventory or personal stash");
+    const bool characterStorage = item.mode == 0 && (item.page == 1 || item.page == 5);
+    if (!canPlaceArchiveItem(item) || (!gomule && !characterStorage)) {
+        throw std::runtime_error("Archive cannot place this item position or stack: " + item.code);
     }
     if (tables) {
         const auto layout = tables->item(item.code);
@@ -234,6 +246,39 @@ void checkItem(const ItemRecord& item, const GameTables* tables)
             throw std::runtime_error("This item type is excluded from archive deposits: " + item.code);
         }
     }
+}
+
+std::int64_t insertDeposit(const Database& db, const std::string& filename, SaveBytes snapshot,
+                           SaveBytes original, SaveBytes edited, const std::string& selection,
+                           CharacterProfile profile, const ItemList& list,
+                           const std::vector<std::size_t>& indices, bool gomule)
+{
+    Statement deposit(db, "INSERT INTO deposits(filename, original, edited, selection, era, hardcore, gomule) "
+                          "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)");
+    deposit.bind(1, filename);
+    deposit.bind(2, snapshot);
+    deposit.bind(3, edited);
+    deposit.bind(4, selection);
+    deposit.bind(5, profile.era);
+    deposit.bind(6, profile.hardcore);
+    deposit.bind(7, gomule);
+    deposit.next();
+    const std::int64_t batch = sqlite3_last_insert_rowid(db.get());
+
+    Statement insert(db, "INSERT INTO items(deposit_id, source_index, code, quality, level, record) "
+                         "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
+    for (const auto index : indices) {
+        const auto& item = list.items[index - 1];
+        insert.bind(1, batch);
+        insert.bind(2, static_cast<std::int64_t>(index));
+        insert.bind(3, item.code);
+        insert.bind(4, item.quality);
+        insert.bind(5, item.level);
+        insert.bind(6, original.subspan(item.offset, item.size));
+        insert.next();
+        insert.reset();
+    }
+    return batch;
 }
 
 } // namespace
@@ -284,32 +329,66 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
         }
     }
     requireUnusedSnapshot(db, character, "SELECT 1 FROM withdrawals WHERE original = ?1");
-    Statement deposit(db, "INSERT INTO deposits(filename, original, edited, selection, era, hardcore) "
-                          "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
-    deposit.bind(1, name);
-    deposit.bind(2, character);
-    deposit.bind(3, edited);
-    deposit.bind(4, selection);
-    deposit.bind(5, profile.era);
-    deposit.bind(6, profile.hardcore);
-    deposit.next();
-    const std::int64_t batch = sqlite3_last_insert_rowid(db.get());
-
-    Statement insert(db, "INSERT INTO items(deposit_id, source_index, code, quality, level, record) "
-                         "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
-    for (const auto index : indices) {
-        const auto& item = list.items[index - 1];
-        insert.bind(1, batch);
-        insert.bind(2, static_cast<std::int64_t>(index));
-        insert.bind(3, item.code);
-        insert.bind(4, item.quality);
-        insert.bind(5, item.level);
-        insert.bind(6, character.subspan(item.offset, item.size));
-        insert.next();
-        insert.reset();
-    }
+    const auto batch = insertDeposit(db, name, character, character, edited, selection,
+                                     profile, list, indices, false);
     transaction.commit();
     return {batch, indices.size(), false};
+}
+
+ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
+                              const std::filesystem::path& source, CharacterProfile profile,
+                              const GameTables& tables)
+{
+    const auto name = checkedFilename(source.filename(), false);
+    if (name.empty() || (profile.era != 2 && profile.era != 3)) {
+        throw std::runtime_error("GoMule import requires a filename and an Expansion or Warlock profile");
+    }
+    auto prefix = name.substr(0, 3);
+    std::ranges::transform(prefix, prefix.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if ((prefix == "hc_" && !profile.hardcore) || (prefix == "sc_" && profile.hardcore)) {
+        throw std::runtime_error("GoMule filename prefix does not match the selected hardcore mode");
+    }
+    const auto list = readGoMuleItems(stash, profile.era, tables);
+    for (const auto& item : list.items) {
+        checkItem(item, &tables, true);
+    }
+    if (list.items.empty() && !std::filesystem::exists(archive)) {
+        return {0, 0, false};
+    }
+    const auto canonicalPath = std::filesystem::canonical(source).u8string();
+    const std::string sourceKey(canonicalPath.begin(), canonicalPath.end());
+    // Include the path in the snapshot key so distinct files can contain identical items.
+    SaveBuffer snapshot{0, 'D', '2', 'X'};
+    snapshot.insert(snapshot.end(), sourceKey.begin(), sourceKey.end());
+    snapshot.push_back(0);
+    snapshot.insert(snapshot.end(), stash.begin(), stash.end());
+
+    Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    Transaction transaction(db);
+    checkSchema(db, true);
+    {
+        Statement existing(db, "SELECT id, era, hardcore, original FROM deposits "
+                               "WHERE gomule = 1 AND selection = ?1");
+        existing.bind(1, sourceKey);
+        if (existing.next()) {
+            if (existing.integer(1) != profile.era || existing.integer(2) != profile.hardcore) {
+                throw std::runtime_error("This GoMule file is already in the archive with a different profile");
+            }
+            if (existing.bytes(3) != snapshot) {
+                throw std::runtime_error("This GoMule file changed after import. Import requires a frozen collection");
+            }
+            return {existing.integer(0), list.items.size(), true};
+        }
+    }
+    if (list.items.empty()) {
+        return {0, 0, false};
+    }
+    std::vector<std::size_t> indices(list.items.size());
+    std::iota(indices.begin(), indices.end(), std::size_t{1});
+    const auto batch = insertDeposit(db, name, snapshot, stash, {}, sourceKey, profile, list, indices, true);
+    transaction.commit();
+    return {batch, list.items.size(), false};
 }
 
 namespace {
@@ -318,7 +397,7 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
                            const std::filesystem::path& filename, std::int64_t destination,
                            bool shared, std::vector<std::size_t> ids, const GameTables* tables)
 {
-    const auto name = checkedFilename(filename, shared);
+    const auto name = checkedFilename(filename, !shared);
     const auto profile = shared ? sharedStashProfile(name) : offlineCharacterProfile(save);
     // Two empty shared stashes can be byte-identical across eras and modes.
     // Namespace their retry keys while retaining the complete original bytes.
@@ -449,7 +528,8 @@ ArchiveExport readExport(const std::filesystem::path& archive, std::int64_t batc
     if (withdrawal && version == 1) {
         throw std::runtime_error("Archive has no withdrawals");
     }
-    const char* sql = "SELECT filename, edited, 0 FROM deposits WHERE id = ?1";
+    const char* sql = version < 4 ? "SELECT filename, edited, 0 FROM deposits WHERE id = ?1"
+                                  : "SELECT filename, edited, gomule FROM deposits WHERE id = ?1";
     if (withdrawal) {
         sql = version == 2 ? "SELECT filename, edited, 0 FROM withdrawals WHERE id = ?1"
                            : "SELECT filename, edited, shared FROM withdrawals WHERE id = ?1";
@@ -459,10 +539,13 @@ ArchiveExport readExport(const std::filesystem::path& archive, std::int64_t batc
     if (!query.next()) {
         throw std::runtime_error("Archive batch does not exist");
     }
+    if (!withdrawal && query.integer(2) != 0) {
+        throw std::runtime_error("GoMule imports leave the source intact and have no edited save to export");
+    }
     const auto name = query.string(0);
     const std::filesystem::path filename{std::u8string(name.begin(), name.end())};
     const bool shared = query.integer(2) != 0;
-    checkedFilename(filename, shared);
+    checkedFilename(filename, !shared);
     auto bytes = query.bytes(1);
     if (shared) {
         sharedStashProfile(name);

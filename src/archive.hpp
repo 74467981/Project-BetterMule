@@ -31,6 +31,9 @@ struct ArchiveExport {
 ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
                                      const std::filesystem::path& filename,
                                      std::vector<std::size_t> indices, const GameTables* tables);
+ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
+                              const std::filesystem::path& source, CharacterProfile profile,
+                              const GameTables& tables);
 ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBytes character,
                                     const std::filesystem::path& filename,
                                     CharacterDestination destination,

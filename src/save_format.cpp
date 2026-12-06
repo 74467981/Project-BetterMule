@@ -13,18 +13,18 @@ constexpr std::size_t characterHeaderSize = 16;
 constexpr std::size_t characterSizeOffset = 8;
 constexpr std::size_t checksumOffset = 12;
 
-std::uint32_t characterChecksum(SaveBytes bytes)
+} // namespace
+
+std::uint32_t saveChecksum(SaveBytes bytes, std::size_t offset)
 {
     std::uint32_t checksum = 0;
     for (std::size_t index = 0; index < bytes.size(); ++index) {
-        const auto value = index >= checksumOffset && index < characterHeaderSize
+        const auto value = index >= offset && index - offset < 4
             ? 0u : bytes[index];
         checksum = std::rotl(checksum, 1) + value;
     }
     return checksum;
 }
-
-} // namespace
 
 std::uint32_t readLittleEndian(SaveBytes bytes)
 {
@@ -54,7 +54,7 @@ unsigned validateCharacterHeader(SaveBytes bytes)
     if (readLittleEndian(bytes.subspan(characterSizeOffset, 4)) != bytes.size()) {
         throw std::runtime_error("Character size field does not match the file");
     }
-    if (characterChecksum(bytes) != readLittleEndian(bytes.subspan(checksumOffset, 4))) {
+    if (saveChecksum(bytes, checksumOffset) != readLittleEndian(bytes.subspan(checksumOffset, 4))) {
         throw std::runtime_error("Character checksum mismatch");
     }
     return readLittleEndian(bytes.subspan(4, 4));
@@ -82,7 +82,7 @@ void updateCharacterHeader(SaveBuffer& bytes)
     auto fields = std::span{bytes};
     writeLittleEndian(fields.subspan(characterSizeOffset, 4),
                       static_cast<std::uint32_t>(bytes.size()));
-    writeLittleEndian(fields.subspan(checksumOffset, 4), characterChecksum(bytes));
+    writeLittleEndian(fields.subspan(checksumOffset, 4), saveChecksum(bytes, checksumOffset));
 }
 
 std::vector<StashTab> readStashTabs(SaveBytes bytes)

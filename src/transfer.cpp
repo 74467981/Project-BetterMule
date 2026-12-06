@@ -112,6 +112,13 @@ void placeItem(SaveBuffer& item, unsigned page, Cell cell)
     }
 }
 
+void clearEquipmentPosition(SaveBuffer& record)
+{
+    // Bits 35–41 hold the location mode and body slot before the grid coordinates.
+    record[4] &= 0x07;
+    record[5] &= 0xfc;
+}
+
 void removeItem(SaveBuffer& bytes, const ItemList& list, const ItemRecord& item)
 {
     bytes.erase(bytes.begin() + item.offset, bytes.begin() + item.offset + item.size);
@@ -264,15 +271,17 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
     SaveBuffer edited(destination.begin(), destination.begin() + list.endOffset);
     for (const auto& record : records) {
         const auto item = readArchivedItem(record, tables);
-        if (item.mode != storedMode || (item.page != inventoryPage && item.page != stashPage) ||
-            item.stackSize.value_or(0) != 0) {
-            throw std::runtime_error("Archived item is not a single stored item: " + item.code);
+        if (!canPlaceArchiveItem(item)) {
+            throw std::runtime_error("Archived item position or stack is unsupported: " + item.code);
         }
         const auto cell = grid.reserveFirstFit(readSize(item, tables));
         if (!cell) {
             throw std::runtime_error("Destination has no contiguous space for all selected items");
         }
         auto placed = record;
+        if (item.mode != storedMode) {
+            clearEquipmentPosition(placed);
+        }
         placeItem(placed, page, *cell);
         edited.insert(edited.end(), placed.begin(), placed.end());
     }
