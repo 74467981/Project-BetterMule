@@ -497,4 +497,18 @@ ItemList readStashItems(SaveBytes bytes, unsigned version, const GameTables* tab
     return result;
 }
 
+ItemRecord readArchivedItem(SaveBytes bytes, const GameTables* tables)
+{
+    BitReader reader(bytes);
+    try {
+        auto item = readRecord(reader, 105, tables, 0);
+        if (!reader.atEnd()) {
+            throw std::runtime_error("Unexpected bytes after archived item");
+        }
+        return item;
+    } catch (const UnsupportedRecord& error) {
+        throw std::runtime_error("Archived item is unsupported (" + std::string{error.reason} + ")");
+    }
+}
+
 } // namespace bettermule

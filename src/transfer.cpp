@@ -65,13 +65,16 @@ public:
         }
     }
 
-    std::optional<Cell> firstFit(ItemSize size) const
+    std::optional<Cell> reserveFirstFit(ItemSize size)
     {
         for (unsigned y = 0; y + size.height <= height_; ++y) {
             const auto rows = std::span{rows_}.subspan(y, size.height);
             for (unsigned x = 0; x + size.width <= gridWidth; ++x) {
                 const auto bits = mask(x, size.width);
                 if (std::ranges::none_of(rows, [bits](unsigned row) { return (row & bits) != 0; })) {
+                    for (auto& row : rows) {
+                        row |= bits;
+                    }
                     return Cell{x, y};
                 }
             }
@@ -175,10 +178,10 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
     const auto characterPage = toStash ? item.page :
         (direction == TransferDirection::toPersonalStash ? stashPage : inventoryPage);
     const auto characterHeight = characterPage == inventoryPage ? inventoryHeight : stashHeight;
-    const Grid heroGrid(characterItems, characterPage, characterHeight, false, tables);
-    const Grid sharedGrid(stashItems, stashPage, stashHeight, true, tables);
+    Grid heroGrid(characterItems, characterPage, characterHeight, false, tables);
+    Grid sharedGrid(stashItems, stashPage, stashHeight, true, tables);
     const auto size = readSize(item, tables);
-    const auto cell = (toStash ? sharedGrid : heroGrid).firstFit(size);
+    const auto cell = (toStash ? sharedGrid : heroGrid).reserveFirstFit(size);
     if (!cell) {
         throw std::runtime_error("Destination grid is full or has no contiguous space for this item");
     }
@@ -209,6 +212,40 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
     writeLittleEndian(std::span{newStash}.subspan(tab.offset + 16, 2),
                       static_cast<std::uint32_t>(newTabSize));
     return {std::move(newCharacter), std::move(newStash), item.code};
+}
+
+SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
+                               CharacterDestination destination, const GameTables* tables)
+{
+    const auto list = readCharacterItems(character, transferVersion, tables);
+    requireComplete(list, "Character");
+    if (records.size() > std::numeric_limits<std::uint16_t>::max() - list.declaredCount) {
+        throw std::runtime_error("Destination item count is at the format limit");
+    }
+    const auto page = destination == CharacterDestination::inventory ? inventoryPage : stashPage;
+    const auto height = page == inventoryPage ? inventoryHeight : stashHeight;
+    Grid grid(list, page, height, false, tables);
+
+    SaveBuffer edited(character.begin(), character.begin() + list.endOffset);
+    for (const auto& record : records) {
+        const auto item = readArchivedItem(record, tables);
+        if (item.mode != storedMode || (item.page != inventoryPage && item.page != stashPage) ||
+            item.stackSize.value_or(0) != 0) {
+            throw std::runtime_error("Archived item is not a single stored item: " + item.code);
+        }
+        const auto cell = grid.reserveFirstFit(readSize(item, tables));
+        if (!cell) {
+            throw std::runtime_error("Destination has no contiguous space for all selected items");
+        }
+        auto placed = record;
+        placeItem(placed, page, *cell);
+        edited.insert(edited.end(), placed.begin(), placed.end());
+    }
+    edited.insert(edited.end(), character.begin() + list.endOffset, character.end());
+    writeLittleEndian(std::span{edited}.subspan(list.countOffset, 2),
+                     list.declaredCount + static_cast<unsigned>(records.size()));
+    updateCharacterHeader(edited);
+    return edited;
 }
 
 } // namespace bettermule

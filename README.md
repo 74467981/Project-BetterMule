@@ -10,7 +10,7 @@ The experimental transfer command moves a single supported item between a v105 o
 
 The equipment check moved a 1×4 runeword staff with two socketed runes between the personal and shared stashes in a mixed save with 56 top-level items. Both directions matched D2SSharp byte for byte. D2R build 3.0.91735 opened each exported pair and showed the same runeword, properties, and runes after the return.
 
-The internal SQLite archive now accepts batches from character save copies. It stores each complete item record along with the edited character snapshot. Archive listing and repeatable character export are available through the development CLI. A test deposited two socketed items from a v105 save with 56 items, and the edited export matched D2SSharp byte for byte.
+The internal SQLite archive accepts batches from character save copies and can withdraw batches to a character's inventory or personal stash. It stores complete item records and edited save snapshots. A deposit and withdrawal of two socketed items from a v105 character matched D2SSharp byte for byte.
 
 | Input | Checked with local D2R samples | Item transfer |
 | --- | --- | --- |
@@ -66,7 +66,16 @@ Select one-based indexes from `--items` and pass them as a comma-separated list.
 .\build\bettermule-inspect.exe --archive-export 'test\BetterMule.sqlite3' 1 'test\after-deposit'
 ```
 
-The batch number comes from the deposit output. SQLite commits the items and the edited character together. Repeating the same selection from the same byte-identical save returns the existing batch. Export that batch and use the edited character copy for another selection. Each export writes the same edited snapshot to a new directory. Keep both the database and test copies local. Item withdrawal from the archive and sorting rules are pending.
+Use the item IDs from `--archive-list` for withdrawals. The destination can be `inventory` or `personal-stash`. The items must match the target character's game era and hardcore mode. The full batch must fit before any items are marked withdrawn.
+
+```powershell
+.\build\bettermule-inspect.exe --archive-withdraw 'test\BetterMule.sqlite3' 'test\after-deposit\saves\Hero.d2s' personal-stash '1,2' --tables 'C:\path\to\excel'
+.\build\bettermule-inspect.exe --archive-export-withdrawal 'test\BetterMule.sqlite3' 1 'test\after-withdrawal'
+```
+
+The export commands use the batch numbers printed by their respective deposit and withdrawal commands. SQLite commits each batch and its edited character copy together. Repeating the same operation on a byte-identical input returns the existing batch. Use the exported copy for later operations. If a copy exactly matches a previously used input, this prototype treats it as that input until the game saves a new snapshot. Each export writes to a new directory.
+
+Existing archive databases upgrade during their next successful write. Withdrawals to the shared stash, automated sorting, and direct updates to the game save directory are pending.
 
 ## Roadmap
 

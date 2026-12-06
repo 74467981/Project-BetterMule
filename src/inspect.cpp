@@ -297,10 +297,36 @@ int archiveDeposit(const fs::path& archive, const fs::path& character, const fs:
             archive, readSave(character), character.filename(), parseIndexes(selection.string()),
             data ? &*data : nullptr);
         std::cout << "batch=" << result.batch << " deposited=" << result.count
-                  << " already_stored=" << std::boolalpha << result.alreadyStored << '\n';
+                  << " already_stored=" << std::boolalpha << result.repeated << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Archive deposit failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+int archiveWithdraw(const fs::path& archive, const fs::path& character, const fs::path& container,
+                    const fs::path& selection, const fs::path& tableDirectory = {})
+{
+    using bettermule::CharacterDestination;
+    try {
+        if (container != "inventory" && container != "personal-stash") {
+            throw std::runtime_error("Destination must be inventory or personal-stash");
+        }
+        std::optional<bettermule::GameTables> data;
+        if (!tableDirectory.empty()) {
+            data.emplace(bettermule::GameTables::fromDirectory(tableDirectory));
+        }
+        const auto destination = container == "inventory" ? CharacterDestination::inventory
+                                                           : CharacterDestination::personalStash;
+        const auto result = bettermule::withdrawCharacterItems(
+            archive, readSave(character), character.filename(), destination,
+            parseIndexes(selection.string()), data ? &*data : nullptr);
+        std::cout << "batch=" << result.batch << " withdrawn=" << result.count
+                  << " already_withdrawn=" << std::boolalpha << result.repeated << '\n';
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Archive withdrawal failed: " << error.what() << '\n';
         return 1;
     }
 }
@@ -322,14 +348,17 @@ int archiveList(const fs::path& archive)
     }
 }
 
-int archiveExport(const fs::path& archive, const fs::path& batch, const fs::path& output)
+int archiveExport(const fs::path& archive, const fs::path& batch, const fs::path& output,
+                  bool withdrawal = false)
 {
     try {
         const auto number = parseNumber(batch.string());
         if (number > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
             throw std::runtime_error("Batch number is too large");
         }
-        const auto result = bettermule::readArchiveExport(archive, static_cast<std::int64_t>(number));
+        const auto id = static_cast<std::int64_t>(number);
+        const auto result = withdrawal ? bettermule::readWithdrawalExport(archive, id)
+                                       : bettermule::readArchiveExport(archive, id);
         const std::array copies{SaveCopy{result.filename, result.character}};
         publishCopies(output, copies);
         std::cout << "Exported batch " << number << " character copy into the new directory's saves folder\n";
@@ -376,6 +405,15 @@ int main(int argc, char* argv[])
     if (argc == 5 && operation == "--archive-export") {
         return archiveExport(argv[2], argv[3], argv[4]);
     }
+    if (argc == 6 && operation == "--archive-withdraw") {
+        return archiveWithdraw(argv[2], argv[3], argv[4], argv[5]);
+    }
+    if (argc == 8 && operation == "--archive-withdraw" && fs::path{argv[6]} == "--tables") {
+        return archiveWithdraw(argv[2], argv[3], argv[4], argv[5], argv[7]);
+    }
+    if (argc == 5 && operation == "--archive-export-withdrawal") {
+        return archiveExport(argv[2], argv[3], argv[4], true);
+    }
     std::cerr << "Usage: bettermule-inspect <save.d2s|stash.d2i>\n"
                  "       bettermule-inspect --items <save.d2s|stash.d2i> [--tables <directory>]\n"
                  "       bettermule-inspect --transfer <to-stash|to-character|to-personal-stash> "
@@ -383,6 +421,10 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-deposit <archive> <character.d2s> "
                  "<item-indexes> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-list <archive>\n"
-                 "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n";
+                 "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
+                 "       bettermule-inspect --archive-withdraw <archive> <character.d2s> "
+                 "<inventory|personal-stash> <item-ids> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-export-withdrawal "
+                 "<archive> <batch> <new-directory>\n";
     return 2;
 }

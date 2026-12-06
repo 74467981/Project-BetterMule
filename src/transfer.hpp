@@ -7,6 +7,7 @@
 namespace bettermule {
 
 enum class TransferDirection { toStash, toCharacter, toPersonalStash };
+enum class CharacterDestination { inventory, personalStash };
 
 struct TransferResult {
     SaveBuffer character;
@@ -18,5 +19,7 @@ std::string_view expectedStashName(SaveBytes character);
 TransferResult transferItem(SaveBytes character, SaveBytes stash,
                             TransferDirection direction, std::size_t tabNumber,
                             std::size_t itemNumber, const GameTables* tables = nullptr);
+SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
+                               CharacterDestination destination, const GameTables* tables);
 
 } // namespace bettermule

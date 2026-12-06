@@ -53,5 +53,6 @@ using SaveBytes = std::span<const std::uint8_t>;
 
 ItemList readCharacterItems(SaveBytes bytes, unsigned version, const GameTables* tables = nullptr);
 ItemList readStashItems(SaveBytes bytes, unsigned version, const GameTables* tables = nullptr);
+ItemRecord readArchivedItem(SaveBytes bytes, const GameTables* tables);
 
 } // namespace bettermule

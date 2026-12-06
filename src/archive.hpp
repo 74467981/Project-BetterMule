@@ -2,16 +2,16 @@
 
 #pragma once
 
-#include "save_format.hpp"
+#include "transfer.hpp"
 
 #include <filesystem>
 
 namespace bettermule {
 
-struct ArchiveDeposit {
+struct ArchiveBatch {
     std::int64_t batch;
     std::size_t count;
-    bool alreadyStored;
+    bool repeated;
 };
 
 struct ArchiveEntry {
@@ -28,10 +28,15 @@ struct ArchiveExport {
     SaveBuffer character;
 };
 
-ArchiveDeposit depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
+ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
                                      const std::filesystem::path& filename,
                                      std::vector<std::size_t> indices, const GameTables* tables);
+ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBytes character,
+                                    const std::filesystem::path& filename,
+                                    CharacterDestination destination,
+                                    std::vector<std::size_t> ids, const GameTables* tables);
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
+ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);
 
 } // namespace bettermule

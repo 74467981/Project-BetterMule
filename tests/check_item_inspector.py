@@ -42,12 +42,13 @@ def item_list(*records):
     return b"JM" + struct.pack("<H", len(records)) + b"".join(records)
 
 
-def character(version, records=None):
+def character(version, records=None, *, era=3, hardcore=False):
     stats_offset, skills_offset = (765, 42) if version == 99 else (833, 26)
     data = bytearray(stats_offset)
     data[skills_offset] = 2
     if version >= 104:
-        data[248] = 3  # Reign of the Warlock
+        data[248] = era
+        data[20] = 4 if hardcore else 0
     data += b"gf" + bits_to_bytes("1" * 9) + b"if\x00\x00"
     data += item_list(*(records if records is not None else (compact_rune(version),)))
     data += b"JM\x00\x00"
@@ -277,6 +278,85 @@ def check_archive(executable, root):
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
 
 
+def check_archive_withdrawal(executable, root):
+    database = root / "withdrawal.sqlite3"
+    patient = root / "recipient.d2s"
+    tables = root / "tables"
+    socket = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    armor = extended_armor() + socket
+    kept = compact_rune(105, page=1, x=2, y=0, stack=None)
+    rune = compact_rune(105, page=1, x=3, y=0, stack=None)
+    original = character(105, [armor, kept, rune])
+    patient.write_bytes(original)
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    def withdraw(path, ids, destination="inventory"):
+        before = path.read_bytes()
+        completed = run("--archive-withdraw", database, path, destination, ids, "--tables", tables)
+        assert path.read_bytes() == before
+        return completed
+
+    setup = run("--archive-deposit", database, patient, "1,3", "--tables", tables)
+    assert setup.returncode == 0, setup.stderr
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript("DROP TABLE withdrawn_items; DROP TABLE withdrawals; PRAGMA user_version=1;")
+    assert "archive items=2" in run("--archive-list", database).stdout
+    assert withdraw(patient, "1,2").returncode == 1
+
+    blocked = root / "blocked.d2s"
+    fillers = [compact_rune(105, page=1, x=x, y=y, stack=None)
+               for y in range(4) for x in range(10) if x >= 2 or y >= 2]
+    blocked.write_bytes(character(105, fillers))
+    result = withdraw(blocked, "1,2")
+    assert result.returncode == 1 and "no contiguous space" in result.stderr
+    assert "archive items=2" in run("--archive-list", database).stdout
+
+    wrong_mode = root / "hardcore.d2s"
+    wrong_mode.write_bytes(character(105, [], hardcore=True))
+    assert "must match era and hardcore" in withdraw(wrong_mode, "1").stderr
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+
+    output = root / "after-new-deposit"
+    assert run("--archive-export", database, "1", output).returncode == 0
+    edited = output / "saves" / patient.name
+    received = withdraw(edited, "2,1")
+    assert received.returncode == 0 and "withdrawn=2 already_withdrawn=false" in received.stdout
+    assert "already_withdrawn=true" in withdraw(edited, "1,2").stdout
+    assert withdraw(edited, "1,2", "personal-stash").returncode == 1
+    assert withdraw(blocked, "1").returncode == 1
+    assert "archive items=0" in run("--archive-list", database).stdout
+    assert patient.read_bytes() == original
+
+    for label in ("withdrawal-copy", "withdrawal-retry"):
+        destination = root / label
+        exported = run("--archive-export-withdrawal", database, "1", destination)
+        assert exported.returncode == 0, exported.stderr
+        expected = character(105, [kept, extended_armor(page=1) + socket, rune])
+        assert (destination / "saves" / patient.name).read_bytes() == expected
+
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
+        assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+    rollback = root / "withdrawal-rollback.sqlite3"
+    assert run("--archive-deposit", rollback, patient, "1,3", "--tables", tables).returncode == 0
+    with closing(sqlite3.connect(rollback)) as db, db:
+        db.execute("""CREATE TRIGGER fail_withdrawal_test BEFORE INSERT ON withdrawn_items
+                      WHEN NEW.item_id = 2 BEGIN
+                      SELECT RAISE(ABORT, 'forced withdrawal failure'); END""")
+    failed = run("--archive-withdraw", rollback, edited, "inventory", "1,2", "--tables", tables)
+    assert failed.returncode == 1 and "forced withdrawal failure" in failed.stderr
+    assert "archive items=2" in run("--archive-list", rollback).stdout
+    with closing(sqlite3.connect(rollback)) as db:
+        assert db.execute("SELECT count(*) FROM withdrawals").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (0,)
+
+
 def check_transfers(executable, root, siblings):
     hero = root / "герой.d2s"
     stash = root / "ModernSharedStashSoftCoreV2.d2i"
@@ -397,6 +477,7 @@ def main():
         check_extended_items(executable, root)
         check_equipment_transfer(executable, root)
         check_archive(executable, root)
+        check_archive_withdrawal(executable, root)
 
     print("Item inspection, transfer, and archive checks passed")
 
