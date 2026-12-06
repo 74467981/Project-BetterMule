@@ -127,22 +127,11 @@ void appendItem(SaveBuffer& bytes, const ItemList& list, SaveBytes item)
 
 std::string_view expectedStashName(SaveBytes character)
 {
-    if (validateCharacterHeader(character) != transferVersion || character.size() <= 248) {
-        throw std::runtime_error("Transfer requires a v105 offline character");
+    const auto profile = offlineCharacterProfile(character);
+    if (profile.era == 2) {
+        return profile.hardcore ? "SharedStashHardCoreV2.d2i" : "SharedStashSoftCoreV2.d2i";
     }
-    const auto flags = readLittleEndian(character.subspan(20, 4));
-    if ((flags & 0x02) != 0) {
-        throw std::runtime_error("Realm characters are unsupported");
-    }
-    const bool hardcore = (flags & 0x04) != 0;
-    switch (character[248]) {
-    case 2:
-        return hardcore ? "SharedStashHardCoreV2.d2i" : "SharedStashSoftCoreV2.d2i";
-    case 3:
-        return hardcore ? "ModernSharedStashHardCoreV2.d2i" : "ModernSharedStashSoftCoreV2.d2i";
-    default:
-        throw std::runtime_error("Transfer requires an Expansion or Warlock character");
-    }
+    return profile.hardcore ? "ModernSharedStashHardCoreV2.d2i" : "ModernSharedStashSoftCoreV2.d2i";
 }
 
 TransferResult transferItem(SaveBytes character, SaveBytes stash,

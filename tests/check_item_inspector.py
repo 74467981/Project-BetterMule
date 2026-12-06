@@ -3,7 +3,9 @@
 """Exercise item boundaries without personal saves or game assets."""
 
 import argparse
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -196,6 +198,85 @@ def check_equipment_transfer(executable, root):
     )
 
 
+def check_archive(executable, root):
+    database = root / "архив.sqlite3"
+    hero = root / "герой-архив.d2s"
+    tables = root / "tables"
+    socket = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    armor = extended_armor() + socket
+    kept = compact_rune(105, page=1, x=2, y=0, stack=None)
+    selected_rune = compact_rune(105, page=1, x=3, y=0, stack=None)
+    source = character(105, [armor, kept, selected_rune])
+    hero.write_bytes(source)
+
+    def run(*arguments):
+        result = subprocess.run(
+            [executable, *arguments], capture_output=True, text=True, timeout=10,
+        )
+        assert hero.read_bytes() == source
+        return result
+
+    def deposit(indexes, file=hero, archive=database):
+        return run("--archive-deposit", archive, file, indexes, "--tables", tables)
+
+    bad = deposit("1,1")
+    assert bad.returncode == 1 and not database.exists()
+    good = deposit("3,1")
+    assert good.returncode == 0, good.stderr
+    assert "batch=1 deposited=2 already_stored=false" in good.stdout
+    repeated = deposit("1,3")
+    assert repeated.returncode == 0, repeated.stderr
+    assert "batch=1 deposited=2 already_stored=true" in repeated.stdout
+    assert deposit("2").returncode == 1
+
+    listing = run("--archive-list", database)
+    assert listing.returncode == 0, listing.stderr
+    assert "archive items=2" in listing.stdout
+    assert "id=1 batch=1 source_index=1 code=cap" in listing.stdout
+    assert "id=2 batch=1 source_index=3 code=r01" in listing.stdout
+
+    invalid_output = root / "missing-batch"
+    assert run("--archive-export", database, "999", invalid_output).returncode == 1
+    assert not invalid_output.exists()
+
+    for label in ("archive-export", "archive-retry"):
+        output = root / label
+        assert run("--archive-export", database, "1", output).returncode == 0
+        assert (output / "saves" / hero.name).read_bytes() == character(105, [kept])
+
+    edited = root / "archive-export" / "saves" / hero.name
+    with closing(sqlite3.connect(database)) as db, db:
+        rows = db.execute("SELECT record FROM items ORDER BY id").fetchall()
+        assert rows == [(armor,), (selected_rune,)]
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        db.execute("""CREATE TRIGGER fail_archive_test BEFORE INSERT ON items
+                      WHEN NEW.source_index = 2 BEGIN
+                      SELECT RAISE(ABORT, 'forced failure'); END""")
+
+    other = root / "another-hero.d2s"
+    other.write_bytes(character(105, [kept, selected_rune]))
+    failed = deposit("1,2", other)
+    assert failed.returncode == 1 and "forced failure" in failed.stderr
+    with closing(sqlite3.connect(database)) as db, db:
+        assert db.execute("SELECT count(*) FROM deposits").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
+        db.execute("DROP TRIGGER fail_archive_test")
+
+    accepted = deposit("1", edited)
+    assert accepted.returncode == 0 and "batch=2 deposited=1" in accepted.stdout
+
+    concurrent = root / "concurrent.sqlite3"
+    command = [executable, "--archive-deposit", concurrent, hero, "1,3", "--tables", tables]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as a:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as b:
+            results = [process.communicate(timeout=10) for process in (a, b)]
+            assert a.returncode == b.returncode == 0, results
+    assert sum("already_stored=true" in stdout for stdout, _ in results) == 1
+    assert hero.read_bytes() == source
+    with closing(sqlite3.connect(concurrent)) as db:
+        assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
+
+
 def check_transfers(executable, root, siblings):
     hero = root / "герой.d2s"
     stash = root / "ModernSharedStashSoftCoreV2.d2i"
@@ -315,8 +396,9 @@ def main():
         check_transfers(executable, root, (advanced, chronicle))
         check_extended_items(executable, root)
         check_equipment_transfer(executable, root)
+        check_archive(executable, root)
 
-    print("Item inspection and transfer checks passed")
+    print("Item inspection, transfer, and archive checks passed")
 
 
 if __name__ == "__main__":

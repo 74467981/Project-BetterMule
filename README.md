@@ -10,6 +10,8 @@ The experimental transfer command moves a single supported item between a v105 o
 
 The equipment check moved a 1×4 runeword staff with two socketed runes between the personal and shared stashes in a mixed save with 56 top-level items. Both directions matched D2SSharp byte for byte. D2R build 3.0.91735 opened each exported pair and showed the same runeword, properties, and runes after the return.
 
+The internal SQLite archive now accepts batches from character save copies. It stores each complete item record along with the edited character snapshot. Archive listing and repeatable character export are available through the development CLI. A test deposited two socketed items from a v105 save with 56 items, and the edited export matched D2SSharp byte for byte.
+
 | Input | Checked with local D2R samples | Item transfer |
 | --- | --- | --- |
 | Character `.d2s` v99 and v105 | Header and checksum, compact prefixes, and two complete v105 item lists with matching tables | Experimental v105 inventory and personal stash. Equipment requires tables. |
@@ -18,11 +20,11 @@ The equipment check moved a 1×4 runeword staff with two socketed runes between 
 
 ## Build and run
 
-Build from the repository root in PowerShell with a C++20-compatible MinGW-w64 compiler:
+Build from the repository root in PowerShell with a C++20-compatible MinGW-w64 compiler and the SQLite development library. For a shared-library build, keep the SQLite DLL on PATH or next to the executable.
 
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
-g++ -std=c++20 -Wall -Wextra -Wpedantic -municode src/inspect.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp -o build/bettermule-inspect.exe
+g++ -std=c++20 -Wall -Wextra -Wpedantic -municode src/inspect.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp -lsqlite3 -o build/bettermule-inspect.exe
 .\build\bettermule-inspect.exe 'C:\path\to\offline-copy.d2s'
 .\build\bettermule-inspect.exe --items 'C:\path\to\shared-stash-copy.d2i'
 ```
@@ -53,6 +55,18 @@ Use offline test copies and keep the shared stash's original filename. Use `--it
 For equipment or a mixed item list, pass `--tables <directory>` to both inspection and transfer. `to-stash` accepts a stored item from the character inventory or personal stash. `to-character` places it in the inventory and `to-personal-stash` places it in the personal stash. For a populated shared tab, inspect the new stash to locate the appended record before reversing the transfer.
 
 Both item lists must decode completely. The command keeps the other tabs intact and rejects incomplete layouts, overlapping items, and fragmented space too small for the selected item. Direct updates to the game save directory and transfers in advanced stacking tabs are pending.
+
+## Internal archive
+
+Select one-based indexes from `--items` and pass them as a comma-separated list. A deposit accepts stored items from the inventory or personal stash of a v105 offline character. Supply `--tables` for equipment or a mixed item list.
+
+```powershell
+.\build\bettermule-inspect.exe --archive-deposit 'test\BetterMule.sqlite3' 'test\Hero.d2s' '1,4' --tables 'C:\path\to\excel'
+.\build\bettermule-inspect.exe --archive-list 'test\BetterMule.sqlite3'
+.\build\bettermule-inspect.exe --archive-export 'test\BetterMule.sqlite3' 1 'test\after-deposit'
+```
+
+The batch number comes from the deposit output. SQLite commits the items and the edited character together. Repeating the same selection from the same byte-identical save returns the existing batch. Export that batch and use the edited character copy for another selection. Each export writes the same edited snapshot to a new directory. Keep both the database and test copies local. Item withdrawal from the archive and sorting rules are pending.
 
 ## Roadmap
 

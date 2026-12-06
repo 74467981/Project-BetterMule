@@ -13,5 +13,7 @@
 - Added equipment transfers on v105 copies with the matching game tables. Placement uses each item's width and height, and the original item and socket records are carried together.
 - Added transfers between personal and shared stashes and checks for fragmented destination space.
 - Verified a socketed runeword transfer in both directions against D2SSharp and in an isolated offline session of D2R 3.0.91735.
+- Added transactional SQLite deposits from character inventories and personal stashes, archive listing, and repeatable export of the edited character copy.
+- Tested duplicate retries, concurrent deposits, and rollback after a forced failure in the middle of a batch.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.

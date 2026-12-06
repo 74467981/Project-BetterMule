@@ -60,6 +60,23 @@ unsigned validateCharacterHeader(SaveBytes bytes)
     return readLittleEndian(bytes.subspan(4, 4));
 }
 
+CharacterProfile offlineCharacterProfile(SaveBytes bytes)
+{
+    constexpr std::size_t eraOffset = 248;
+    if (validateCharacterHeader(bytes) != 105 || bytes.size() <= eraOffset) {
+        throw std::runtime_error("Transfer requires a v105 offline character");
+    }
+    const auto flags = readLittleEndian(bytes.subspan(20, 4));
+    if ((flags & 0x02) != 0) {
+        throw std::runtime_error("Realm characters are unsupported");
+    }
+    const auto era = bytes[eraOffset];
+    if (era != 2 && era != 3) {
+        throw std::runtime_error("Transfer requires an Expansion or Warlock character");
+    }
+    return {era, (flags & 0x04) != 0};
+}
+
 void updateCharacterHeader(SaveBuffer& bytes)
 {
     auto fields = std::span{bytes};

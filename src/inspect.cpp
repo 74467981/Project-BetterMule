@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "archive.hpp"
 #include "game_tables.hpp"
 #include "transfer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -174,14 +177,13 @@ int inspect(const fs::path& path, bool showItems, const fs::path& tableDirectory
     }
 }
 
-std::size_t parseNumber(const fs::path& argument)
+std::size_t parseNumber(std::string_view value)
 {
-    const auto value = argument.string();
     std::size_t number = 0;
     const auto end = value.data() + value.size();
     const auto parsed = std::from_chars(value.data(), end, number);
     if (parsed.ec != std::errc{} || parsed.ptr != end || number == 0) {
-        throw std::runtime_error("Tab and item numbers must be positive integers");
+        throw std::runtime_error("Indexes must be positive integers");
     }
     return number;
 }
@@ -197,24 +199,28 @@ void writeSave(const fs::path& path, SaveBytes bytes)
     }
 }
 
-void publishCopies(const fs::path& output, const fs::path& characterName,
-                   const fs::path& stashName, const bettermule::TransferResult& result)
+struct SaveCopy {
+    fs::path filename;
+    SaveBytes bytes;
+};
+
+void publishCopies(const fs::path& output, std::span<const SaveCopy> copies)
 {
     const auto staging = output / ".pending";
-    const auto character = staging / characterName;
-    const auto stash = staging / stashName;
     if (!fs::create_directory(output)) {
         throw std::runtime_error("Output directory already exists");
     }
     try {
         fs::create_directory(staging);
-        writeSave(character, result.character);
-        writeSave(stash, result.stash);
+        for (const auto& copy : copies) {
+            writeSave(staging / copy.filename, copy.bytes);
+        }
         fs::rename(staging, output / "saves");
     } catch (...) {
         std::error_code cleanupError;
-        fs::remove(character, cleanupError);
-        fs::remove(stash, cleanupError);
+        for (const auto& copy : copies) {
+            fs::remove(staging / copy.filename, cleanupError);
+        }
         fs::remove(staging, cleanupError);
         fs::remove(output, cleanupError);
         throw;
@@ -238,8 +244,8 @@ int transfer(const fs::path& direction, const fs::path& characterPath, const fs:
         if (characterPath.extension() != ".d2s") {
             throw std::runtime_error("Expected a .d2s character file");
         }
-        const auto tabNumber = parseNumber(tab);
-        const auto itemNumber = parseNumber(item);
+        const auto tabNumber = parseNumber(tab.string());
+        const auto itemNumber = parseNumber(item.string());
         const auto character = readSave(characterPath);
         const auto expected = bettermule::expectedStashName(character);
         const auto name = stashPath.filename().string();
@@ -256,12 +262,80 @@ int transfer(const fs::path& direction, const fs::path& characterPath, const fs:
         }
         const auto result = bettermule::transferItem(
             character, stash, transferDirection, tabNumber, itemNumber, data ? &*data : nullptr);
-        publishCopies(output, characterPath.filename(), stashPath.filename(), result);
+        const std::array copies{SaveCopy{characterPath.filename(), result.character},
+                                SaveCopy{stashPath.filename(), result.stash}};
+        publishCopies(output, copies);
         std::cout << "Transferred " << result.itemCode
                   << " into the new save pair in the output directory's saves folder\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Transfer failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+std::vector<std::size_t> parseIndexes(std::string_view selection)
+{
+    std::vector<std::size_t> indexes;
+    for (auto comma = selection.find(','); comma != selection.npos; comma = selection.find(',')) {
+        indexes.push_back(parseNumber(selection.substr(0, comma)));
+        selection.remove_prefix(comma + 1);
+    }
+    indexes.push_back(parseNumber(selection));
+    return indexes;
+}
+
+int archiveDeposit(const fs::path& archive, const fs::path& character, const fs::path& selection,
+                   const fs::path& tableDirectory = {})
+{
+    try {
+        std::optional<bettermule::GameTables> data;
+        if (!tableDirectory.empty()) {
+            data.emplace(bettermule::GameTables::fromDirectory(tableDirectory));
+        }
+        const auto result = bettermule::depositCharacterItems(
+            archive, readSave(character), character.filename(), parseIndexes(selection.string()),
+            data ? &*data : nullptr);
+        std::cout << "batch=" << result.batch << " deposited=" << result.count
+                  << " already_stored=" << std::boolalpha << result.alreadyStored << '\n';
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Archive deposit failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+int archiveList(const fs::path& archive)
+{
+    try {
+        const auto entries = bettermule::listArchive(archive);
+        std::cout << "archive items=" << entries.size() << '\n';
+        for (const auto& entry : entries) {
+            std::cout << "id=" << entry.id << " batch=" << entry.batch
+                      << " source_index=" << entry.sourceIndex << " code=" << entry.code
+                      << " quality=" << entry.quality << " level=" << entry.level << '\n';
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Archive list failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+int archiveExport(const fs::path& archive, const fs::path& batch, const fs::path& output)
+{
+    try {
+        const auto number = parseNumber(batch.string());
+        if (number > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            throw std::runtime_error("Batch number is too large");
+        }
+        const auto result = bettermule::readArchiveExport(archive, static_cast<std::int64_t>(number));
+        const std::array copies{SaveCopy{result.filename, result.character}};
+        publishCopies(output, copies);
+        std::cout << "Exported batch " << number << " character copy into the new directory's saves folder\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Archive export failed: " << error.what() << '\n';
         return 1;
     }
 }
@@ -274,24 +348,41 @@ int wmain(int argc, wchar_t* argv[])
 int main(int argc, char* argv[])
 #endif
 {
-    if (argc == 2 && fs::path{argv[1]} != "--items" && fs::path{argv[1]} != "--transfer") {
+    const fs::path operation = argc > 1 ? fs::path{argv[1]} : fs::path{};
+    if (argc == 2 && !operation.native().starts_with(fs::path{"--"}.native())) {
         return inspect(argv[1], false);
     }
-    if (argc == 3 && fs::path{argv[1]} == "--items") {
+    if (argc == 3 && operation == "--items") {
         return inspect(argv[2], true);
     }
-    if (argc == 5 && fs::path{argv[1]} == "--items" && fs::path{argv[3]} == "--tables") {
+    if (argc == 5 && operation == "--items" && fs::path{argv[3]} == "--tables") {
         return inspect(argv[2], true, argv[4]);
     }
-    if (argc == 8 && fs::path{argv[1]} == "--transfer") {
+    if (argc == 8 && operation == "--transfer") {
         return transfer(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
     }
-    if (argc == 10 && fs::path{argv[1]} == "--transfer" && fs::path{argv[8]} == "--tables") {
+    if (argc == 10 && operation == "--transfer" && fs::path{argv[8]} == "--tables") {
         return transfer(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[9]);
+    }
+    if (argc == 5 && operation == "--archive-deposit") {
+        return archiveDeposit(argv[2], argv[3], argv[4]);
+    }
+    if (argc == 7 && operation == "--archive-deposit" && fs::path{argv[5]} == "--tables") {
+        return archiveDeposit(argv[2], argv[3], argv[4], argv[6]);
+    }
+    if (argc == 3 && operation == "--archive-list") {
+        return archiveList(argv[2]);
+    }
+    if (argc == 5 && operation == "--archive-export") {
+        return archiveExport(argv[2], argv[3], argv[4]);
     }
     std::cerr << "Usage: bettermule-inspect <save.d2s|stash.d2i>\n"
                  "       bettermule-inspect --items <save.d2s|stash.d2i> [--tables <directory>]\n"
                  "       bettermule-inspect --transfer <to-stash|to-character|to-personal-stash> "
-                 "<character.d2s> <stash.d2i> <tab> <item> <new-directory> [--tables <directory>]\n";
+                 "<character.d2s> <stash.d2i> <tab> <item> <new-directory> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-deposit <archive> <character.d2s> "
+                 "<item-indexes> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-list <archive>\n"
+                 "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n";
     return 2;
 }

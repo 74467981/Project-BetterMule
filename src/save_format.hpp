@@ -19,9 +19,15 @@ struct StashTab {
     bool withdrawOnly;
 };
 
+struct CharacterProfile {
+    unsigned era;
+    bool hardcore;
+};
+
 std::uint32_t readLittleEndian(SaveBytes bytes);
 void writeLittleEndian(std::span<std::uint8_t> bytes, std::uint32_t value);
 unsigned validateCharacterHeader(SaveBytes bytes);
+CharacterProfile offlineCharacterProfile(SaveBytes bytes);
 void updateCharacterHeader(SaveBuffer& bytes);
 std::vector<StashTab> readStashTabs(SaveBytes bytes);
 

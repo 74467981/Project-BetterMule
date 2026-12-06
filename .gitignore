@@ -3,3 +3,5 @@
 *.d2i
 *.d2x
 *.bak
+*.sqlite3
+*.sqlite3-*
