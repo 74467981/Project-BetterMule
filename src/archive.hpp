@@ -38,6 +38,11 @@ struct ArchiveCategory {
     std::size_t count;
 };
 
+struct ArchiveContents {
+    std::vector<ArchiveCategory> categories;
+    std::vector<ArchiveEntry> items;
+};
+
 struct ArchiveExport {
     std::filesystem::path filename;
     SaveBuffer character;
@@ -60,6 +65,7 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
                      const GameTables& tables);
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {});
+ArchiveContents readArchiveContents(const std::filesystem::path& archive);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);
 

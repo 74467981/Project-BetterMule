@@ -582,11 +582,10 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
     transaction.commit();
 }
 
-std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive)
+namespace {
+
+std::vector<ArchiveCategory> listCategories(const Database& db, int version)
 {
-    Database db(archive, SQLITE_OPEN_READONLY);
-    db.execute("BEGIN");
-    const auto version = checkSchema(db, false);
     if (version < 5) {
         const auto count = readInteger(db, version == 1 ? "SELECT count(*) FROM items" :
             "SELECT count(*) FROM items WHERE NOT EXISTS "
@@ -609,11 +608,8 @@ std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& 
     return result;
 }
 
-std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category)
+std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::string& category)
 {
-    Database db(archive, SQLITE_OPEN_READONLY);
-    db.execute("BEGIN");
-    const auto version = checkSchema(db, false);
     if (version < 5 && !category.empty() && category != "Unsorted") {
         return {};
     }
@@ -636,6 +632,30 @@ std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, cons
                           static_cast<unsigned>(query.integer(5)), query.string(6)});
     }
     return result;
+}
+
+} // namespace
+
+std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    return listCategories(db, checkSchema(db, false));
+}
+
+std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    return listItems(db, checkSchema(db, false), category);
+}
+
+ArchiveContents readArchiveContents(const std::filesystem::path& archive)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    const auto version = checkSchema(db, false);
+    return {listCategories(db, version), listItems(db, version, {})};
 }
 
 namespace {

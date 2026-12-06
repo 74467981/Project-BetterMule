@@ -14,6 +14,8 @@ The internal SQLite archive accepts batches from character save copies and can w
 
 Archive sorting uses virtual categories. One rule can collect runes, gems, or an entire family of equipment across the whole archive. Rule updates apply to the existing collection and future imports and deposits.
 
+The Windows desktop preview opens an existing BetterMule archive for browsing. It shows category counts and supports live search by base item code or exact archive item ID.
+
 | Input | Verification | Item transfer |
 | --- | --- | --- |
 | Character `.d2s` v99 and v105 | Header and checksum, compact prefixes, and two complete v105 item lists with matching tables | Experimental v105 inventory and personal stash. Equipment requires tables. |
@@ -44,6 +46,19 @@ Run the format checks with Python 3:
 ```powershell
 python tests/check_item_inspector.py build/bettermule-inspect.exe
 ```
+
+## Windows desktop preview
+
+Build the native desktop program on Windows with MinGW-w64 and its static SQLite library. The resulting executable uses the Windows system libraries.
+
+```powershell
+New-Item -ItemType Directory -Force build | Out-Null
+windres -I src src/desktop.rc -O coff -o build/desktop-res.o
+g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static src/desktop.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o -lsqlite3 -lcomctl32 -lgdi32 -lshell32 -o build/BetterMule.exe
+.\build\BetterMule.exe
+```
+
+Drop an existing BetterMule SQLite file onto the window, or paste its path into **Archive file** and choose **Open archive**. You can also pass the archive path as the executable's argument. Select a category to narrow the item list and search for a base item code such as `r01` or an exact archive item ID. Use **Previous** and **Next** to browse the results. Press **Ctrl+O** to focus the archive path, **Ctrl+F** to focus search, or **F5** to refresh after a command-line change. The desktop preview opens archives read-only. Imports, rule edits, and withdrawals are available through the command line.
 
 ## Experimental transfer
 
@@ -127,7 +142,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 1. Verify native save formats and test item transfers on copies in D2R.
 2. Build the internal archive and recoverable transfers to and from offline saves.
 3. Add folder-wide GoMule import and rule-based sorting in the internal archive.
-4. Release the Windows graphical interface with character and shared stash views, the archive, search, filters, and item images from the local game installation.
+4. Extend the Windows desktop archive preview with import, rules, withdrawals, character and shared stash views, and item images from the local game installation.
 
 See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp](https://github.com/ResurrectedTrader/D2SSharp) as a reference. BetterMule was developed with AI assistance.
 

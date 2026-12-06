@@ -23,5 +23,7 @@
 - Verified that BetterMule imports socketed equipment from the official GoMule R5.10 writer and that GoMule reads the item in the exported character's personal stash.
 - Added virtual archive categories with ordered rules for item types, base codes, quality, and item levels. Added category counts and filtered item lists.
 - Verified rule precedence, archive upgrades, rollback on a failed rule update, and category counts for 36,000 synthetic items imported from 30 stashes.
+- Added a native Windows desktop preview with read-only archive browsing, virtual category counts, paginated results, and live search by item code or archive ID.
+- Checked opening, category changes, pagination, search, and refresh in the Windows desktop preview with a 3,600-item test archive.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.
