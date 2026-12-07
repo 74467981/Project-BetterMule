@@ -30,6 +30,7 @@ struct ItemRecord {
     unsigned quality;
     unsigned level;
     std::optional<unsigned> stackSize;
+    std::size_t stackFlagBit; // Relative to the record, valid when stackSize is present.
     std::optional<unsigned> quantity;
     std::optional<std::int64_t> defense;
     std::optional<std::int64_t> durability;

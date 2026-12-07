@@ -4,9 +4,9 @@ BetterMule is a standalone offline item manager in development for Diablo II: Re
 
 ## Current milestone
 
-The C++ command-line inspector checks character saves and lists shared stash tabs. With `--items`, it reads the declared item count and supported compact records such as runes, gems, and potions. With matching game tables it also reads v105 equipment, affix stat values, and socket contents. It stops that list at the first unhandled record and reports how many entries it decoded. Inspection opens saves read-only.
+The C++ command-line inspector checks character saves and lists shared stash tabs. With `--items`, it reads the declared item count and supported compact records such as runes, gems, and potions. With matching game tables it also reads v99 and v105 equipment, affix stat values, and socket contents. It stops that list at the first unhandled record and reports how many entries it decoded. Inspection opens saves read-only.
 
-The experimental transfer command moves a single supported item between a v105 offline character's inventory or personal stash and a writable normal tab of the matching shared stash. For equipment, it uses the matching game tables to find a contiguous space of the right size. It publishes the resulting save pair in a new directory and preserves the item's encoded properties and socket contents.
+The experimental transfer command moves a single supported item between a v99 or v105 offline character's inventory or personal stash and a writable normal tab of a matching shared stash. It can also take one rune or gem from a v105 stack. It publishes the resulting save pair in a new directory and preserves the item's encoded properties and socket contents.
 
 The equipment check moved a 1×4 runeword staff with two socketed runes between the personal and shared stashes in a mixed save with 56 top-level items. Both directions matched D2SSharp byte for byte. D2R build 3.0.91735 opened each exported pair and showed the same runeword, properties, and runes after the return.
 
@@ -18,8 +18,9 @@ The Windows desktop preview opens an existing BetterMule archive for browsing or
 
 | Input | Verification | Item transfer |
 | --- | --- | --- |
-| Character `.d2s` v99 and v105 | Header and checksum, compact prefixes, and two complete v105 item lists with matching tables | Experimental v105 inventory and personal stash. Equipment requires tables. |
-| Shared stash `.d2i` format 2, item version 105 | Tab boundaries, item-list counts, and 55 compact entries from one advanced tab | Experimental for writable normal tabs. Equipment requires tables. |
+| Character `.d2s` v99 and v105 | Complete item lists with matching tables | Experimental same-version transfers to and from writable normal tabs. Equipment requires tables. |
+| Shared stash `.d2i` format 1, item version 99 | Three ordinary stash pages with compact and extended records | Experimental for writable normal tabs with a v99 Expansion character. |
+| Shared stash `.d2i` format 2, item version 105 | Ordinary pages and Reign of the Warlock stacks | Experimental for writable normal tabs. Rune and gem stacks support taking one item with matching tables. |
 | GoMule `.d2x` v105 | Official GoMule R5.10 writer and round-trip tests | Read-only import into the internal archive. Matching tables required. |
 
 ## Build and run
@@ -33,7 +34,7 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -municode src/inspect.cpp src/items.cpp 
 .\build\bettermule-inspect.exe --items 'C:\path\to\shared-stash-copy.d2i'
 ```
 
-For extended v105 item inspection, supply a folder containing the matching D2R data tables `armor.txt`, `weapons.txt`, `misc.txt`, `itemtypes.txt`, and `itemstatcost.txt` from an exported `data/global/excel` directory. The project does not distribute game tables.
+For extended v99 or v105 item inspection, supply a folder containing that save version's D2R data tables `armor.txt`, `weapons.txt`, `misc.txt`, `itemtypes.txt`, and `itemstatcost.txt` from an exported `data/global/excel` directory. The project does not distribute game tables.
 
 ```powershell
 .\build\bettermule-inspect.exe --items 'C:\path\to\offline-copy.d2s' --tables 'C:\path\to\exported\data\global\excel'
@@ -62,7 +63,7 @@ Drop an existing BetterMule SQLite file onto the window, or paste its path into 
 
 Choose **Import GoMule**. Enter the destination archive, a `.d2x` file or folder, and the matching D2R tables folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection. Rule editing and withdrawals are currently available through the command line.
 
-Choose **Storage preview** and supply an offline v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory and personal stash. For a shared stash, choose a tab by its file order. Normal tabs show a grid and the advanced tab shows stored items with their stack counts. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
+Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory and personal stash. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
 
 Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. The preview opens both formats read-only. Item sprites and transfers from the preview are planned.
 
@@ -77,7 +78,9 @@ Use offline test copies and keep the shared stash's original filename. Use `--it
 
 For equipment or a mixed item list, pass `--tables <directory>` to both inspection and transfer. `to-stash` accepts a stored item from the character inventory or personal stash. `to-character` places it in the inventory and `to-personal-stash` places it in the personal stash. For a populated shared tab, inspect the new stash to locate the appended record before reversing the transfer.
 
-Both item lists must decode completely. The command keeps the other tabs intact and rejects incomplete layouts, overlapping items, and fragmented space too small for the selected item. Direct updates to the game save directory and transfers in advanced stacking tabs are pending.
+Both item lists must decode completely. Use a character and stash with the same item format and retain the original stash filename for era and mode validation. The command keeps other tabs intact and rejects fragmented space too small for the selected item. Direct updates to the game save directory are pending.
+
+On a v105 advanced tab, use `to-character` or `to-personal-stash` with `--tables` and the tab and item indexes reported by `--items`. Each transfer takes one rune or gem and decrements its stack. Taking the last item removes the stack entry. Deposit into advanced tabs and transfers of stacked materials are planned separately.
 
 ## Internal archive
 

@@ -47,6 +47,7 @@ public:
 
     void align() { position_ = (position_ + 7) & ~std::size_t{7}; }
     bool atEnd() const { return position_ == data_.size() * 8; }
+    std::size_t bitPosition() const { return position_; }
     std::size_t bytePosition() const { return position_ / 8; }
 
 private:
@@ -266,7 +267,10 @@ std::string readCode(BitReader& reader)
 
 void readStackField(BitReader& reader, ItemRecord& item, unsigned version)
 {
-    if (version >= 104 && reader.read(1) != 0) {
+    if (version < 104) return;
+    const auto flag = reader.bitPosition();
+    if (reader.read(1) != 0) {
+        item.stackFlagBit = flag - item.offset * 8;
         item.stackSize = reader.read(8);
     }
 }
@@ -322,7 +326,7 @@ void skipChronicle(BitReader& reader, unsigned flags)
 }
 
 unsigned readExtendedFields(BitReader& reader, ItemRecord& item, unsigned flags,
-                            const GameTables& tables)
+                            unsigned version, const GameTables& tables)
 {
     item.code = readCode(reader);
     if ((flags & gambleFlag) != 0) {
@@ -367,7 +371,7 @@ unsigned readExtendedFields(BitReader& reader, ItemRecord& item, unsigned flags,
     } else if (layout->kind == ItemKind::gold) {
         readGoldFields(reader);
     }
-    if (reader.read(1) != 0) {
+    if ((version >= 105 && reader.read(1) != 0) || (version == 99 && layout->stackable)) {
         item.quantity = reader.read(9);
     }
     if ((flags & socketedFlag) != 0) {
@@ -386,8 +390,10 @@ unsigned readExtendedFields(BitReader& reader, ItemRecord& item, unsigned flags,
     if (runeword) {
         readStatList(reader, item, tables, 6);
     }
-    skipChronicle(reader, flags);
-    readStackField(reader, item, 105);
+    if (version >= 105) {
+        skipChronicle(reader, flags);
+        readStackField(reader, item, version);
+    }
     return children;
 }
 
@@ -414,7 +420,7 @@ ItemRecord readRecord(BitReader& reader, unsigned version, const GameTables* tab
     if (item.compact) {
         readCompactFields(reader, item, flags, version, tables);
     } else {
-        children = readExtendedFields(reader, item, flags, *tables);
+        children = readExtendedFields(reader, item, flags, version, *tables);
     }
     reader.align();
     for (unsigned index = 0; index < children; ++index) {
@@ -449,7 +455,7 @@ ItemList readItemList(BitReader& reader, unsigned version, const GameTables* tab
         result.stoppedAt = "unsupported_save_version";
         return result;
     }
-    readRecords(reader, result, version, version == 105 ? tables : nullptr);
+    readRecords(reader, result, version, version == 104 ? nullptr : tables);
     return result;
 }
 

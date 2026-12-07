@@ -98,18 +98,22 @@ void requireComplete(const ItemList& list, std::string_view name)
     }
 }
 
+void writeBits(std::span<std::uint8_t> bytes, std::size_t start, unsigned length, unsigned value)
+{
+    for (unsigned index = 0; index < length; ++index) {
+        const auto bit = start + index;
+        const auto mask = 1u << (bit % 8);
+        auto& byte = bytes[bit / 8];
+        byte = static_cast<std::uint8_t>((byte & ~mask) |
+                                       (((value >> index) & 1u) << (bit % 8)));
+    }
+}
+
 void placeItem(SaveBuffer& item, unsigned page, Cell cell)
 {
     // Stored item coordinates start after flags, item version, mode and body slot.
     constexpr unsigned coordinateBit = 42;
-    const unsigned position = cell.x | (cell.y << 4) | (page << 8);
-    for (unsigned index = 0; index < 11; ++index) {
-        const auto bit = coordinateBit + index;
-        const auto mask = 1u << (bit % 8);
-        auto& byte = item[bit / 8];
-        byte = static_cast<std::uint8_t>((byte & ~mask) |
-                                       (((position >> index) & 1u) << (bit % 8)));
-    }
+    writeBits(item, coordinateBit, 11, cell.x | (cell.y << 4) | (page << 8));
 }
 
 void clearEquipmentPosition(SaveBuffer& record)
@@ -142,17 +146,21 @@ std::string_view stashName(CharacterProfile profile)
     return profile.hardcore ? "ModernSharedStashHardCoreV2.d2i" : "ModernSharedStashSoftCoreV2.d2i";
 }
 
-StashTab writableStashTab(SaveBytes stash, std::size_t tabNumber)
+StashTab selectedStashTab(SaveBytes stash, std::size_t tabNumber)
 {
     const auto tabs = readStashTabs(stash);
     if (tabNumber == 0 || tabNumber > tabs.size()) {
         throw std::runtime_error("Shared stash tab number is out of range");
     }
-    const auto& tab = tabs[tabNumber - 1];
-    if (tab.format != 2 || tab.version != transferVersion || tab.type != 0 || tab.withdrawOnly) {
-        throw std::runtime_error("Select a writable normal tab in a format-2 v105 shared stash");
+    return tabs[tabNumber - 1];
+}
+
+void requireWritableNormalTab(const StashTab& tab, unsigned version)
+{
+    const unsigned format = version == 99 ? 1 : 2;
+    if (tab.format != format || tab.version != version || tab.type != 0 || tab.withdrawOnly) {
+        throw std::runtime_error("Select a writable normal tab matching the character or archive item format");
     }
-    return tab;
 }
 
 SaveBuffer replaceStashContents(SaveBytes stash, StashTab tab, SaveBytes body)
@@ -171,10 +179,55 @@ SaveBuffer replaceStashContents(SaveBytes stash, StashTab tab, SaveBytes body)
     return result;
 }
 
+TransferResult takeStackItem(SaveBytes character, SaveBytes stash, const StashTab& tab,
+                             const ItemList& characterItems, const ItemList& stashItems,
+                             const ItemRecord& item, unsigned page, const GameTables* tables)
+{
+    const auto isType = [&](const char* type) {
+        const auto* codes = tables ? tables->codesForType(type) : nullptr;
+        return codes && std::ranges::find(*codes, item.code) != codes->end();
+    };
+    if (!item.compact || item.stackSize.value_or(0) == 0 || item.page != stashPage ||
+        (item.mode != storedMode && item.mode != 4) || (!isType("rune") && !isType("gem"))) {
+        throw std::runtime_error("Select a stacked rune or gem and supply the matching game tables");
+    }
+    Grid destination(characterItems, page, page == inventoryPage ? inventoryHeight : stashHeight, false, tables);
+    const auto cell = destination.reserveFirstFit(readSize(item, tables));
+    if (!cell) {
+        throw std::runtime_error("Destination grid is full or has no contiguous space for this item");
+    }
+
+    const auto body = stashTabContents(stash, tab);
+    const auto source = body.subspan(item.offset, item.size);
+    // Compact v105 records end with an optional 8-bit stack count and byte padding.
+    SaveBuffer moved(source.begin(), source.end() - 1);
+    writeBits(moved, item.stackFlagBit, 8 - static_cast<unsigned>(item.stackFlagBit % 8), 0);
+    clearEquipmentPosition(moved);
+    placeItem(moved, page, *cell);
+    SaveBuffer newCharacter(character.begin(), character.end());
+    appendItem(newCharacter, characterItems, moved);
+    updateCharacterHeader(newCharacter);
+
+    SaveBuffer newBody(body.begin(), body.end());
+    if (*item.stackSize == 1) {
+        removeItem(newBody, stashItems, item);
+    } else {
+        writeBits(std::span{newBody}.subspan(item.offset, item.size), item.stackFlagBit + 1, 8, *item.stackSize - 1);
+    }
+    return {std::move(newCharacter), replaceStashContents(stash, tab, newBody), item.code};
+}
+
 } // namespace
 
 std::string_view expectedStashName(SaveBytes character)
 {
+    if (validateCharacterHeader(character) == 99) {
+        constexpr std::size_t legacyFlags = 36;
+        if (character.size() <= legacyFlags || (character[legacyFlags] & 0x22) != 0x20) {
+            throw std::runtime_error("Legacy shared stash transfers require an offline Expansion character");
+        }
+        return stashName({2, (character[legacyFlags] & 0x04) != 0});
+    }
     return stashName(offlineCharacterProfile(character));
 }
 
@@ -196,23 +249,31 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
                             TransferDirection direction, std::size_t tabNumber,
                             std::size_t itemNumber, const GameTables* tables)
 {
-    if (validateCharacterHeader(character) != transferVersion) {
-        throw std::runtime_error("Transfer requires a v105 character");
+    const auto version = validateCharacterHeader(character);
+    if (version != 99 && version != transferVersion) {
+        throw std::runtime_error("Transfer requires a v99 or v105 character");
     }
-    const auto tab = writableStashTab(stash, tabNumber);
+    const auto tab = selectedStashTab(stash, tabNumber);
+    const bool toStash = direction == TransferDirection::toStash;
+    const bool takeStack = !toStash && version == 105 && tab.version == version && tab.format == 2 &&
+                           tab.type == 1 && !tab.withdrawOnly;
+    if (!takeStack) requireWritableNormalTab(tab, version);
 
     const auto tabBody = stashTabContents(stash, tab);
-    const auto characterItems = readCharacterItems(character, transferVersion, tables);
-    const auto stashItems = readStashItems(tabBody, transferVersion, tables);
+    const auto characterItems = readCharacterItems(character, version, tables);
+    const auto stashItems = readStashItems(tabBody, version, tables);
     requireComplete(characterItems, "Character");
     requireComplete(stashItems, "Shared stash tab");
 
-    const bool toStash = direction == TransferDirection::toStash;
     const auto& source = toStash ? characterItems : stashItems;
     if (itemNumber == 0 || itemNumber > source.items.size()) {
         throw std::runtime_error("Source item number is out of range");
     }
     const auto& item = source.items[itemNumber - 1];
+    if (takeStack) {
+        return takeStackItem(character, stash, tab, characterItems, stashItems, item,
+                             direction == TransferDirection::toPersonalStash ? stashPage : inventoryPage, tables);
+    }
     const bool sourcePage = item.page == stashPage || (toStash && item.page == inventoryPage);
     if (item.mode != storedMode || !sourcePage || item.stackSize.value_or(0) != 0) {
         throw std::runtime_error("Select a single stored item in the source grid");
@@ -302,7 +363,8 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
                                             std::size_t tabNumber, const GameTables* tables)
 {
-    const auto tab = writableStashTab(stash, tabNumber);
+    const auto tab = selectedStashTab(stash, tabNumber);
+    requireWritableNormalTab(tab, transferVersion);
     const auto body = stashTabContents(stash, tab);
     const auto list = readStashItems(body, transferVersion, tables);
     requireComplete(list, "Shared stash tab");

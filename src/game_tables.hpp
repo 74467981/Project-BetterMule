@@ -24,6 +24,7 @@ struct ItemLayout {
     NormalQualityFields normalQuality;
     bool questDifficulty;
     bool questItem;
+    bool stackable;
     ItemSize size;
 };
 

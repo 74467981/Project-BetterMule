@@ -30,5 +30,8 @@
 - Checked a four-cell socketed item on a synthetic save and 34 stored items on a public v105 reference save in the Windows preview.
 - Extended Storage preview to shared stash files with a tab selector, normal tab grids, advanced stack counts, and withdraw-only labels.
 - Checked normal, empty, stacked, and Chronicle tab views on a public v105 shared stash and switched back to a character in the same window.
+- Added complete v99 item decoding with version-matched tables, v99 shared-stash previews, and same-version transfers for format-1 v99 normal pages.
+- Added rune, gem, and materials filters in the advanced stash preview and CLI extraction of one rune or gem from a v105 stack.
+- Matched both exported files byte for byte with D2SSharp for a v99 jewel transfer and a v105 Um rune taken from a stack.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.

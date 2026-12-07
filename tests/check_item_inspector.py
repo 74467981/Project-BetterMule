@@ -22,18 +22,26 @@ def little_bits(value, width):
     return "".join(str((value >> index) & 1) for index in range(width))
 
 
-def compact_rune(version, *, mode=0, page=5, x=2, y=4, stack=23):
+def compact_item(version, code_bits, *, mode=0, page=5, x=2, y=4, stack=23):
     fields = ((1 << 21, 32), (3, 3), (mode, 3), (0, 4), (x, 4), (y, 4), (page, 3))
     bits = "".join(little_bits(value, width) for value, width in fields)
-    bits += "11100" "11111011" "1111100" "10"  # r01 with space padding
+    bits += code_bits + "10"  # space padding
     bits += "0"  # No realm data.
     if version >= 104:
         bits += "0" if stack is None else "1" + little_bits(stack, 8)
     return bits_to_bytes(bits)
 
 
-def stash_tab(kind, version, body, *, withdraw_only=False):
-    header = struct.pack("<IIIIHHB", 0xAA55AA55, 2, version, 0, 64 + len(body), 0, kind)
+def compact_rune(version, **position):
+    return compact_item(version, "11100" "11111011" "1111100", **position)
+
+
+def compact_gem(version, **position):
+    return compact_item(version, "11010" "01000" "1101110", **position)  # gcv
+
+
+def stash_tab(kind, version, body, *, withdraw_only=False, format=2):
+    header = struct.pack("<IIIIHHB", 0xAA55AA55, format, version, 0, 64 + len(body), 0, kind)
     header = header.ljust(24, b"\x00") + struct.pack("<I", withdraw_only)
     return header.ljust(64, b"\x00") + body
 
@@ -49,6 +57,8 @@ def character(version, records=None, *, era=3, hardcore=False):
     if version >= 104:
         data[248] = era
         data[20] = 4 if hardcore else 0
+    elif version == 99:
+        data[36] = 0x20 | (4 if hardcore else 0)
     data += b"gf" + bits_to_bytes("1" * 9) + b"if\x00\x00"
     data += item_list(*(records if records is not None else (compact_rune(version),)))
     data += b"JM\x00\x00"
@@ -97,7 +107,7 @@ def write_test_tables(path):
         stats.append(f"{name}\t{width}\t{params}\t{bias}\t0")
     (path / "itemstatcost.txt").write_text("\n".join(stats), encoding="utf-8-sig")
     (path / "itemtypes.txt").write_text(
-        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\n", encoding="utf-8",
+        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\ngem\t\t\n", encoding="utf-8",
     )
     fields = "name\tname\tcode\ttype\tquest\tquestdiffcheck\tinvwidth\tinvheight\n"
     (path / "armor.txt").write_text(
@@ -105,21 +115,29 @@ def write_test_tables(path):
         encoding="utf-8",
     )
     (path / "weapons.txt").write_text(fields, encoding="utf-8")
-    (path / "misc.txt").write_text(fields + "test\t\tr01\trune\t\t\t1\t1\n", encoding="utf-8")
+    (path / "misc.txt").write_text(
+        fields + "test\t\tr01\trune\t\t\t1\t1\n" + "test\t\tgcv\tgem\t\t\t1\t1\n",
+        encoding="utf-8",
+    )
 
 
-def extended_armor(*, page=5, x=0, y=0, mode=0, slot=0):
+def extended_armor(*, page=5, x=0, y=0, mode=0, slot=0, version=105):
     fields = ((1 << 11, 32), (3, 3), (mode, 3), (slot, 4), (x, 4), (y, 4), (page, 3))
     bits = "".join(little_bits(value, width) for value, width in fields)
     bits += "01000" "11110" "11001" "10"  # cap
     fields = (
         (1, 3), (0, 32), (24, 7), (5, 4),  # a socketed set item
         (1, 1), (2, 3), (0, 1), (7, 12), (0, 1),  # graphics, set ID, realm flag
-        (35, 8), (24, 6), (22, 6), (1, 1), (7, 9), (1, 3), (4, 5),
+        (35, 8), (24, 6), (22, 6),
+    )
+    fields += ((1, 1), (7, 9)) if version >= 105 else ()
+    fields += (
+        (1, 3), (4, 5),
         (54, 9), (3, 8), (7, 8), (20, 8),  # paired cold damage and duration
         (107, 9), (32, 7), (2, 4), (511, 9),
-        (39, 9), (7, 6), (511, 9), (0, 1),  # set bonus and no advanced stack field
+        (39, 9), (7, 6), (511, 9),  # set bonus
     )
+    fields += ((0, 1),) if version >= 105 else ()
     bits += "".join(little_bits(value, width) for value, width in fields)
     return bits_to_bytes(bits)
 
@@ -537,6 +555,68 @@ def check_transfers(executable, root, siblings):
     assert not refused.exists()
 
 
+def check_stash_versions_and_stacks(executable, root):
+    tables = root / "tables"
+    legacy = root / "LegacyQA.d2s"
+    old_stash = root / "SharedStashSoftCoreV2.d2i"
+    child = compact_rune(99, mode=6, page=0, x=0, y=0)
+    armor = extended_armor(page=1, version=99) + child
+    old_hero_bytes = character(99, (armor,))
+    neighbor = stash_tab(0, 99, item_list(compact_rune(99)), format=1)
+    old_stash_bytes = stash_tab(0, 99, item_list(), format=1) + neighbor
+    legacy.write_bytes(old_hero_bytes)
+    old_stash.write_bytes(old_stash_bytes)
+    forward = root / "legacy-forward"
+    moved = transfer(executable, "to-stash", legacy, old_stash, 1, 1, forward, tables=tables)
+    assert moved.returncode == 0, moved.stderr
+    forward_hero = forward / "saves" / legacy.name
+    forward_stash = forward / "saves" / old_stash.name
+    assert forward_hero.read_bytes() == character(99, ())
+    stored = extended_armor(version=99) + child
+    assert forward_stash.read_bytes() == stash_tab(0, 99, item_list(stored), format=1) + neighbor
+    reverse = root / "legacy-reverse"
+    moved = transfer(executable, "to-character", forward_hero, forward_stash, 1, 1, reverse, tables=tables)
+    assert moved.returncode == 0, moved.stderr
+    assert (reverse / "saves" / legacy.name).read_bytes() == old_hero_bytes
+    assert (reverse / "saves" / old_stash.name).read_bytes() == old_stash_bytes
+    assert legacy.read_bytes() == old_hero_bytes and old_stash.read_bytes() == old_stash_bytes
+
+    hero = root / "StackQA.d2s"
+    stash = root / "ModernSharedStashSoftCoreV2.d2i"
+    hero.write_bytes(character(105, ()))
+    normal = stash_tab(0, 105, item_list())
+    stack = compact_rune(105, mode=4, x=11, y=0, stack=2)
+    other = compact_gem(105, stack=17)
+    original = normal + stash_tab(1, 105, item_list(stack, other)) + normal
+    stash.write_bytes(original)
+    output = root / "take-one"
+    denied = transfer(executable, "to-character", hero, stash, 2, 1, root / "need-tables")
+    assert denied.returncode == 1 and "matching game tables" in denied.stderr
+    moved = transfer(executable, "to-character", hero, stash, 2, 1, output, tables=tables)
+    assert moved.returncode == 0, moved.stderr
+    placed = compact_rune(105, page=1, x=0, y=0, stack=None)
+    next_hero = output / "saves" / hero.name
+    next_stash = output / "saves" / stash.name
+    assert next_hero.read_bytes() == character(105, (placed,))
+    one_left = compact_rune(105, mode=4, x=11, y=0, stack=1)
+    assert next_stash.read_bytes() == normal + stash_tab(1, 105, item_list(one_left, other)) + normal
+    last = root / "take-last"
+    moved = transfer(executable, "to-personal-stash", next_hero, next_stash, 2, 1, last, tables=tables)
+    assert moved.returncode == 0, moved.stderr
+    personal = compact_rune(105, page=5, x=0, y=0, stack=None)
+    assert (last / "saves" / hero.name).read_bytes() == character(105, (placed, personal))
+    assert (last / "saves" / stash.name).read_bytes() == normal + stash_tab(1, 105, item_list(other)) + normal
+    gem_output = root / "take-gem"
+    moved = transfer(executable, "to-character", hero, stash, 2, 2, gem_output, tables=tables)
+    assert moved.returncode == 0, moved.stderr
+    gem = compact_gem(105, page=1, x=0, y=0, stack=None)
+    assert (gem_output / "saves" / hero.name).read_bytes() == character(105, (gem,))
+    assert (gem_output / "saves" / stash.name).read_bytes() == (
+        normal + stash_tab(1, 105, item_list(stack, compact_gem(105, stack=16))) + normal
+    )
+    assert hero.read_bytes() == character(105, ()) and stash.read_bytes() == original
+
+
 def gomule_stash(*records, version=105, era=3, count=None):
     header = struct.pack("<3sHHHI", b"D2X", len(records) if count is None else count, version, era, 0)
     data = header + b"".join(records)
@@ -794,6 +874,7 @@ def main():
 
         check_transfers(executable, root, (advanced, chronicle))
         check_extended_items(executable, root)
+        check_stash_versions_and_stacks(executable, root)
         check_equipment_transfer(executable, root)
         check_archive(executable, root)
         check_archive_withdrawal(executable, root)

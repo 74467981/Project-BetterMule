@@ -129,7 +129,7 @@ std::unordered_set<std::string> itemAncestors(const TypeParents& types, std::str
 }
 
 ItemLayout classify(const std::unordered_set<std::string>& ancestors, bool questItem,
-                    bool questDifficulty, ItemSize size)
+                    bool questDifficulty, bool stackable, ItemSize size)
 {
     ItemKind kind = ItemKind::other;
     if (ancestors.contains("armo")) {
@@ -148,7 +148,7 @@ ItemLayout classify(const std::unordered_set<std::string>& ancestors, bool quest
     } else if (ancestors.contains("scro") || ancestors.contains("book")) {
         normal = NormalQualityFields::scrollOrBook;
     }
-    return {kind, normal, questDifficulty, questItem, size};
+    return {kind, normal, questDifficulty, questItem, stackable, size};
 }
 
 } // namespace
@@ -200,6 +200,7 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
         const auto secondaryType = table.findColumn("type2");
         const auto quest = table.column("quest");
         const auto checkDifficulty = table.column("questdiffcheck");
+        const auto stackable = table.findColumn("stackable");
         const auto width = table.column("invwidth");
         const auto height = table.column("invheight");
         while (table.next()) {
@@ -217,7 +218,7 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
                                 static_cast<unsigned>(std::max(0, table.number(height)))};
             auto ancestors = itemAncestors(types, category);
             const auto [item, inserted] = result.items_.try_emplace(
-                std::string{key}, classify(ancestors, isQuest, check, size));
+                std::string{key}, classify(ancestors, isQuest, check, stackable && table.number(*stackable) != 0, size));
             if (inserted) {
                 if (name && !table.value(*name).empty()) {
                     result.itemNames_.emplace(item->first, table.value(*name));
