@@ -62,7 +62,9 @@ Drop an existing BetterMule SQLite file onto the window, or paste its path into 
 
 Choose **Import GoMule**. Enter the destination archive, a `.d2x` file or folder, and the matching D2R tables folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection. Rule editing and withdrawals are currently available through the command line.
 
-Choose **Character storage** and supply an offline v105 `.d2s` file and its matching game tables. **Load preview** shows the inventory and personal stash at their saved positions. Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. The preview opens the save read-only. Item sprites and the remaining containers are planned.
+Choose **Storage preview** and supply an offline v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory and personal stash. For a shared stash, choose a tab by its file order. Normal tabs show a grid and the advanced tab shows stored items with their stack counts. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
+
+Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. The preview opens both formats read-only. Item sprites and transfers from the preview are planned.
 
 ## Experimental transfer
 

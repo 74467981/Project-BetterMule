@@ -33,5 +33,6 @@ unsigned validateCharacterHeader(SaveBytes bytes);
 CharacterProfile offlineCharacterProfile(SaveBytes bytes);
 void updateCharacterHeader(SaveBuffer& bytes);
 std::vector<StashTab> readStashTabs(SaveBytes bytes);
+SaveBytes stashTabContents(SaveBytes bytes, const StashTab& tab);
 
 } // namespace bettermule

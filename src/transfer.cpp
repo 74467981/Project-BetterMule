@@ -155,11 +155,6 @@ StashTab writableStashTab(SaveBytes stash, std::size_t tabNumber)
     return tab;
 }
 
-SaveBytes stashContents(SaveBytes stash, StashTab tab)
-{
-    return stash.subspan(tab.offset + stashHeaderSize, tab.size - stashHeaderSize);
-}
-
 SaveBuffer replaceStashContents(SaveBytes stash, StashTab tab, SaveBytes body)
 {
     const auto newTabSize = stashHeaderSize + body.size();
@@ -206,7 +201,7 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
     }
     const auto tab = writableStashTab(stash, tabNumber);
 
-    const auto tabBody = stashContents(stash, tab);
+    const auto tabBody = stashTabContents(stash, tab);
     const auto characterItems = readCharacterItems(character, transferVersion, tables);
     const auto stashItems = readStashItems(tabBody, transferVersion, tables);
     requireComplete(characterItems, "Character");
@@ -308,7 +303,7 @@ SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const Sav
                                             std::size_t tabNumber, const GameTables* tables)
 {
     const auto tab = writableStashTab(stash, tabNumber);
-    const auto body = stashContents(stash, tab);
+    const auto body = stashTabContents(stash, tab);
     const auto list = readStashItems(body, transferVersion, tables);
     requireComplete(list, "Shared stash tab");
     return replaceStashContents(stash, tab, fillFromArchive(body, list, records, stashPage, true, tables));

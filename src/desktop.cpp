@@ -156,7 +156,7 @@ private:
         open_ = makeControl(0, L"BUTTON", L"&Open archive", WS_TABSTOP | BS_PUSHBUTTON, openArchive);
         refresh_ = makeControl(0, L"BUTTON", L"&Refresh", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, refreshArchive);
         importButton_ = makeControl(0, L"BUTTON", L"Import GoMule", WS_TABSTOP | BS_PUSHBUTTON, importPane);
-        characterButton_ = makeControl(0, L"BUTTON", L"Character storage", WS_TABSTOP | BS_PUSHBUTTON, characterPreview);
+        characterButton_ = makeControl(0, L"BUTTON", L"Storage preview", WS_TABSTOP | BS_PUSHBUTTON, characterPreview);
         pathLabel_ = makeControl(0, L"STATIC", L"Archive file", SS_LEFT);
         pathEntry_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, archivePath);
         SendMessageW(pathEntry_, EM_SETLIMITTEXT, 32767, 0);
@@ -457,7 +457,7 @@ private:
                     ShowWindow(characterWindow_, SW_RESTORE);
                     SetForegroundWindow(characterWindow_);
                 } else {
-                    characterWindow_ = bettermule::desktop::showCharacterView(window_, readPath(tables_));
+                    characterWindow_ = bettermule::desktop::showStorageView(window_, readPath(tables_));
                 }
                 return 0;
             case startImport: beginImport(); return 0;

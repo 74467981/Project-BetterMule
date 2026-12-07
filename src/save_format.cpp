@@ -138,4 +138,9 @@ std::vector<StashTab> readStashTabs(SaveBytes bytes)
     return tabs;
 }
 
+SaveBytes stashTabContents(SaveBytes bytes, const StashTab& tab)
+{
+    return bytes.subspan(tab.offset + stashHeaderSize, tab.size - stashHeaderSize);
+}
+
 } // namespace bettermule

@@ -38,6 +38,6 @@ inline std::filesystem::path readPath(HWND control)
     return std::filesystem::path{path};
 }
 
-HWND showCharacterView(HWND owner, const std::filesystem::path& tableDirectory);
+HWND showStorageView(HWND owner, const std::filesystem::path& tableDirectory);
 
 } // namespace bettermule::desktop

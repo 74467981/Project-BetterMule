@@ -28,5 +28,7 @@
 - Added a GoMule import screen with profile selection, background import, per-file results, and automatic archive refresh. The desktop and command-line tools share the same import service.
 - Added a read-only character storage preview with inventory and personal stash grids, item footprints, and item details.
 - Checked a four-cell socketed item on a synthetic save and 34 stored items on a public v105 reference save in the Windows preview.
+- Extended Storage preview to shared stash files with a tab selector, normal tab grids, advanced stack counts, and withdraw-only labels.
+- Checked normal, empty, stacked, and Chronicle tab views on a public v105 shared stash and switched back to a character in the same window.
 - Added the initial format compatibility table, roadmap, and build instructions.
 - Licensed BetterMule under GPL-3.0-or-later.

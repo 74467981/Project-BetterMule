@@ -5,6 +5,7 @@
 #include "game_tables.hpp"
 #include "save_format.hpp"
 
+#include <commctrl.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -20,6 +21,7 @@ namespace {
 namespace fs = std::filesystem;
 constexpr wchar_t windowClass[] = L"BetterMuleCharacterView";
 constexpr int loadCharacter = 201;
+constexpr int stashTabChoice = 204;
 constexpr std::array heights{4, 10};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
                                   L"Set", L"Rare", L"Unique", L"Crafted", L"Tempered"};
@@ -36,32 +38,44 @@ struct Tile {
     unsigned grid, x, y, width, height, quality;
 };
 
-std::vector<Tile> readTiles(const fs::path& character, const fs::path& tableDirectory)
+struct SharedPreview {
+    SaveBuffer bytes;
+    std::vector<StashTab> tabs;
+    GameTables tables;
+};
+
+enum class View { character, sharedGrid, stacks, note };
+
+void requireComplete(const ItemList& records)
 {
-    const auto tables = GameTables::fromDirectory(tableDirectory);
-    const auto bytes = readSave(character);
-    offlineCharacterProfile(bytes);
-    const auto records = readCharacterItems(bytes, 105, &tables);
     if (!records.stoppedAt.empty()) {
         throw std::runtime_error("Cannot display an incomplete item list (" + std::string{records.stoppedAt} + ")");
     }
+}
 
+std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, bool shared = false)
+{
+    requireComplete(records);
     std::vector<Tile> result;
     std::array<std::array<bool, 100>, heights.size()> occupied{};
     for (std::size_t index = 0; index < records.items.size(); ++index) {
         const auto& item = records.items[index];
-        if (item.mode != 0 || (item.page != 1 && item.page != 5)) continue;
-        const unsigned grid = item.page == 1 ? 0u : 1u;
+        if (item.mode != 0 || (item.page != 1 && item.page != 5) || (shared && item.page != 5)) {
+            if (shared) throw std::runtime_error("Unexpected position in a normal shared tab: " + item.code);
+            continue;
+        }
+        const unsigned grid = shared || item.page == 1 ? 0u : 1u;
+        const auto rowCount = static_cast<unsigned>(shared ? 10 : heights[grid]);
         const auto layout = tables.item(item.code);
         const auto size = layout ? layout->size : ItemSize{};
         if (size.width == 0 || size.height == 0 || item.x + size.width > 10 ||
-            item.y + size.height > static_cast<unsigned>(heights[grid])) {
+            item.y + size.height > rowCount) {
             throw std::runtime_error("Item outside its storage grid: " + item.code);
         }
         for (auto y = item.y; y < item.y + size.height; ++y) {
             for (auto x = item.x; x < item.x + size.width; ++x) {
                 auto& used = occupied[grid][y * 10 + x];
-                if (used) throw std::runtime_error("Overlapping items in the character storage");
+                if (used) throw std::runtime_error("Overlapping items in the storage grid");
                 used = true;
             }
         }
@@ -124,7 +138,7 @@ public:
         }
         auto view = std::make_unique<CharacterView>(tables);
         const auto dpi = GetDpiForWindow(owner);
-        const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, windowClass, L"BetterMule · Character storage",
+        const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, windowClass, L"BetterMule · Storage preview",
                                             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                             CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(940, dpi, 96), MulDiv(680, dpi, 96),
                                             nullptr, nullptr, instance, view.get());
@@ -150,12 +164,23 @@ private:
 
     void create()
     {
-        fileLabel_ = control(L"STATIC", L"Character save", SS_LEFT);
+        fileLabel_ = control(L"STATIC", L"Save file", SS_LEFT);
         file_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 202, WS_EX_CLIENTEDGE);
         tablesLabel_ = control(L"STATIC", L"Game tables folder", SS_LEFT);
         tables_ = control(L"EDIT", initialTables_.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 203, WS_EX_CLIENTEDGE);
         load_ = control(L"BUTTON", L"Load preview", WS_TABSTOP | BS_PUSHBUTTON, loadCharacter);
-        details_ = control(L"STATIC", L"Load an offline v105 character save to preview its storage.", SS_NOPREFIX);
+        tabLabel_ = control(L"STATIC", L"Shared stash tab", SS_LEFT);
+        tabChoice_ = control(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, stashTabChoice);
+        stacks_ = control(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER, 205, WS_EX_CLIENTEDGE);
+        ListView_SetExtendedListViewStyle(stacks_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        const std::array columns{L"Item", L"Code", L"Count"};
+        for (std::size_t index = 0; index < columns.size(); ++index) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_TEXT;
+            column.pszText = const_cast<wchar_t*>(columns[index]);
+            ListView_InsertColumn(stacks_, static_cast<int>(index), &column);
+        }
+        details_ = control(L"STATIC", L"Open an offline v105 character (.d2s) or shared stash (.d2i).", SS_NOPREFIX);
         DragAcceptFiles(window_, TRUE);
         updateFont();
     }
@@ -164,7 +189,7 @@ private:
     {
         const auto font = CreateFontW(-scale(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
-        for (const auto child : {fileLabel_, file_, tablesLabel_, tables_, load_, details_}) {
+        for (const auto child : {fileLabel_, file_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_, stacks_, details_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         if (font_) DeleteObject(font_);
@@ -186,12 +211,28 @@ private:
         place(load_, right - scale(126), scale(16), scale(126), scale(31));
         place(tablesLabel_, left, scale(62), scale(144), scale(26));
         place(tables_, fieldLeft, scale(55), right - fieldLeft, scale(31));
-        const int top = scale(128);
+        const int top = scale(shared_ ? 169 : 128);
         cell_ = std::max(1, std::min({(right - left - scale(25)) / 20,
                                      (static_cast<int>(area.bottom) - top - scale(22)) / 10, scale(45)}));
         origins_ = {{{left, top}, {left + 10 * cell_ + scale(25), top}}};
-        place(details_, left, top + 4 * cell_ + scale(18), 10 * cell_,
-              static_cast<int>(area.bottom) - top - 4 * cell_ - scale(38));
+        ShowWindow(tabLabel_, shared_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(tabChoice_, shared_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
+        if (shared_) {
+            place(tabLabel_, left, scale(103), scale(144), scale(26));
+            place(tabChoice_, fieldLeft, scale(96), std::min(right - fieldLeft, scale(294)), scale(260));
+            const int split = origins_[1].x;
+            const int height = static_cast<int>(area.bottom) - top - scale(22);
+            place(details_, view_ == View::note ? left : split, top,
+                  view_ == View::note ? right - left : right - split, height);
+            place(stacks_, left, top, split - left - scale(12), height);
+            ListView_SetColumnWidth(stacks_, 0, std::max(scale(100), split - left - scale(177)));
+            ListView_SetColumnWidth(stacks_, 1, scale(68));
+            ListView_SetColumnWidth(stacks_, 2, scale(64));
+        } else {
+            place(details_, left, top + 4 * cell_ + scale(18), 10 * cell_,
+                  static_cast<int>(area.bottom) - top - 4 * cell_ - scale(38));
+        }
         InvalidateRect(window_, nullptr, TRUE);
     }
 
@@ -211,11 +252,13 @@ private:
         const auto oldFont = SelectObject(dc, font_);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-        for (std::size_t grid = 0; grid < heights.size(); ++grid) {
+        const std::size_t gridCount = view_ == View::character ? 2 : view_ == View::sharedGrid ? 1 : 0;
+        for (std::size_t grid = 0; grid < gridCount; ++grid) {
             const auto origin = origins_[grid];
             RECT label{origin.x, origin.y - scale(27), origin.x + 10 * cell_, origin.y};
-            DrawTextW(dc, grid == 0 ? L"Inventory" : L"Personal stash", -1, &label, DT_LEFT | DT_NOPREFIX);
-            for (int y = 0; y < heights[grid]; ++y) {
+            const auto* name = view_ == View::sharedGrid ? L"Shared stash" : grid == 0 ? L"Inventory" : L"Personal stash";
+            DrawTextW(dc, name, -1, &label, DT_LEFT | DT_NOPREFIX);
+            for (int y = 0; y < (view_ == View::sharedGrid ? 10 : heights[grid]); ++y) {
                 for (int x = 0; x < 10; ++x) {
                     RECT cell{origin.x + x * cell_, origin.y + y * cell_,
                               origin.x + (x + 1) * cell_, origin.y + (y + 1) * cell_};
@@ -250,17 +293,98 @@ private:
         const auto file = readPath(file_);
         const auto tables = readPath(tables_);
         if (file.empty() || tables.empty()) {
-            throw std::runtime_error("Enter the character save and the D2R game tables folder.");
+            throw std::runtime_error("Enter the save file and the D2R game tables folder.");
         }
-        auto extension = file.extension().wstring();
-        if (_wcsicmp(extension.c_str(), L".d2s")) {
-            throw std::runtime_error("Choose a character save ending in .d2s.");
+        const auto extension = file.extension().wstring();
+        const bool shared = _wcsicmp(extension.c_str(), L".d2i") == 0;
+        if (!shared && _wcsicmp(extension.c_str(), L".d2s")) {
+            throw std::runtime_error("Choose a character (.d2s) or shared stash (.d2i) file.");
         }
-        tiles_ = readTiles(file, tables);
+        auto bytes = readSave(file);
+        auto gameTables = GameTables::fromDirectory(tables);
+        if (shared) {
+            auto tabs = readStashTabs(bytes);
+            shared_ = SharedPreview{std::move(bytes), std::move(tabs), std::move(gameTables)};
+            SendMessageW(tabChoice_, CB_RESETCONTENT, 0, 0);
+            for (std::size_t index = 0; index < shared_->tabs.size(); ++index) {
+                const auto& tab = shared_->tabs[index];
+                constexpr std::array names{L"Shared grid", L"Stacked items", L"Chronicle"};
+                const auto description = tab.type < names.size() ? names[tab.type] : L"Unknown tab";
+                auto label = std::to_wstring(index + 1) + L" · " + description;
+                if (tab.withdrawOnly) label += L" (withdraw-only)";
+                SendMessageW(tabChoice_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            }
+            SendMessageW(tabChoice_, CB_SETCURSEL, 0, 0);
+            showSharedTab();
+            return;
+        }
+        offlineCharacterProfile(bytes);
+        tiles_ = makeTiles(readCharacterItems(bytes, 105, &gameTables), gameTables);
+        shared_.reset();
+        view_ = View::character;
+        showTileCount();
+        layout();
+    }
+
+    void showTileCount()
+    {
         selected_ = tiles_.size();
-        const auto message = std::to_wstring(tiles_.size()) + L" stored items\r\nSelect an item to inspect it.";
+        const auto message = std::to_wstring(tiles_.size()) + (tiles_.size() == 1 ? L" stored item" : L" stored items") +
+            (tiles_.empty() ? std::wstring{} : L"\r\nSelect an item to inspect it.");
         SetWindowTextW(details_, message.c_str());
-        InvalidateRect(window_, nullptr, TRUE);
+    }
+
+    void showSharedTab()
+    {
+        const auto index = static_cast<std::size_t>(SendMessageW(tabChoice_, CB_GETCURSEL, 0, 0));
+        if (!shared_ || index >= shared_->tabs.size()) return;
+        const auto& tab = shared_->tabs[index];
+        tiles_.clear();
+        view_ = View::note;
+        layout();
+        if (tab.type == 2) {
+            SetWindowTextW(details_, L"Chronicle tab · Collection tracking preview is pending.");
+            return;
+        }
+        if (tab.version != 105 || tab.type > 1) {
+            throw std::runtime_error("This shared stash tab format is unsupported in the preview.");
+        }
+        const auto records = readStashItems(stashTabContents(shared_->bytes, tab), tab.version, &shared_->tables);
+        requireComplete(records);
+        if (tab.type == 0) {
+            tiles_ = makeTiles(records, shared_->tables, true);
+            view_ = View::sharedGrid;
+            showTileCount();
+        } else {
+            showStacks(records);
+            view_ = View::stacks;
+        }
+        layout();
+    }
+
+    void showStacks(const ItemList& records)
+    {
+        ListView_DeleteAllItems(stacks_);
+        std::size_t total = 0;
+        for (const auto& record : records.items) {
+            auto name = wide(shared_->tables.itemName(record.code));
+            auto code = wide(record.code);
+            const auto value = record.stackSize.value_or(1);
+            auto count = std::to_wstring(value);
+            total += value;
+            LVITEMW row{};
+            row.mask = LVIF_TEXT;
+            row.iItem = ListView_GetItemCount(stacks_);
+            row.pszText = name.data();
+            const int index = ListView_InsertItem(stacks_, &row);
+            if (index >= 0) {
+                ListView_SetItemText(stacks_, index, 1, code.data());
+                ListView_SetItemText(stacks_, index, 2, count.data());
+            }
+        }
+        const auto summary = std::to_wstring(records.items.size()) + L" stored entries\r\n" +
+                             std::to_wstring(total) + L" items across these entries";
+        SetWindowTextW(details_, summary.c_str());
     }
 
     void select(POINT point)
@@ -294,6 +418,7 @@ private:
         }
         case WM_COMMAND:
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
+            if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             break;
         case WM_DROPFILES: {
             const auto drop = reinterpret_cast<HDROP>(wParam);
@@ -302,7 +427,7 @@ private:
             std::wstring path(static_cast<std::size_t>(length) + 1, L'\0');
             const auto copied = length ? DragQueryFileW(drop, 0, path.data(), length + 1) : 0;
             DragFinish(drop);
-            if (!copied) throw std::runtime_error("Drop one character save at a time.");
+            if (!copied) throw std::runtime_error("Drop one save file at a time.");
             SetWindowTextW(file_, path.c_str());
             if (!readPath(tables_).empty()) load();
             return 0;
@@ -315,7 +440,8 @@ private:
         return DefWindowProcW(window_, message, wParam, lParam);
     }
 
-    HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{};
+    HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
+         tabLabel_{}, tabChoice_{}, stacks_{};
     HFONT font_{};
     const fs::path initialTables_;
     bool owned_ = false;
@@ -323,11 +449,13 @@ private:
     std::array<POINT, heights.size()> origins_{};
     std::vector<Tile> tiles_;
     std::size_t selected_ = 0;
+    std::optional<SharedPreview> shared_;
+    View view_ = View::character;
 };
 
 } // namespace
 
-HWND showCharacterView(HWND owner, const fs::path& tables)
+HWND showStorageView(HWND owner, const fs::path& tables)
 {
     return CharacterView::open(owner, tables);
 }

@@ -126,9 +126,8 @@ void inspectSharedStash(SaveBytes bytes, bool showItems, const bettermule::GameT
                   << tab.withdrawOnly << '\n';
         if (showItems && (tab.type == 0 || tab.type == 1)) {
             try {
-                constexpr auto headerSize = bettermule::stashHeaderSize;
                 printItems(bettermule::readStashItems(
-                    bytes.subspan(tab.offset + headerSize, tab.size - headerSize), tab.version,
+                    bettermule::stashTabContents(bytes, tab), tab.version,
                     tables), tables);
             } catch (const std::runtime_error& error) {
                 throw std::runtime_error("Stash tab " + std::to_string(tabNumber) + ": " +
