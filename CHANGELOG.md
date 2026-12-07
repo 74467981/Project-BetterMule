@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added batch withdrawal in the Windows desktop app. Archive selections persist across categories, searches, and pages. Items can be placed in a v105 character's inventory or personal stash, or in a writable normal shared stash tab. The app exports a new save copy and can retry a failed export.
+
 - Added a read-only C++ inspector for the Diablo II: Resurrected character and shared stash headers.
 - Added item-list counts and read-only decoding for supported compact items, including advanced stash stack fields.
 - Added format checks for partial and truncated lists and documented the Windows graphical interface for the first release.
