@@ -10,6 +10,13 @@ namespace bettermule {
 using SaveBuffer = std::vector<std::uint8_t>;
 SaveBuffer readSave(const std::filesystem::path& path);
 
+struct SaveCopy {
+    std::filesystem::path filename;
+    SaveBytes bytes;
+};
+
+void publishCopies(const std::filesystem::path& output, std::span<const SaveCopy> copies);
+
 inline constexpr std::size_t stashHeaderSize = 64;
 
 struct StashTab {

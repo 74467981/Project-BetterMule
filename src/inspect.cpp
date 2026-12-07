@@ -171,44 +171,8 @@ std::size_t parseNumber(std::string_view value)
     return number;
 }
 
-void writeSave(const fs::path& path, SaveBytes bytes)
-{
-    std::ofstream output(path, std::ios::binary);
-    output.write(reinterpret_cast<const char*>(bytes.data()),
-                 static_cast<std::streamsize>(bytes.size()));
-    output.close();
-    if (!output) {
-        throw std::runtime_error("Could not write an output save");
-    }
-}
-
-struct SaveCopy {
-    fs::path filename;
-    SaveBytes bytes;
-};
-
-void publishCopies(const fs::path& output, std::span<const SaveCopy> copies)
-{
-    const auto staging = output / ".pending";
-    if (!fs::create_directory(output)) {
-        throw std::runtime_error("Output directory already exists");
-    }
-    try {
-        fs::create_directory(staging);
-        for (const auto& copy : copies) {
-            writeSave(staging / copy.filename, copy.bytes);
-        }
-        fs::rename(staging, output / "saves");
-    } catch (...) {
-        std::error_code cleanupError;
-        for (const auto& copy : copies) {
-            fs::remove(staging / copy.filename, cleanupError);
-        }
-        fs::remove(staging, cleanupError);
-        fs::remove(output, cleanupError);
-        throw;
-    }
-}
+using bettermule::SaveCopy;
+using bettermule::publishCopies;
 
 int transfer(const fs::path& direction, const fs::path& characterPath, const fs::path& stashPath,
              const fs::path& tab, const fs::path& item, const fs::path& output,

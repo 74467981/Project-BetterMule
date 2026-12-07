@@ -2,6 +2,7 @@
 
 #define NOMINMAX
 #include "desktop_ui.hpp"
+#include "archive.hpp"
 #include "game_tables.hpp"
 #include "save_format.hpp"
 
@@ -23,6 +24,7 @@ constexpr wchar_t windowClass[] = L"BetterMuleCharacterView";
 constexpr int loadCharacter = 201;
 constexpr int stashTabChoice = 204;
 constexpr int stackCategoryChoice = 206;
+constexpr int depositItems = 207;
 constexpr std::array heights{4, 10};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
                                   L"Set", L"Rare", L"Unique", L"Crafted", L"Tempered"};
@@ -37,6 +39,22 @@ struct Tile {
     std::wstring code;
     std::wstring details;
     unsigned grid, x, y, width, height, quality;
+    std::size_t sourceIndex;
+    bool depositable;
+    bool marked = false;
+};
+
+struct CharacterSnapshot {
+    fs::path source;
+    fs::path tableDirectory;
+    SaveBuffer bytes;
+    GameTables tables;
+};
+
+struct PendingDeposit {
+    fs::path archive;
+    std::int64_t batch;
+    std::size_t count;
 };
 
 struct SharedPreview {
@@ -92,15 +110,18 @@ std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, b
                 detail += L"  " + wide(tables.itemName(socket.code));
             }
         }
+        const bool depositable = layout && !layout->questItem && layout->kind != ItemKind::gold &&
+                                 item.code != "ear" && canPlaceArchiveItem(item);
         result.push_back({name, wide(item.code), std::move(detail), grid, item.x, item.y,
-                          size.width, size.height, quality});
+                          size.width, size.height, quality, index + 1, depositable});
     }
     return result;
 }
 
 class CharacterView {
 public:
-    explicit CharacterView(fs::path tables) : initialTables_(std::move(tables)) {}
+    CharacterView(HWND archiveWindow, fs::path tables, fs::path archive)
+        : archiveWindow_(archiveWindow), initialTables_(std::move(tables)), initialArchive_(std::move(archive)) {}
 
     static LRESULT CALLBACK dispatch(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
     {
@@ -125,7 +146,7 @@ public:
         }
     }
 
-    static HWND open(HWND owner, const fs::path& tables)
+    static HWND open(HWND owner, const fs::path& tables, const fs::path& archive)
     {
         const auto instance = GetModuleHandleW(nullptr);
         WNDCLASSW type{};
@@ -137,7 +158,7 @@ public:
         if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
             throw std::runtime_error("Cannot register the character view");
         }
-        auto view = std::make_unique<CharacterView>(tables);
+        auto view = std::make_unique<CharacterView>(owner, tables, archive);
         const auto dpi = GetDpiForWindow(owner);
         const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, windowClass, L"BetterMule · Storage preview",
                                             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -187,6 +208,11 @@ private:
             ListView_InsertColumn(stacks_, static_cast<int>(index), &column);
         }
         details_ = control(L"STATIC", L"Open an offline v99 or v105 character (.d2s) or shared stash (.d2i).", SS_NOPREFIX);
+        archiveLabel_ = control(L"STATIC", L"Archive file", SS_LEFT);
+        archive_ = control(L"EDIT", initialArchive_.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 208, WS_EX_CLIENTEDGE);
+        outputLabel_ = control(L"STATIC", L"New export folder", SS_LEFT);
+        output_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 209, WS_EX_CLIENTEDGE);
+        deposit_ = control(L"BUTTON", L"Deposit selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, depositItems);
         DragAcceptFiles(window_, TRUE);
         updateFont();
     }
@@ -196,7 +222,7 @@ private:
         const auto font = CreateFontW(-scale(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
-                                 stackCategory_, stacks_, details_}) {
+                                 stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         if (font_) DeleteObject(font_);
@@ -226,6 +252,9 @@ private:
         ShowWindow(tabChoice_, shared_ ? SW_SHOW : SW_HIDE);
         ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         ShowWindow(stackCategory_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
+        for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
+            ShowWindow(widget, snapshot_ ? SW_SHOW : SW_HIDE);
+        }
         if (shared_) {
             place(tabLabel_, left, scale(103), scale(144), scale(26));
             place(tabChoice_, fieldLeft, scale(96), std::min(right - fieldLeft, scale(294)), scale(260));
@@ -239,8 +268,17 @@ private:
             ListView_SetColumnWidth(stacks_, 1, scale(68));
             ListView_SetColumnWidth(stacks_, 2, scale(64));
         } else {
-            place(details_, left, top + 4 * cell_ + scale(18), 10 * cell_,
-                  static_cast<int>(area.bottom) - top - 4 * cell_ - scale(38));
+            const int belowGrid = top + 4 * cell_ + scale(16);
+            const int field = left + scale(133);
+            place(details_, left, belowGrid, 10 * cell_, snapshot_ ? scale(87) :
+                  static_cast<int>(area.bottom) - belowGrid - scale(22));
+            if (snapshot_) {
+                place(archiveLabel_, left, belowGrid + scale(92), scale(123), scale(25));
+                place(archive_, field, belowGrid + scale(87), 10 * cell_ - scale(133), scale(30));
+                place(outputLabel_, left, belowGrid + scale(128), scale(129), scale(25));
+                place(output_, field, belowGrid + scale(123), 10 * cell_ - scale(133), scale(30));
+                place(deposit_, left, belowGrid + scale(161), scale(180), scale(32));
+            }
         }
         InvalidateRect(window_, nullptr, TRUE);
     }
@@ -283,9 +321,9 @@ private:
             const auto brush = CreateSolidBrush(qualityFill[tile.quality]);
             FillRect(dc, &bounds, brush);
             DeleteObject(brush);
-            FrameRect(dc, &bounds, GetSysColorBrush(index == selected_ ? COLOR_HIGHLIGHT : COLOR_3DSHADOW));
+            FrameRect(dc, &bounds, GetSysColorBrush(tile.marked || index == selected_ ? COLOR_HIGHLIGHT : COLOR_3DSHADOW));
             InflateRect(&bounds, -2, -2);
-            if (index == selected_) {
+            if (tile.marked) {
                 FrameRect(dc, &bounds, GetSysColorBrush(COLOR_HIGHLIGHT));
             }
             const auto& text = tile.width > 1 ? tile.name : tile.code;
@@ -299,6 +337,7 @@ private:
 
     void load()
     {
+        if (pending_) throw std::runtime_error("Export the pending archive batch before opening another save.");
         const auto file = readPath(file_);
         const auto tables = readPath(tables_);
         if (file.empty() || tables.empty()) {
@@ -314,6 +353,7 @@ private:
         if (shared) {
             auto tabs = readStashTabs(bytes);
             shared_ = SharedPreview{std::move(bytes), std::move(tabs), std::move(gameTables)};
+            snapshot_.reset();
             SendMessageW(stackCategory_, CB_SETCURSEL, 0, 0);
             SendMessageW(tabChoice_, CB_RESETCONTENT, 0, 0);
             for (std::size_t index = 0; index < shared_->tabs.size(); ++index) {
@@ -340,10 +380,15 @@ private:
             throw std::runtime_error("Character storage preview supports v99 and v105.");
         }
         tiles_ = makeTiles(readCharacterItems(bytes, version, &gameTables), gameTables);
+        snapshot_.reset();
+        if (version == 105) {
+            snapshot_.emplace(CharacterSnapshot{file, tables, std::move(bytes), std::move(gameTables)});
+        }
         stackRecords_.clear();
         shared_.reset();
         view_ = View::character;
         showTileCount();
+        updateDepositControls();
         layout();
     }
 
@@ -351,7 +396,8 @@ private:
     {
         selected_ = tiles_.size();
         const auto message = std::to_wstring(tiles_.size()) + (tiles_.size() == 1 ? L" stored item" : L" stored items") +
-            (tiles_.empty() ? std::wstring{} : L"\r\nSelect an item to inspect it.");
+            (tiles_.empty() ? std::wstring{} : snapshot_ ? L"\r\nClick items to select them for sorting." :
+                                                            L"\r\nSelect an item to inspect it.");
         SetWindowTextW(details_, message.c_str());
     }
 
@@ -421,14 +467,77 @@ private:
     void select(POINT point)
     {
         for (std::size_t index = 0; index < tiles_.size(); ++index) {
-            const auto box = tileBounds(tiles_[index]);
+            auto& tile = tiles_[index];
+            const auto box = tileBounds(tile);
             if (PtInRect(&box, point)) {
+                if (snapshot_ && !pending_ && tile.depositable) tile.marked = !tile.marked;
                 selected_ = index;
-                SetWindowTextW(details_, tiles_[index].details.c_str());
+                if (!pending_) SetWindowTextW(details_, tile.details.c_str());
+                updateDepositControls();
                 InvalidateRect(window_, nullptr, TRUE);
                 return;
             }
         }
+    }
+
+    void updateDepositControls()
+    {
+        const auto marked = std::ranges::count_if(tiles_, &Tile::marked);
+        const auto button = pending_ ? L"Retry export" : marked == 0 ? L"Deposit selected" :
+                        L"Deposit " + std::to_wstring(marked) + (marked == 1 ? L" item" : L" items");
+        SetWindowTextW(deposit_, button.c_str());
+        EnableWindow(deposit_, pending_ || marked > 0);
+        for (const auto widget : {file_, tables_, load_, archive_}) EnableWindow(widget, !pending_);
+    }
+
+    void deposit()
+    {
+        const auto output = readPath(output_);
+        if (output.empty() || fs::exists(output) || !fs::is_directory(fs::absolute(output).parent_path())) {
+            throw std::runtime_error("Choose a new export folder inside an existing directory.");
+        }
+        if (!pending_) {
+            const auto archive = readPath(archive_);
+            if (!snapshot_ || !isArchivePath(archive)) {
+                throw std::runtime_error("Choose a .sqlite3, .sqlite, or .db archive for this character.");
+            }
+            if (readPath(file_) != snapshot_->source || readPath(tables_) != snapshot_->tableDirectory ||
+                readSave(snapshot_->source) != snapshot_->bytes) {
+                throw std::runtime_error("Reload the character preview before depositing. The source changed.");
+            }
+            std::vector<std::size_t> indices;
+            for (const auto& tile : tiles_) {
+                if (tile.marked) indices.push_back(tile.sourceIndex);
+            }
+            if (indices.empty()) return;
+            const auto batch = depositCharacterItems(archive, snapshot_->bytes, snapshot_->source.filename(),
+                                                     std::move(indices), &snapshot_->tables);
+            pending_ = PendingDeposit{archive, batch.batch, batch.count};
+            updateDepositControls();
+        }
+
+        fs::path newSave;
+        try {
+            const auto saved = readArchiveExport(pending_->archive, pending_->batch);
+            newSave = output / "saves" / saved.filename;
+            const std::array copies{SaveCopy{saved.filename, saved.character}};
+            publishCopies(output, copies);
+        } catch (const std::exception& error) {
+            const auto message = L"Archive batch " + std::to_wstring(pending_->batch) +
+                L" was stored. Choose a new folder and retry export.\r\n" + wide(error.what());
+            SetWindowTextW(details_, message.c_str());
+            return;
+        }
+        const auto saved = std::move(*pending_);
+        pending_.reset();
+        updateDepositControls();
+        SetWindowTextW(file_, newSave.c_str());
+        SetWindowTextW(output_, L"");
+        load();
+        const auto message = std::to_wstring(saved.count) + L" saved to archive batch " + std::to_wstring(saved.batch) +
+                             L".\r\nThe grid shows the exported copy.";
+        SetWindowTextW(details_, message.c_str());
+        SendMessageW(archiveWindow_, archiveChanged, 0, reinterpret_cast<LPARAM>(&saved.archive));
     }
 
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam)
@@ -449,6 +558,7 @@ private:
         }
         case WM_COMMAND:
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
+            if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
             if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             if (LOWORD(wParam) == stackCategoryChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::stacks) {
                 showStacks();
@@ -462,6 +572,7 @@ private:
             std::wstring path(static_cast<std::size_t>(length) + 1, L'\0');
             const auto copied = length ? DragQueryFileW(drop, 0, path.data(), length + 1) : 0;
             DragFinish(drop);
+            if (pending_) throw std::runtime_error("Export the pending archive batch first.");
             if (!copied) throw std::runtime_error("Drop one save file at a time.");
             SetWindowTextW(file_, path.c_str());
             if (!readPath(tables_).empty()) load();
@@ -476,24 +587,29 @@ private:
     }
 
     HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
-         tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{};
+         tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
+         output_{}, deposit_{};
     HFONT font_{};
+    HWND archiveWindow_{};
     const fs::path initialTables_;
+    const fs::path initialArchive_;
     bool owned_ = false;
     int cell_ = 1;
     std::array<POINT, heights.size()> origins_{};
     std::vector<Tile> tiles_;
     std::size_t selected_ = 0;
     std::optional<SharedPreview> shared_;
+    std::optional<CharacterSnapshot> snapshot_;
+    std::optional<PendingDeposit> pending_;
     std::vector<ItemRecord> stackRecords_;
     View view_ = View::character;
 };
 
 } // namespace
 
-HWND showStorageView(HWND owner, const fs::path& tables)
+HWND showStorageView(HWND owner, const fs::path& tables, const fs::path& archive)
 {
-    return CharacterView::open(owner, tables);
+    return CharacterView::open(owner, tables, archive);
 }
 
 } // namespace bettermule::desktop

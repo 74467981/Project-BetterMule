@@ -35,6 +35,34 @@ SaveBuffer readSave(const std::filesystem::path& path)
     return bytes;
 }
 
+void publishCopies(const std::filesystem::path& output, std::span<const SaveCopy> copies)
+{
+    namespace fs = std::filesystem;
+    const auto staging = output / ".pending";
+    if (!fs::create_directory(output)) {
+        throw std::runtime_error("Output directory already exists");
+    }
+    try {
+        fs::create_directory(staging);
+        for (const auto& copy : copies) {
+            std::ofstream file(staging / copy.filename, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(copy.bytes.data()),
+                       static_cast<std::streamsize>(copy.bytes.size()));
+            file.close();
+            if (!file) throw std::runtime_error("Could not write an output save");
+        }
+        fs::rename(staging, output / "saves");
+    } catch (...) {
+        std::error_code cleanupError;
+        for (const auto& copy : copies) {
+            fs::remove(staging / copy.filename, cleanupError);
+        }
+        fs::remove(staging, cleanupError);
+        fs::remove(output, cleanupError);
+        throw;
+    }
+}
+
 std::uint32_t saveChecksum(SaveBytes bytes, std::size_t offset)
 {
     std::uint32_t checksum = 0;

@@ -303,9 +303,7 @@ private:
         if (destination.empty() || source.empty() || directory.empty() || index < 1 || index > 4) {
             throw std::runtime_error("Enter all three paths and select the collection profile.");
         }
-        const auto extension = destination.extension().wstring();
-        if (_wcsicmp(extension.c_str(), L".sqlite3") && _wcsicmp(extension.c_str(), L".sqlite") &&
-            _wcsicmp(extension.c_str(), L".db")) {
+        if (!bettermule::desktop::isArchivePath(destination)) {
             throw std::runtime_error("Use an archive filename ending in .sqlite3, .sqlite, or .db.");
         }
         const bettermule::CharacterProfile profile{index <= 2 ? 3u : 2u, index % 2 == 0};
@@ -457,7 +455,8 @@ private:
                     ShowWindow(characterWindow_, SW_RESTORE);
                     SetForegroundWindow(characterWindow_);
                 } else {
-                    characterWindow_ = bettermule::desktop::showStorageView(window_, readPath(tables_));
+                    characterWindow_ = bettermule::desktop::showStorageView(window_, readPath(tables_),
+                                                                            readPath(pathEntry_));
                 }
                 return 0;
             case startImport: beginImport(); return 0;
@@ -476,6 +475,9 @@ private:
             return 0;
         case WM_TIMER:
             if (wParam == importTimer) finishImport();
+            return 0;
+        case bettermule::desktop::archiveChanged:
+            if (!importVisible_ && lParam) load(*reinterpret_cast<const fs::path*>(lParam));
             return 0;
         case WM_CLOSE:
             if (importJob_.valid()) return 0;

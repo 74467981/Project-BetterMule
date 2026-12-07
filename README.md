@@ -65,7 +65,9 @@ Choose **Import GoMule**. Enter the destination archive, a `.d2x` file or folder
 
 Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory and personal stash. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
 
-Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. The preview opens both formats read-only. Item sprites and transfers from the preview are planned.
+Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. The preview opens both formats read-only. Item sprites are planned.
+
+On a v105 character, click eligible inventory and personal stash items to toggle their selection. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule puts the selected items into the archive in one batch, applies the archive's rules, and opens the edited save copy from the new folder. The original save stays intact. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
 ## Experimental transfer
 

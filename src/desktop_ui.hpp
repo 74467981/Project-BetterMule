@@ -38,6 +38,16 @@ inline std::filesystem::path readPath(HWND control)
     return std::filesystem::path{path};
 }
 
-HWND showStorageView(HWND owner, const std::filesystem::path& tableDirectory);
+inline constexpr UINT archiveChanged = WM_APP + 1;
+
+inline bool isArchivePath(const std::filesystem::path& path)
+{
+    const auto extension = path.extension().wstring();
+    return _wcsicmp(extension.c_str(), L".sqlite3") == 0 || _wcsicmp(extension.c_str(), L".sqlite") == 0 ||
+           _wcsicmp(extension.c_str(), L".db") == 0;
+}
+
+HWND showStorageView(HWND owner, const std::filesystem::path& tableDirectory,
+                     const std::filesystem::path& archive);
 
 } // namespace bettermule::desktop
