@@ -66,6 +66,14 @@ struct ArchiveExport {
     SaveBuffer character;
 };
 
+struct ArchiveWithdrawal {
+    std::int64_t batch;
+    std::string filename;
+    std::size_t count;
+    std::size_t destination;
+    bool shared;
+};
+
 ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
                                      const std::filesystem::path& filename,
                                      std::vector<std::size_t> indices, const GameTables* tables);
@@ -93,5 +101,6 @@ std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, cons
 ArchiveContents readArchiveContents(const std::filesystem::path& archive);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);
+std::vector<ArchiveWithdrawal> listArchiveWithdrawals(const std::filesystem::path& archive);
 
 } // namespace bettermule

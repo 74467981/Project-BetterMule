@@ -35,7 +35,8 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                focusSearch, archivePath, focusArchivePath, previousPage, nextPage, importPane, startImport,
                importSource, importTables, importProfile, importResults, characterPreview,
                withdrawPane, clearPicks, withdrawTarget, withdrawFile, withdrawTables, withdrawOutput,
-               withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules };
+               withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules,
+               openHistory, closeHistory, historyList, exportHistory };
 constexpr UINT_PTR importTimer = 1;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
@@ -92,13 +93,17 @@ public:
 
     void showError(std::string_view message)
     {
+        if (historyVisible_) {
+            SetWindowTextW(historyStatus_, wide(message).c_str());
+            return;
+        }
         if (rulesVisible_) {
             SetWindowTextW(rulesStatus_, wide(message).c_str());
             return;
         }
         if (withdrawVisible_ && pendingWithdrawal_) {
             const auto report = L"Withdrawal " + std::to_wstring(pendingWithdrawal_->batch) +
-                L" was recorded. Choose a new folder and retry export.\r\n" + wide(message);
+                L" was recorded. Retry export now or export later from Withdrawal history.\r\n" + wide(message);
             SetWindowTextW(withdrawalReport_, report.c_str());
             return;
         }
@@ -161,11 +166,12 @@ public:
             SetWindowTextW(search_, L"");
         }
         EnableWindow(rulesButton_, TRUE);
+        EnableWindow(historyButton_, TRUE);
         if (browsing()) filter();
     }
 
 private:
-    bool browsing() const { return !importVisible_ && !withdrawVisible_ && !rulesVisible_; }
+    bool browsing() const { return !importVisible_ && !withdrawVisible_ && !rulesVisible_ && !historyVisible_; }
     HWND makeControl(DWORD extended, const wchar_t* type, const wchar_t* label, DWORD style, int id = 0)
     {
         const auto control = CreateWindowExW(extended, type, label, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0,
@@ -249,9 +255,30 @@ private:
             L"Use * for any item. Leave empty to clear rules.", SS_LEFT);
         rulesSave_ = makeControl(0, L"BUTTON", L"Apply rules", WS_TABSTOP | BS_PUSHBUTTON, saveRules);
         rulesStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+        historyButton_ = makeControl(0, L"BUTTON", L"Withdrawal history", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+                                     openHistory);
+        historyBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, closeHistory);
+        historyListLabel_ = makeControl(0, L"STATIC", L"Recorded withdrawals", SS_LEFT);
+        historyList_ = makeControl(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+                                   WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                                   historyList);
+        ListView_SetExtendedListViewStyle(historyList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        constexpr std::array historyColumns{L"Batch", L"Save", L"Destination", L"Items"};
+        for (std::size_t index = 0; index < historyColumns.size(); ++index) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_TEXT;
+            column.pszText = const_cast<wchar_t*>(historyColumns[index]);
+            ListView_InsertColumn(historyList_, static_cast<int>(index), &column);
+        }
+        historyOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
+        historyOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
+        historyExport_ = makeControl(0, L"BUTTON", L"Export save copy", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+                                      exportHistory);
+        historyStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         showImportPane(false);
         showWithdrawalPane(false);
         showRuleControls(false);
+        showHistoryControls(false);
         ListView_SetExtendedListViewStyle(items_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
         for (std::size_t index = 0; index < columnNames.size(); ++index) {
             LVCOLUMNW column{};
@@ -281,7 +308,8 @@ private:
                                     withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
-                                    rulesHelp_, rulesSave_, rulesStatus_}) {
+                                    rulesHelp_, rulesSave_, rulesStatus_, historyButton_, historyBack_, historyListLabel_,
+                                    historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
         }
         SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(nextTitle), TRUE);
@@ -305,7 +333,7 @@ private:
         const auto place = [this](HWND control, int x, int y, int width, int height) {
             MoveWindow(control, scaled(x), scaled(y), std::max(0, width), std::max(0, height), TRUE);
         };
-        place(title_, 22, 14, scaled(220), scaled(42));
+        place(title_, 22, 14, scaled(historyVisible_ ? 340 : 220), scaled(42));
         MoveWindow(characterButton_, right - scaled(558), scaled(19), scaled(150), scaled(34), TRUE);
         MoveWindow(importButton_, right - scaled(398), scaled(19), scaled(148), scaled(34), TRUE);
         MoveWindow(open_, right - scaled(241), scaled(19), scaled(146), scaled(34), TRUE);
@@ -321,7 +349,8 @@ private:
         MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
-        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(115));
+        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(152));
+        MoveWindow(historyButton_, scaled(22), tableBottom - scaled(142), scaled(206), scaled(31), TRUE);
         MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
         MoveWindow(clearPicks_, scaled(22), tableBottom - scaled(31), scaled(206), scaled(31), TRUE);
@@ -356,6 +385,18 @@ private:
         MoveWindow(rulesSave_, right - scaled(146), tableBottom - scaled(110), scaled(146), scaled(34), TRUE);
         MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(14), right - scaled(22), scaled(59), TRUE);
 
+        MoveWindow(historyBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
+        place(historyListLabel_, 22, 113, scaled(220), scaled(25));
+        place(historyList_, 22, 141, right - scaled(22), tableBottom - scaled(217));
+        MoveWindow(historyOutLabel_, scaled(22), tableBottom - scaled(60), scaled(168), scaled(25), TRUE);
+        MoveWindow(historyOut_, scaled(193), tableBottom - scaled(67), right - scaled(349), scaled(31), TRUE);
+        MoveWindow(historyExport_, right - scaled(146), tableBottom - scaled(67), scaled(146), scaled(31), TRUE);
+        MoveWindow(historyStatus_, scaled(22), tableBottom - scaled(23), right - scaled(22), scaled(66), TRUE);
+        ListView_SetColumnWidth(historyList_, 0, scaled(83));
+        ListView_SetColumnWidth(historyList_, 1, right - scaled(371));
+        ListView_SetColumnWidth(historyList_, 2, scaled(178));
+        ListView_SetColumnWidth(historyList_, 3, scaled(66));
+
         const std::array widths{scaled(93), scaled(100), scaled(66),
                                 std::max(scaled(140), right - tableLeft - scaled(435)),
                                 scaled(88), scaled(65)};
@@ -389,7 +430,7 @@ private:
     void showBrowser(bool visible)
     {
         for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
-                                    items_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_}) {
+                                    items_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_, historyButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
     }
@@ -400,6 +441,94 @@ private:
                                     rulesHelp_, rulesSave_, rulesStatus_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
+    }
+
+    void showHistoryControls(bool visible)
+    {
+        for (const auto control : {historyBack_, historyListLabel_, historyList_, historyOutLabel_, historyOut_,
+                                    historyExport_, historyStatus_}) {
+            ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+        }
+    }
+
+    void showArchivePanel(bool visible, const wchar_t* title)
+    {
+        SetWindowTextW(title_, visible ? title : L"Archive");
+        EnableWindow(pathEntry_, !visible);
+        ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
+        showBrowser(!visible);
+    }
+
+    void openWithdrawalHistory()
+    {
+        if (path_.empty() || !browsing()) return;
+        withdrawals_ = bettermule::listArchiveWithdrawals(path_);
+        ListView_DeleteAllItems(historyList_);
+        for (std::size_t index = 0; index < withdrawals_.size(); ++index) {
+            const auto& withdrawal = withdrawals_[index];
+            const auto destination = withdrawal.shared ? L"Shared tab " + std::to_wstring(withdrawal.destination)
+                : withdrawal.destination == 1 ? L"Inventory" : L"Personal stash";
+            std::array cells{std::to_wstring(withdrawal.batch), wide(withdrawal.filename), destination,
+                             std::to_wstring(withdrawal.count)};
+            LVITEMW item{};
+            item.mask = LVIF_TEXT | LVIF_PARAM;
+            item.iItem = static_cast<int>(index);
+            item.pszText = cells[0].data();
+            item.lParam = static_cast<LPARAM>(index);
+            const int row = ListView_InsertItem(historyList_, &item);
+            if (row < 0) continue;
+            for (std::size_t column = 1; column < cells.size(); ++column) {
+                ListView_SetItemText(historyList_, row, static_cast<int>(column), cells[column].data());
+            }
+        }
+        EnableWindow(historyExport_, FALSE);
+        SetWindowTextW(historyOut_, L"");
+        SetWindowTextW(historyStatus_, withdrawals_.empty() ? L"No recorded withdrawals in this archive."
+            : L"Select a withdrawal to export its save again.");
+        historyVisible_ = true;
+        layout();
+        showArchivePanel(true, L"Withdrawal history");
+        showHistoryControls(true);
+        SetFocus(historyList_);
+    }
+
+    void closeWithdrawalHistory()
+    {
+        showHistoryControls(false);
+        historyVisible_ = false;
+        layout();
+        showArchivePanel(false, L"");
+        load(path_);
+        SetFocus(historyButton_);
+    }
+
+    fs::path newExportFolder(HWND field)
+    {
+        const auto output = readPath(field);
+        if (output.empty() || fs::exists(output) || !fs::is_directory(fs::absolute(output).parent_path())) {
+            throw std::runtime_error("Choose a new export folder inside an existing directory.");
+        }
+        return output;
+    }
+
+    fs::path exportWithdrawal(std::int64_t batch, const fs::path& output)
+    {
+        const auto saved = bettermule::readWithdrawalExport(path_, batch);
+        const std::array copies{bettermule::SaveCopy{saved.filename, saved.character}};
+        bettermule::publishCopies(output, copies);
+        return output / "saves" / saved.filename;
+    }
+
+    void exportHistorySelection()
+    {
+        LVITEMW item{};
+        item.mask = LVIF_PARAM;
+        item.iItem = ListView_GetNextItem(historyList_, -1, LVNI_SELECTED);
+        if (item.iItem < 0 || !ListView_GetItem(historyList_, &item)) return;
+        const auto& withdrawal = withdrawals_.at(static_cast<std::size_t>(item.lParam));
+        const auto exported = exportWithdrawal(withdrawal.batch, newExportFolder(historyOut_));
+        const auto message = L"Withdrawal " + std::to_wstring(withdrawal.batch) + L" exported.\r\n" + exported.wstring();
+        SetWindowTextW(historyStatus_, message.c_str());
     }
 
     void openRuleEditor()
@@ -414,10 +543,7 @@ private:
             SetWindowTextW(rulesTables_, directory.c_str());
         }
         rulesVisible_ = true;
-        SetWindowTextW(title_, L"Sorting rules");
-        showBrowser(false);
-        ShowWindow(importButton_, SW_HIDE);
-        EnableWindow(pathEntry_, FALSE);
+        showArchivePanel(true, L"Sorting rules");
         showRuleControls(true);
         SetFocus(rulesText_);
     }
@@ -426,10 +552,7 @@ private:
     {
         showRuleControls(false);
         rulesVisible_ = false;
-        SetWindowTextW(title_, L"Archive");
-        EnableWindow(pathEntry_, TRUE);
-        ShowWindow(importButton_, SW_SHOW);
-        showBrowser(true);
+        showArchivePanel(false, L"");
         filter();
         SetFocus(rulesButton_);
     }
@@ -451,9 +574,8 @@ private:
     void showWithdrawalPane(bool visible)
     {
         if (visible && picks_.empty()) return;
-        if (!visible && pendingWithdrawal_) {
-            throw std::runtime_error("Export the recorded withdrawal before returning to the archive.");
-        }
+        const bool deferred = !visible && pendingWithdrawal_.has_value();
+        if (deferred) resetWithdrawal();
         withdrawVisible_ = visible;
         showBrowser(!visible);
         ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
@@ -470,6 +592,9 @@ private:
             SetWindowTextW(withdrawalReport_, report.c_str());
             EnableWindow(withdrawalRun_, TRUE);
             SetFocus(withdrawalFile_);
+        } else if (deferred) {
+            load(path_);
+            SetFocus(historyButton_);
         } else {
             filter();
         }
@@ -503,10 +628,7 @@ private:
 
     void runWithdrawal()
     {
-        const auto output = readPath(withdrawalOut_);
-        if (output.empty() || fs::exists(output) || !fs::is_directory(fs::absolute(output).parent_path())) {
-            throw std::runtime_error("Choose a new export folder inside an existing directory.");
-        }
+        const auto output = newExportFolder(withdrawalOut_);
         if (!pendingWithdrawal_) {
             if (picks_.empty()) return;
             const auto destination = readPath(withdrawalFile_);
@@ -534,10 +656,7 @@ private:
             SetWindowTextW(withdrawalRun_, L"Retry export");
         }
         try {
-            const auto saved = bettermule::readWithdrawalExport(path_, pendingWithdrawal_->batch);
-            const std::array copies{bettermule::SaveCopy{saved.filename, saved.character}};
-            bettermule::publishCopies(output, copies);
-            const auto exported = output / "saves" / saved.filename;
+            const auto exported = exportWithdrawal(pendingWithdrawal_->batch, output);
             const auto count = pendingWithdrawal_->count;
             const auto message = L"Withdrawal " + std::to_wstring(pendingWithdrawal_->batch) + L" exported " +
                 std::to_wstring(count) + (count == 1 ? L" item.\r\n" : L" items.\r\n") + exported.wstring();
@@ -546,6 +665,12 @@ private:
             showError(error.what());
             return;
         }
+        resetWithdrawal();
+        load(path_);
+    }
+
+    void resetWithdrawal()
+    {
         pendingWithdrawal_.reset();
         picks_.clear();
         for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTarget_, withdrawalTab_,
@@ -553,7 +678,6 @@ private:
         SetWindowTextW(withdrawalRun_, L"Withdraw items");
         EnableWindow(withdrawalRun_, FALSE);
         SetWindowTextW(withdrawalOut_, L"");
-        load(path_);
     }
 
     void beginImport()
@@ -766,6 +890,9 @@ private:
                 load(path_);
                 return 0;
             case saveRules: applyRules(); return 0;
+            case openHistory: openWithdrawalHistory(); return 0;
+            case closeHistory: closeWithdrawalHistory(); return 0;
+            case exportHistory: exportHistorySelection(); return 0;
             case categoryList: if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
             case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case previousPage: if (firstVisible_ >= pageSize) showPage(firstVisible_ - pageSize); return 0;
@@ -776,6 +903,9 @@ private:
             const auto* header = reinterpret_cast<const NMHDR*>(lParam);
             if (header->hwndFrom == items_ && header->code == LVN_ITEMCHANGED) {
                 changePick(*reinterpret_cast<const NMLISTVIEW*>(lParam));
+            }
+            if (header->hwndFrom == historyList_ && header->code == LVN_ITEMCHANGED) {
+                EnableWindow(historyExport_, ListView_GetSelectedCount(historyList_) != 0);
             }
             return 0;
         }
@@ -813,6 +943,10 @@ private:
          withdrawalRun_{}, withdrawalReport_{};
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesLabel_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{};
+    HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{},
+         historyExport_{}, historyStatus_{};
+    bool historyVisible_ = false;
+    std::vector<bettermule::ArchiveWithdrawal> withdrawals_;
     bool rulesVisible_ = false;
     std::vector<bettermule::ArchiveRule> openedRules_;
     bool importVisible_ = false;

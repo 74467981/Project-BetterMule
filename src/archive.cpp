@@ -911,4 +911,23 @@ ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::in
     return readExport(archive, batch, true);
 }
 
+std::vector<ArchiveWithdrawal> listArchiveWithdrawals(const std::filesystem::path& archive)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    const auto version = checkSchema(db, false);
+    if (version == 1) return {};
+    const std::string sql = std::string{"SELECT w.id, w.filename, w.destination, count(i.item_id), "} +
+        (version == 2 ? "0" : "w.shared") +
+        " FROM withdrawals w LEFT JOIN withdrawn_items i ON i.withdrawal_id = w.id"
+        " GROUP BY w.id ORDER BY w.id DESC";
+    Statement query(db, sql.c_str());
+    std::vector<ArchiveWithdrawal> result;
+    while (query.next()) {
+        result.push_back({query.integer(0), query.string(1), static_cast<std::size_t>(query.integer(3)),
+                          static_cast<std::size_t>(query.integer(2)), query.integer(4) != 0});
+    }
+    return result;
+}
+
 } // namespace bettermule

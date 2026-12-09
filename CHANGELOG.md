@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added withdrawal history to the Windows app. It lists recorded destinations and item counts and can export any recorded copy into a new folder, including after a restart or an earlier export failure.
+
 - Added a Windows sorting-rule editor that loads existing rules and immediately updates archive categories when applied. The editor uses the command-line rule syntax and detects rule changes made elsewhere while it is open.
 
 - Added batch withdrawal in the Windows desktop app. Archive selections persist across categories, searches, and pages. Items can be placed in a v105 character's inventory or personal stash, or in a writable normal shared stash tab. The app exports a new save copy and can retry a failed export.
