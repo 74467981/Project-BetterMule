@@ -273,7 +273,7 @@ std::string checkedFilename(const std::filesystem::path& filename, bool requireC
 
 void checkItem(const ItemRecord& item, const GameTables* tables, bool gomule = false)
 {
-    const bool characterStorage = item.mode == 0 && (item.page == 1 || item.page == 5);
+    const bool characterStorage = item.mode == 0 && (item.page == 1 || item.page == 4 || item.page == 5);
     if (!canPlaceArchiveItem(item) || (!gomule && !characterStorage)) {
         throw std::runtime_error("Archive cannot place this item position or stack: " + item.code);
     }
@@ -584,8 +584,7 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
     }
 
     const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables)
-        : insertArchivedItems(save, records, destination == 1 ? CharacterDestination::inventory
-                                                              : CharacterDestination::personalStash, tables);
+        : insertArchivedItems(save, records, static_cast<CharacterDestination>(destination), tables);
     Statement withdrawal(db, "INSERT INTO withdrawals(filename, original, edited, selection, destination, shared) "
                              "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
     withdrawal.bind(1, name);
@@ -614,8 +613,8 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
                                     CharacterDestination destination,
                                     std::vector<std::size_t> ids, const GameTables* tables)
 {
-    const auto page = destination == CharacterDestination::inventory ? 1 : 5;
-    return withdrawItems(archive, character, filename, page, false, std::move(ids), tables);
+    return withdrawItems(archive, character, filename, static_cast<std::int64_t>(destination),
+                         false, std::move(ids), tables);
 }
 
 ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes stash,

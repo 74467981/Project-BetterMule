@@ -55,7 +55,7 @@ Build the native desktop program on Windows with MinGW-w64 and its static SQLite
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
 windres -I src src/desktop.rc -O coff -o build/desktop-res.o
-g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static src/desktop.cpp src/character_view.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o -lsqlite3 -lcomctl32 -lgdi32 -lshell32 -o build/BetterMule.exe
+g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static src/desktop.cpp src/character_view.cpp src/storage_artwork.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o -lsqlite3 -lcomctl32 -lgdi32 -lshell32 -lwindowscodecs -lole32 -lmsimg32 -o build/BetterMule.exe
 .\build\BetterMule.exe
 ```
 
@@ -65,19 +65,27 @@ Choose **Import GoMule**. Enter the destination archive, a `.d2x` file or folder
 
 Open an archive and choose **Sorting rules** to edit its existing rules. Enter the matching D2R tables folder and write one rule per line in the same format as the [command-line rules file](#sort-the-archive), for example `Runes | type=rune`. Order rules from most specific to most general. **Apply rules** immediately refreshes the categories for items already in the archive and uses the same rules for future imports and deposits. Apply an empty list to clear the rules. **Cancel edits** discards your changes.
 
-To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save, matching D2R tables, and a new export folder. Select **Inventory** or **Personal stash** for a v105 character save. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable normal tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
+To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save, matching D2R tables, and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable normal tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
 
 **Withdraw items** places the batch into free cells and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
 
 Open **Withdrawal history** to recover a save copy at any time. The list shows the batch number, original filename, destination, and item count. Select a withdrawal, enter a new export folder, then click **Export save copy**. This publishes the saved copy without repeating the withdrawal or changing the archive. The command-line equivalent is `--archive-export-withdrawal`.
 
-Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory and personal stash. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
+Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory, personal stash, and 3×4 Horadric Cube grid. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
 
-Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. Item sprites are planned.
+Items occupy their actual footprint. Select an item to see its base name, quality, level, dimensions, and socket contents.
 
 On a v105 character or a writable normal v105 shared stash tab, click eligible items to toggle their selection. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
 On a writable v105 stacked items tab, select a rune or gem stack, enter a **Quantity**, and click **Deposit from stack**. Each unit becomes an individual archive item. The edited copy keeps any remaining units and removes the entry if you deposit the entire stack.
+
+### Local game artwork
+
+Enter an **Artwork folder** in **Storage preview** and click **Apply artwork**. Use PNGs exported from your local D2R or Classic artwork. Crop each background to the grid rectangle and name it `inventory.png`, `stash.png`, or `cube.png`. Use `shared-stash.png` for a separate shared stash background. Shared stash uses `stash.png` if its own image is missing.
+
+Put transparent item PNGs in the `items` folder. BetterMule first looks for the base code, such as `items/r01.png`, and then the base inventory image name from the game tables, such as `items/invr01.png`. Missing artwork uses the standard grid and colored tiles. Keep separate folders for Classic and D2R artwork and select the folder for the style you want. Clear the path and apply again to restore the default appearance.
+
+This version reads prepared PNG files. Automatic extraction from the game's CASC archives and selection of unique or set sprite variants are pending. BetterMule does not distribute game artwork.
 
 ## Experimental transfer
 
@@ -96,7 +104,7 @@ On a v105 advanced tab, use `to-character` or `to-personal-stash` with `--tables
 
 ## Internal archive
 
-Select one-based indexes from `--items` and pass them as a comma-separated list. A deposit accepts stored items from the inventory or personal stash of a v105 offline character. Supply `--tables` for equipment or a mixed item list.
+Select one-based indexes from `--items` and pass them as a comma-separated list. A deposit accepts stored items from the inventory, personal stash, or cube of a v105 offline character. Supply `--tables` for equipment or a mixed item list.
 
 ```powershell
 .\build\bettermule-inspect.exe --archive-deposit 'test\BetterMule.sqlite3' 'test\Hero.d2s' '1,4' --tables 'C:\path\to\excel'
@@ -116,7 +124,7 @@ For a stacked rune or gem, pass the one-based tab and item numbers followed by a
 .\build\bettermule-inspect.exe --archive-deposit-stack 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 6 2 5 --tables 'C:\path\to\excel'
 ```
 
-Use the item IDs from `--archive-list` for withdrawals. The destination can be `inventory`, `personal-stash`, or a one-based normal shared stash tab. Keep the shared stash's original filename so BetterMule can identify its era and hardcore mode. The items must match the destination's era and mode, and the full batch must fit before any items are marked withdrawn.
+Use the item IDs from `--archive-list` for withdrawals. The destination can be `inventory`, `personal-stash`, `cube`, or a one-based normal shared stash tab. Keep the shared stash's original filename so BetterMule can identify its era and hardcore mode. The items must match the destination's era and mode, and the full batch must fit before any items are marked withdrawn.
 
 ```powershell
 .\build\bettermule-inspect.exe --archive-withdraw 'test\BetterMule.sqlite3' 'test\after-deposit\saves\Hero.d2s' personal-stash '1,2' --tables 'C:\path\to\excel'
@@ -176,8 +184,15 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 2. Build the internal archive and recoverable transfers to and from offline saves.
 3. Add folder-wide GoMule import and rule-based sorting in the internal archive.
 4. Bring the offline workflow into the desktop app. Add character inventory, equipment, cube, personal and shared stash grids, including Warlock tabs. Support multi-select, batch deposit into sorting, preview of item placement, recoverable withdrawals, and visible undo or recovery options. Keep numbered storage files out of the daily workflow and add game-format overflow export.
-5. Add item sprites, grid and container artwork, and tooltips with item names, properties, and sockets. Use D2R artwork from a local game installation by default where available. Add an optional Classic artwork setting and handle items with artwork available in only one style. Read the selected installation or extracted asset copies and keep any generated cache in BetterMule's own directory. Keep game artwork out of the source repository and releases.
-6. Track GoMule feature parity through release testing. Cover collection management, character and stash inspection and transfer, saved filters, item search, gold management, backups, and collection reports such as Flavie. Treat drop-probability calculation as a later companion feature. [GoMule project overview](https://gomule.sourceforge.io/).
+5. Add automatic local artwork extraction with Classic and D2R profiles, item variants, and detailed item tooltips. Keep the artwork and any generated cache outside the source repository and releases.
+6. Track the remaining GoMule workflows through release testing. GoMule includes project-based collections, an all-item view, a clipboard and gold bank, backup history, and Flavie reporting. GoMule lists DropCalc as a separate companion tool. [GoMule project overview](https://gomule.sourceforge.io/) · [D2R fork feature list](https://github.com/pairofdocs/gomule-d2r/tree/main/gomule#readme).
+
+| Workflow | BetterMule status |
+|---|---|
+| Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Equipment, belt, corpse and mercenary views, direct moves, and stack withdrawals remain. |
+| Collection and projects | Rule-sorted internal archive and v105 GoMule import. Project profiles, saved filters, search by item properties, and game-format overflow export remain. |
+| Save history | Copy-only exports and withdrawal recovery. A unified deposit and withdrawal history and backup retention remain. |
+| Gold and reports | Character and stash gold management, Flavie-style collection reports, and text exports remain. |
 
 See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp](https://github.com/ResurrectedTrader/D2SSharp) as a reference. BetterMule was developed with AI assistance.
 

@@ -40,6 +40,10 @@ def compact_gem(version, **position):
     return compact_item(version, "11010" "01000" "1101110", **position)  # gcv
 
 
+def compact_cube(**position):
+    return compact_item(105, "0101" "1111111" "00111", **position)  # box
+
+
 def stash_tab(kind, version, body, *, withdraw_only=False, format=2):
     header = struct.pack("<IIIIHHB", 0xAA55AA55, format, version, 0, 64 + len(body), 0, kind)
     header = header.ljust(24, b"\x00") + struct.pack("<I", withdraw_only)
@@ -107,7 +111,8 @@ def write_test_tables(path):
         stats.append(f"{name}\t{width}\t{params}\t{bias}\t0")
     (path / "itemstatcost.txt").write_text("\n".join(stats), encoding="utf-8-sig")
     (path / "itemtypes.txt").write_text(
-        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\ngem\t\t\n", encoding="utf-8",
+        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\ngem\t\t\nques\t\t\n",
+        encoding="utf-8",
     )
     fields = "name\tname\tcode\ttype\tquest\tquestdiffcheck\tinvwidth\tinvheight\n"
     (path / "armor.txt").write_text(
@@ -116,7 +121,8 @@ def write_test_tables(path):
     )
     (path / "weapons.txt").write_text(fields, encoding="utf-8")
     (path / "misc.txt").write_text(
-        fields + "test\t\tr01\trune\t\t\t1\t1\n" + "test\t\tgcv\tgem\t\t\t1\t1\n",
+        fields + "test\t\tr01\trune\t\t\t1\t1\n" + "test\t\tgcv\tgem\t\t\t1\t1\n" +
+        "Horadric Cube\t\tbox\tques\t1\t\t2\t2\n",
         encoding="utf-8",
     )
 
@@ -936,6 +942,46 @@ def check_stacked_archive_deposit(executable, root):
     assert stash.read_bytes() == original
 
 
+def check_cube_archive(executable, root):
+    tables = root / "tables"
+    archive = root / "cube.sqlite3"
+    hero = root / "CubeKeeper.d2s"
+    box = compact_cube(page=1, x=0, y=0, stack=None)
+    cube_rune = compact_rune(105, page=4, x=2, y=3, stack=None)
+    original = character(105, [box, cube_rune])
+    hero.write_bytes(original)
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    deposit = run("--archive-deposit", archive, hero, "2", "--tables", tables)
+    assert deposit.returncode == 0 and "deposited=1" in deposit.stdout, deposit
+    deposit_folder = root / "cube-deposit"
+    exported = run("--archive-export", archive, "1", deposit_folder)
+    assert exported.returncode == 0, exported.stderr
+    edited = deposit_folder / "saves" / hero.name
+    assert edited.read_bytes() == character(105, [box])
+
+    missing = root / "MissingCube.d2s"
+    missing.write_bytes(character(105, ()))
+    refused = run("--archive-withdraw", archive, missing, "cube", "1", "--tables", tables)
+    assert refused.returncode == 1 and "must have the Horadric Cube" in refused.stderr, refused
+    full = root / "FullCube.d2s"
+    full.write_bytes(character(105, [box] + [
+        compact_rune(105, page=4, x=x, y=y, stack=None) for y in range(4) for x in range(3)
+    ]))
+    refused = run("--archive-withdraw", archive, full, "cube", "1", "--tables", tables)
+    assert refused.returncode == 1 and "no contiguous space" in refused.stderr, refused
+    received = run("--archive-withdraw", archive, edited, "cube", "1", "--tables", tables)
+    assert received.returncode == 0 and "withdrawn=1" in received.stdout, received
+    output = root / "cube-withdrawal"
+    exported = run("--archive-export-withdrawal", archive, "1", output)
+    assert exported.returncode == 0, exported.stderr
+    placed = compact_rune(105, page=4, x=0, y=0, stack=None)
+    assert (output / "saves" / hero.name).read_bytes() == character(105, [box, placed])
+    assert hero.read_bytes() == original
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -978,6 +1024,7 @@ def main():
         check_archive(executable, root)
         check_shared_archive_deposit(executable, root)
         check_stacked_archive_deposit(executable, root)
+        check_cube_archive(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)

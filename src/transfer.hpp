@@ -7,7 +7,7 @@
 namespace bettermule {
 
 enum class TransferDirection { toStash, toCharacter, toPersonalStash };
-enum class CharacterDestination { inventory, personalStash };
+enum class CharacterDestination { inventory = 1, cube = 4, personalStash = 5 };
 
 struct TransferResult {
     SaveBuffer character;

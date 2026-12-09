@@ -231,7 +231,7 @@ private:
         withdrawalOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawOutput);
         withdrawalTargetLabel_ = makeControl(0, L"STATIC", L"Place items in", SS_LEFT);
         withdrawalTarget_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, withdrawTarget);
-        for (const auto* label : {L"Inventory", L"Personal stash", L"Shared stash"}) {
+        for (const auto* label : {L"Inventory", L"Personal stash", L"Shared stash", L"Horadric Cube"}) {
             SendMessageW(withdrawalTarget_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         }
         SendMessageW(withdrawalTarget_, CB_SETCURSEL, 0, 0);
@@ -467,6 +467,7 @@ private:
         for (std::size_t index = 0; index < withdrawals_.size(); ++index) {
             const auto& withdrawal = withdrawals_[index];
             const auto destination = withdrawal.shared ? L"Shared tab " + std::to_wstring(withdrawal.destination)
+                : withdrawal.destination == 4 ? L"Horadric Cube"
                 : withdrawal.destination == 1 ? L"Inventory" : L"Personal stash";
             std::array cells{std::to_wstring(withdrawal.batch), wide(withdrawal.filename), destination,
                              std::to_wstring(withdrawal.count)};
@@ -649,7 +650,9 @@ private:
                 ? bettermule::withdrawSharedItems(path_, bytes, destination.filename(), withdrawalTabs_[tab],
                                                   std::move(ids), &data)
                 : bettermule::withdrawCharacterItems(path_, bytes, destination.filename(),
-                    target == 1 ? bettermule::CharacterDestination::personalStash : bettermule::CharacterDestination::inventory,
+                    target == 3 ? bettermule::CharacterDestination::cube
+                                : target == 1 ? bettermule::CharacterDestination::personalStash
+                                              : bettermule::CharacterDestination::inventory,
                     std::move(ids), &data);
             for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTarget_, withdrawalTab_,
                                         withdrawalReadTabs_}) EnableWindow(control, FALSE);

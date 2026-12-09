@@ -268,15 +268,15 @@ int archiveWithdraw(bool shared, const fs::path& archive, const fs::path& save,
 {
     using bettermule::CharacterDestination;
     try {
-        if (!shared && container != "inventory" && container != "personal-stash") {
-            throw std::runtime_error("Destination must be inventory or personal-stash");
+        if (!shared && container != "inventory" && container != "personal-stash" && container != "cube") {
+            throw std::runtime_error("Destination must be inventory, personal-stash, or cube");
         }
         std::optional<bettermule::GameTables> data;
         if (!tableDirectory.empty()) {
             data.emplace(bettermule::GameTables::fromDirectory(tableDirectory));
         }
-        const auto destination = container == "inventory" ? CharacterDestination::inventory
-                                                           : CharacterDestination::personalStash;
+        const auto destination = container == "cube" ? CharacterDestination::cube
+            : container == "inventory" ? CharacterDestination::inventory : CharacterDestination::personalStash;
         auto ids = parseIndexes(selection.string());
         const auto bytes = readSave(save);
         const auto* tables = data ? &*data : nullptr;
@@ -484,7 +484,7 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-list <archive> [--category <name>]\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
                  "       bettermule-inspect --archive-withdraw <archive> <character.d2s> "
-                 "<inventory|personal-stash> <item-ids> [--tables <directory>]\n"
+                 "<inventory|personal-stash|cube> <item-ids> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-withdraw-shared <archive> <stash.d2i> "
                  "<tab> <item-ids> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-export-withdrawal "

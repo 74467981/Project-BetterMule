@@ -15,6 +15,7 @@ namespace {
 
 constexpr unsigned transferVersion = 105;
 constexpr unsigned inventoryPage = 1;
+constexpr unsigned cubePage = 4;
 constexpr unsigned stashPage = 5;
 constexpr unsigned storedMode = 0;
 constexpr unsigned gridWidth = 10;
@@ -42,7 +43,7 @@ ItemSize readSize(const ItemRecord& item, const GameTables* tables)
 class Grid {
 public:
     Grid(const ItemList& list, unsigned page, unsigned height,
-         bool shared, const GameTables* tables) : height_(height)
+         bool shared, const GameTables* tables, unsigned width = gridWidth) : width_(width), height_(height)
     {
         for (const auto& item : list.items) {
             if (!shared && item.page != page) {
@@ -53,7 +54,7 @@ public:
             }
             const auto size = readSize(item, tables);
             const Cell cell{item.x, item.y};
-            if (cell.x + size.width > gridWidth || cell.y + size.height > height_) {
+            if (cell.x + size.width > width_ || cell.y + size.height > height_) {
                 throw std::runtime_error("Item extends beyond its transfer grid: " + item.code);
             }
             const auto bits = mask(cell.x, size.width);
@@ -70,7 +71,7 @@ public:
     {
         for (unsigned y = 0; y + size.height <= height_; ++y) {
             const auto rows = std::span{rows_}.subspan(y, size.height);
-            for (unsigned x = 0; x + size.width <= gridWidth; ++x) {
+            for (unsigned x = 0; x + size.width <= width_; ++x) {
                 const auto bits = mask(x, size.width);
                 if (std::ranges::none_of(rows, [bits](unsigned row) { return (row & bits) != 0; })) {
                     for (auto& row : rows) {
@@ -87,6 +88,7 @@ private:
     static unsigned mask(unsigned x, unsigned width) { return ((1u << width) - 1) << x; }
 
     std::array<unsigned, stashHeight> rows_{};
+    unsigned width_;
     unsigned height_;
 };
 
@@ -333,8 +335,8 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
     if (records.size() > std::numeric_limits<std::uint16_t>::max() - list.declaredCount) {
         throw std::runtime_error("Destination item count is at the format limit");
     }
-    const auto height = page == inventoryPage ? inventoryHeight : stashHeight;
-    Grid grid(list, page, height, shared, tables);
+    const auto height = page == stashPage ? stashHeight : inventoryHeight;
+    Grid grid(list, page, height, shared, tables, page == cubePage ? 3 : gridWidth);
 
     SaveBuffer edited(destination.begin(), destination.begin() + list.endOffset);
     for (const auto& record : records) {
@@ -366,7 +368,14 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
 {
     const auto list = readCharacterItems(character, transferVersion, tables);
     requireComplete(list, "Character");
-    const auto page = destination == CharacterDestination::inventory ? inventoryPage : stashPage;
+    const auto page = static_cast<unsigned>(destination);
+    if (destination == CharacterDestination::cube &&
+        !std::ranges::any_of(list.items, [](const ItemRecord& item) {
+            return item.code == "box" && item.mode == storedMode &&
+                   (item.page == inventoryPage || item.page == stashPage);
+        })) {
+        throw std::runtime_error("The character must have the Horadric Cube in inventory or personal stash");
+    }
     auto edited = fillFromArchive(character, list, records, page, false, tables);
     updateCharacterHeader(edited);
     return edited;

@@ -5,6 +5,7 @@
 #include "archive.hpp"
 #include "game_tables.hpp"
 #include "save_format.hpp"
+#include "storage_artwork.hpp"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -26,7 +27,9 @@ constexpr int stashTabChoice = 204;
 constexpr int stackCategoryChoice = 206;
 constexpr int depositItems = 207;
 constexpr int stackQuantity = 210;
-constexpr std::array heights{4, 10};
+constexpr int loadArtwork = 212;
+constexpr std::array widths{10, 10, 3};
+constexpr std::array heights{4, 10, 4};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
                                   L"Set", L"Rare", L"Unique", L"Crafted", L"Tempered"};
 constexpr std::array<COLORREF, 10> qualityFill{
@@ -38,6 +41,7 @@ constexpr std::array<COLORREF, 10> qualityFill{
 struct Tile {
     std::wstring name;
     std::wstring code;
+    std::wstring sprite;
     std::wstring details;
     unsigned grid, x, y, width, height, quality;
     std::size_t sourceIndex;
@@ -82,15 +86,16 @@ std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, b
     std::array<std::array<bool, 100>, heights.size()> occupied{};
     for (std::size_t index = 0; index < records.items.size(); ++index) {
         const auto& item = records.items[index];
-        if (item.mode != 0 || (item.page != 1 && item.page != 5) || (shared && item.page != 5)) {
+        if (item.mode != 0 || (item.page != 1 && item.page != 4 && item.page != 5) || (shared && item.page != 5)) {
             if (shared) throw std::runtime_error("Unexpected position in a normal shared tab: " + item.code);
             continue;
         }
-        const unsigned grid = shared || item.page == 1 ? 0u : 1u;
+        const unsigned grid = shared || item.page == 1 ? 0u : item.page == 5 ? 1u : 2u;
         const auto rowCount = static_cast<unsigned>(shared ? 10 : heights[grid]);
+        const auto columnCount = static_cast<unsigned>(widths[grid]);
         const auto layout = tables.item(item.code);
         const auto size = layout ? layout->size : ItemSize{};
-        if (size.width == 0 || size.height == 0 || item.x + size.width > 10 ||
+        if (size.width == 0 || size.height == 0 || item.x + size.width > columnCount ||
             item.y + size.height > rowCount) {
             throw std::runtime_error("Item outside its storage grid: " + item.code);
         }
@@ -115,7 +120,7 @@ std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, b
         }
         const bool depositable = layout && !layout->questItem && layout->kind != ItemKind::gold &&
                                  item.code != "ear" && canPlaceArchiveItem(item);
-        result.push_back({name, wide(item.code), std::move(detail), grid, item.x, item.y,
+        result.push_back({name, wide(item.code), wide(tables.inventoryImage(item.code)), std::move(detail), grid, item.x, item.y,
                           size.width, size.height, quality, index + 1, depositable});
     }
     return result;
@@ -165,7 +170,7 @@ public:
         const auto dpi = GetDpiForWindow(owner);
         const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, windowClass, L"BetterMule · Storage preview",
                                             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                                            CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(940, dpi, 96), MulDiv(680, dpi, 96),
+                                            CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(940, dpi, 96), MulDiv(740, dpi, 96),
                                             nullptr, nullptr, instance, view.get());
         if (!window) throw std::runtime_error("Cannot open the character view");
         view.release()->owned_ = true;
@@ -194,6 +199,9 @@ private:
         tablesLabel_ = control(L"STATIC", L"Game tables folder", SS_LEFT);
         tables_ = control(L"EDIT", initialTables_.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 203, WS_EX_CLIENTEDGE);
         load_ = control(L"BUTTON", L"Load preview", WS_TABSTOP | BS_PUSHBUTTON, loadCharacter);
+        artworkLabel_ = control(L"STATIC", L"Artwork folder", SS_LEFT);
+        artworkPath_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 211, WS_EX_CLIENTEDGE);
+        artworkApply_ = control(L"BUTTON", L"Apply artwork", WS_TABSTOP | BS_PUSHBUTTON, loadArtwork);
         tabLabel_ = control(L"STATIC", L"Shared stash tab", SS_LEFT);
         tabChoice_ = control(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, stashTabChoice);
         stackCategory_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, stackCategoryChoice);
@@ -230,7 +238,7 @@ private:
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_,
-                                 quantityLabel_, quantity_}) {
+                                 quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         if (font_) DeleteObject(font_);
@@ -252,10 +260,14 @@ private:
         place(load_, right - scale(126), scale(16), scale(126), scale(31));
         place(tablesLabel_, left, scale(62), scale(144), scale(26));
         place(tables_, fieldLeft, scale(55), right - fieldLeft, scale(31));
-        const int top = scale(shared_ ? 169 : 128);
+        place(artworkLabel_, left, scale(101), scale(144), scale(26));
+        place(artworkPath_, fieldLeft, scale(94), right - fieldLeft - scale(135), scale(31));
+        place(artworkApply_, right - scale(126), scale(94), scale(126), scale(31));
+        const int top = scale(shared_ ? 208 : 169);
         cell_ = std::max(1, std::min({(right - left - scale(25)) / 20,
                                      (static_cast<int>(area.bottom) - top - scale(22)) / 10, scale(45)}));
-        origins_ = {{{left, top}, {left + 10 * cell_ + scale(25), top}}};
+        const int belowInventory = top + 4 * cell_ + scale(36);
+        origins_ = {{{left, top}, {left + 10 * cell_ + scale(25), top}, {left, belowInventory}}};
         ShowWindow(tabLabel_, shared_ ? SW_SHOW : SW_HIDE);
         ShowWindow(tabChoice_, shared_ ? SW_SHOW : SW_HIDE);
         ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
@@ -268,8 +280,8 @@ private:
             ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
         }
         if (shared_) {
-            place(tabLabel_, left, scale(103), scale(144), scale(26));
-            place(tabChoice_, fieldLeft, scale(96), std::min(right - fieldLeft, scale(294)), scale(260));
+            place(tabLabel_, left, scale(142), scale(144), scale(26));
+            place(tabChoice_, fieldLeft, scale(135), std::min(right - fieldLeft, scale(294)), scale(260));
             const int split = origins_[1].x;
             const int height = static_cast<int>(area.bottom) - top - scale(22);
             place(stackCategory_, left, top - scale(36), std::min(split - left, scale(255)), scale(130));
@@ -291,16 +303,18 @@ private:
             ListView_SetColumnWidth(stacks_, 1, scale(68));
             ListView_SetColumnWidth(stacks_, 2, scale(64));
         } else {
-            const int belowGrid = top + 4 * cell_ + scale(16);
-            const int field = left + scale(133);
-            place(details_, left, belowGrid, 10 * cell_, snapshot_ ? scale(87) :
-                  static_cast<int>(area.bottom) - belowGrid - scale(22));
+            const int side = left + 3 * cell_ + scale(14);
+            const int width = 7 * cell_ - scale(14);
+            const int bottom = static_cast<int>(area.bottom) - scale(18);
+            const int fieldsTop = bottom - scale(158);
+            place(details_, side, belowInventory, width,
+                  (snapshot_ ? fieldsTop - scale(8) : bottom) - belowInventory);
             if (snapshot_) {
-                place(archiveLabel_, left, belowGrid + scale(92), scale(123), scale(25));
-                place(archive_, field, belowGrid + scale(87), 10 * cell_ - scale(133), scale(30));
-                place(outputLabel_, left, belowGrid + scale(128), scale(129), scale(25));
-                place(output_, field, belowGrid + scale(123), 10 * cell_ - scale(133), scale(30));
-                place(deposit_, left, belowGrid + scale(161), scale(180), scale(32));
+                place(archiveLabel_, side, fieldsTop, width, scale(23));
+                place(archive_, side, fieldsTop + scale(23), width, scale(30));
+                place(outputLabel_, side, fieldsTop + scale(59), width, scale(23));
+                place(output_, side, fieldsTop + scale(82), width, scale(30));
+                place(deposit_, side, fieldsTop + scale(124), std::min(width, scale(180)), scale(32));
             }
         }
         InvalidateRect(window_, nullptr, TRUE);
@@ -322,17 +336,23 @@ private:
         const auto oldFont = SelectObject(dc, font_);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-        const std::size_t gridCount = view_ == View::character ? 2 : view_ == View::sharedGrid ? 1 : 0;
+        const std::size_t gridCount = view_ == View::character ? heights.size() : view_ == View::sharedGrid ? 1 : 0;
         for (std::size_t grid = 0; grid < gridCount; ++grid) {
             const auto origin = origins_[grid];
-            RECT label{origin.x, origin.y - scale(27), origin.x + 10 * cell_, origin.y};
-            const auto* name = view_ == View::sharedGrid ? L"Shared stash" : grid == 0 ? L"Inventory" : L"Personal stash";
+            const int columns = widths[grid];
+            const int rows = view_ == View::sharedGrid ? 10 : heights[grid];
+            RECT label{origin.x, origin.y - scale(27), origin.x + std::max(columns * cell_, scale(126)), origin.y};
+            constexpr std::array names{L"Inventory", L"Personal stash", L"Horadric Cube"};
+            const auto* name = view_ == View::sharedGrid ? L"Shared stash" : names[grid];
             DrawTextW(dc, name, -1, &label, DT_LEFT | DT_NOPREFIX);
-            for (int y = 0; y < (view_ == View::sharedGrid ? 10 : heights[grid]); ++y) {
-                for (int x = 0; x < 10; ++x) {
+            const RECT storage{origin.x, origin.y, origin.x + columns * cell_, origin.y + rows * cell_};
+            FillRect(dc, &storage, GetSysColorBrush(COLOR_WINDOW));
+            const auto panel = view_ == View::sharedGrid ? StoragePanel::shared : static_cast<StoragePanel>(grid);
+            if (artwork_.drawBackground(dc, panel, storage)) continue;
+            for (int y = 0; y < rows; ++y) {
+                for (int x = 0; x < columns; ++x) {
                     RECT cell{origin.x + x * cell_, origin.y + y * cell_,
                               origin.x + (x + 1) * cell_, origin.y + (y + 1) * cell_};
-                    FillRect(dc, &cell, GetSysColorBrush(COLOR_WINDOW));
                     FrameRect(dc, &cell, GetSysColorBrush(COLOR_3DSHADOW));
                 }
             }
@@ -341,14 +361,20 @@ private:
             const auto& tile = tiles_[index];
             auto bounds = tileBounds(tile);
             InflateRect(&bounds, -1, -1);
-            const auto brush = CreateSolidBrush(qualityFill[tile.quality]);
-            FillRect(dc, &bounds, brush);
-            DeleteObject(brush);
+            auto imageBounds = bounds;
+            InflateRect(&imageBounds, -2, -2);
+            const bool drewItem = artwork_.drawItem(dc, tile.code, imageBounds);
+            if (!drewItem) {
+                const auto brush = CreateSolidBrush(qualityFill[tile.quality]);
+                FillRect(dc, &bounds, brush);
+                DeleteObject(brush);
+            }
             FrameRect(dc, &bounds, GetSysColorBrush(tile.marked || index == selected_ ? COLOR_HIGHLIGHT : COLOR_3DSHADOW));
             InflateRect(&bounds, -2, -2);
             if (tile.marked) {
                 FrameRect(dc, &bounds, GetSysColorBrush(COLOR_HIGHLIGHT));
             }
+            if (drewItem) continue;
             const auto& text = tile.width > 1 ? tile.name : tile.code;
             SetTextColor(dc, RGB(26, 34, 50));
             DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds,
@@ -361,6 +387,18 @@ private:
     std::size_t selectedSharedTab() const
     {
         return static_cast<std::size_t>(SendMessageW(tabChoice_, CB_GETCURSEL, 0, 0));
+    }
+
+    void cacheTileArtwork()
+    {
+        for (const auto& tile : tiles_) artwork_.cacheItem(tile.code, tile.sprite);
+    }
+
+    void applyArtwork()
+    {
+        artwork_.load(readPath(artworkPath_));
+        cacheTileArtwork();
+        InvalidateRect(window_, nullptr, TRUE);
     }
 
     bool canDeposit() const
@@ -418,6 +456,7 @@ private:
             throw std::runtime_error("Character storage preview supports v99 and v105.");
         }
         tiles_ = makeTiles(readCharacterItems(bytes, version, &gameTables), gameTables);
+        cacheTileArtwork();
         snapshot_.reset();
         if (version == 105) {
             snapshot_.emplace(CharacterSnapshot{file, tables, std::move(bytes), std::move(gameTables)});
@@ -460,6 +499,7 @@ private:
         requireComplete(records);
         if (tab.type == 0) {
             tiles_ = makeTiles(records, shared_->tables, true);
+            cacheTileArtwork();
             view_ = View::sharedGrid;
             showTileCount();
         } else {
@@ -628,7 +668,7 @@ private:
         case WM_CREATE: create(); return 0;
         case WM_SIZE: layout(); return 0;
         case WM_GETMINMAXINFO:
-            reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {scale(740), scale(560)};
+            reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {scale(740), scale(650)};
             return 0;
         case WM_DPICHANGED: {
             updateFont();
@@ -640,6 +680,7 @@ private:
         }
         case WM_COMMAND:
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
+            if (LOWORD(wParam) == loadArtwork) { applyArtwork(); return 0; }
             if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
             if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             if (LOWORD(wParam) == stackCategoryChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::stacks) {
@@ -685,7 +726,7 @@ private:
 
     HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
-         output_{}, deposit_{}, quantityLabel_{}, quantity_{};
+         output_{}, deposit_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{};
     HFONT font_{};
     HWND archiveWindow_{};
     const fs::path initialTables_;
@@ -700,6 +741,7 @@ private:
     std::optional<PendingDeposit> pending_;
     std::vector<ItemRecord> stackRecords_;
     View view_ = View::character;
+    StorageArtwork artwork_;
 };
 
 } // namespace

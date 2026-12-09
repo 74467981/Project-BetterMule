@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added the Horadric Cube preview and v105 archive transfers in both directions. The app checks cube ownership and available cells before writing a withdrawal.
+- Added local PNG artwork for inventory, cube, personal and shared stash grids and base item sprites. Artwork stays outside the application bundle.
+
 - Added partial and full rune and gem stack deposits from writable v105 advanced tabs. The desktop preview and CLI archive each unit separately and preserve other entries and tabs.
 
 - Added batch deposits from writable normal v105 shared stash tabs through the Storage preview and CLI. Exported copies keep the original filename and preserve the other tabs byte for byte.
