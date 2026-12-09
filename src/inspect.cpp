@@ -231,7 +231,8 @@ std::vector<std::size_t> parseIndexes(std::string_view selection)
 }
 
 int archiveDeposit(const fs::path& archive, const fs::path& save, const fs::path& selection,
-                   const fs::path& tableDirectory = {}, const fs::path& tab = {})
+                   const fs::path& tableDirectory = {}, const std::optional<fs::path>& tab = std::nullopt,
+                   const std::optional<fs::path>& quantity = std::nullopt)
 {
     try {
         std::optional<bettermule::GameTables> data;
@@ -239,12 +240,19 @@ int archiveDeposit(const fs::path& archive, const fs::path& save, const fs::path
             data.emplace(bettermule::GameTables::fromDirectory(tableDirectory));
         }
         const auto bytes = readSave(save);
-        auto indices = parseIndexes(selection.string());
         const auto* tables = data ? &*data : nullptr;
-        const auto result = tab.empty()
-            ? bettermule::depositCharacterItems(archive, bytes, save.filename(), std::move(indices), tables)
-            : bettermule::depositSharedItems(archive, bytes, save.filename(), parseNumber(tab.string()),
-                                             std::move(indices), tables);
+        bettermule::ArchiveBatch result{};
+        if (quantity) {
+            if (!data) throw std::runtime_error("Stack deposits require the matching game tables");
+            result = bettermule::depositSharedStack(archive, bytes, save.filename(), parseNumber(tab->string()),
+                                                    parseNumber(selection.string()), parseNumber(quantity->string()), *data);
+        } else if (!tab) {
+            result = bettermule::depositCharacterItems(archive, bytes, save.filename(),
+                                                       parseIndexes(selection.string()), tables);
+        } else {
+            result = bettermule::depositSharedItems(archive, bytes, save.filename(), parseNumber(tab->string()),
+                                                    parseIndexes(selection.string()), tables);
+        }
         std::cout << "batch=" << result.batch << " deposited=" << result.count
                   << " already_stored=" << std::boolalpha << result.repeated << '\n';
         return 0;
@@ -426,6 +434,9 @@ int main(int argc, char* argv[])
             return archiveDeposit(argv[2], argv[3], argv[5], argv[7], argv[4]);
         }
     }
+    if (argc == 9 && operation == "--archive-deposit-stack" && fs::path{argv[7]} == "--tables") {
+        return archiveDeposit(argv[2], argv[3], argv[5], argv[8], argv[4], argv[6]);
+    }
     if (argc == 7 && operation == "--archive-import-gomule" && fs::path{argv[5]} == "--tables") {
         return archiveImportGoMule(argv[2], argv[3], argv[4], argv[6]);
     }
@@ -464,6 +475,8 @@ int main(int argc, char* argv[])
                  "<item-indexes> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-deposit-shared <archive> <stash.d2i> "
                  "<tab> <item-indexes> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-deposit-stack <archive> <stash.d2i> "
+                 "<tab> <item-index> <quantity> --tables <directory>\n"
                  "       bettermule-inspect --archive-import-gomule <archive> <stash.d2x|directory> "
                  "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
                  "       bettermule-inspect --archive-set-rules <archive> <rules.txt> --tables <directory>\n"

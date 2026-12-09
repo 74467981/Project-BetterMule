@@ -80,6 +80,9 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
 ArchiveBatch depositSharedItems(const std::filesystem::path& archive, SaveBytes stash,
                                  const std::filesystem::path& filename, std::size_t tab,
                                  std::vector<std::size_t> indices, const GameTables* tables);
+ArchiveBatch depositSharedStack(const std::filesystem::path& archive, SaveBytes stash,
+                                 const std::filesystem::path& filename, std::size_t tab,
+                                 std::size_t item, std::size_t quantity, const GameTables& tables);
 ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
                               const std::filesystem::path& source, CharacterProfile profile,
                               const GameTables& tables);

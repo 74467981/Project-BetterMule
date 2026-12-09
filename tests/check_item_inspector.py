@@ -882,6 +882,60 @@ def check_shared_archive_deposit(executable, root):
     assert second.returncode == 0 and "batch=2 deposited=1" in second.stdout, second
 
 
+def check_stacked_archive_deposit(executable, root):
+    database = root / "stacked-deposit.sqlite3"
+    stash = root / "ModernSharedStashSoftCoreV2.d2i"
+    tables = root / "tables"
+    rune = compact_rune(105, mode=4, x=11, y=0, stack=7)
+    gem = compact_gem(105, stack=4)
+    normal = stash_tab(0, 105, item_list())
+    readonly = stash_tab(1, 105, item_list(gem), withdraw_only=True)
+    original = normal + stash_tab(1, 105, item_list(rune, gem)) + readonly
+    stash.write_bytes(original)
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    def deposit(path, tab, item, quantity):
+        return run("--archive-deposit-stack", database, path, tab, item, quantity, "--tables", tables)
+
+    for tab, item, quantity in [("1", "1", "1"), ("3", "1", "1"), ("2", "3", "1"),
+                                ("2", "1", "0"), ("2", "2", "5")]:
+        assert deposit(stash, tab, item, quantity).returncode == 1
+    assert not database.exists()
+
+    partial = deposit(stash, "2", "1", "3")
+    assert partial.returncode == 0 and "batch=1 deposited=3" in partial.stdout, partial
+    repeat = deposit(stash, "2", "1", "3")
+    assert repeat.returncode == 0 and "already_stored=true" in repeat.stdout, repeat
+    assert deposit(stash, "2", "1", "4").returncode == 1
+    output = root / "stack-partial"
+    exported = run("--archive-export", database, "1", output)
+    assert exported.returncode == 0, exported.stderr
+    copy = output / "saves" / stash.name
+    remainder = compact_rune(105, mode=4, x=11, y=0, stack=4)
+    assert copy.read_bytes() == normal + stash_tab(1, 105, item_list(remainder, gem)) + readonly
+
+    full = deposit(copy, "2", "2", "4")
+    assert full.returncode == 0 and "batch=2 deposited=4" in full.stdout, full
+    second_output = root / "stack-full"
+    exported = run("--archive-export", database, "2", second_output)
+    assert exported.returncode == 0, exported.stderr
+    assert (second_output / "saves" / stash.name).read_bytes() == (
+        normal + stash_tab(1, 105, item_list(remainder)) + readonly
+    )
+    with closing(sqlite3.connect(database)) as db:
+        records = db.execute("SELECT record FROM items ORDER BY id").fetchall()
+        assert records == [(compact_rune(105, x=0, y=0, stack=None),)] * 3 + [
+            (compact_gem(105, x=0, y=0, stack=None),)
+        ] * 4
+    receiver = root / "StackReceiver.d2s"
+    receiver.write_bytes(character(105, ()))
+    withdrawn = run("--archive-withdraw", database, receiver, "inventory", "1,2,4,5", "--tables", tables)
+    assert withdrawn.returncode == 0 and "withdrawn=4" in withdrawn.stdout, withdrawn
+    assert stash.read_bytes() == original
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -923,6 +977,7 @@ def main():
         check_equipment_transfer(executable, root)
         check_archive(executable, root)
         check_shared_archive_deposit(executable, root)
+        check_stacked_archive_deposit(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)

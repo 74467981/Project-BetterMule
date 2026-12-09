@@ -179,16 +179,38 @@ SaveBuffer replaceStashContents(SaveBytes stash, StashTab tab, SaveBytes body)
     return result;
 }
 
+bool writableStackTab(const StashTab& tab)
+{
+    return tab.format == 2 && tab.version == transferVersion && tab.type == 1 && !tab.withdrawOnly;
+}
+
+SaveBuffer unpackStackUnit(SaveBytes body, const ItemRecord& item)
+{
+    const auto source = body.subspan(item.offset, item.size);
+    // Compact v105 records end with an optional 8-bit stack count and byte padding.
+    SaveBuffer moved(source.begin(), source.end() - 1);
+    writeBits(moved, item.stackFlagBit, 8 - static_cast<unsigned>(item.stackFlagBit % 8), 0);
+    clearEquipmentPosition(moved);
+    return moved;
+}
+
+SaveBuffer reduceStack(SaveBytes body, const ItemList& list, const ItemRecord& item, unsigned quantity)
+{
+    SaveBuffer newBody(body.begin(), body.end());
+    if (*item.stackSize == quantity) {
+        removeItem(newBody, list, item);
+    } else {
+        writeBits(std::span{newBody}.subspan(item.offset, item.size), item.stackFlagBit + 1, 8,
+                  *item.stackSize - quantity);
+    }
+    return newBody;
+}
+
 TransferResult takeStackItem(SaveBytes character, SaveBytes stash, const StashTab& tab,
                              const ItemList& characterItems, const ItemList& stashItems,
                              const ItemRecord& item, unsigned page, const GameTables* tables)
 {
-    const auto isType = [&](const char* type) {
-        const auto* codes = tables ? tables->codesForType(type) : nullptr;
-        return codes && std::ranges::find(*codes, item.code) != codes->end();
-    };
-    if (!item.compact || item.stackSize.value_or(0) == 0 || item.page != stashPage ||
-        (item.mode != storedMode && item.mode != 4) || (!isType("rune") && !isType("gem"))) {
+    if (!canExtractSharedStack(item, tables)) {
         throw std::runtime_error("Select a stacked rune or gem and supply the matching game tables");
     }
     Grid destination(characterItems, page, page == inventoryPage ? inventoryHeight : stashHeight, false, tables);
@@ -198,23 +220,14 @@ TransferResult takeStackItem(SaveBytes character, SaveBytes stash, const StashTa
     }
 
     const auto body = stashTabContents(stash, tab);
-    const auto source = body.subspan(item.offset, item.size);
-    // Compact v105 records end with an optional 8-bit stack count and byte padding.
-    SaveBuffer moved(source.begin(), source.end() - 1);
-    writeBits(moved, item.stackFlagBit, 8 - static_cast<unsigned>(item.stackFlagBit % 8), 0);
-    clearEquipmentPosition(moved);
+    auto moved = unpackStackUnit(body, item);
     placeItem(moved, page, *cell);
     SaveBuffer newCharacter(character.begin(), character.end());
     appendItem(newCharacter, characterItems, moved);
     updateCharacterHeader(newCharacter);
 
-    SaveBuffer newBody(body.begin(), body.end());
-    if (*item.stackSize == 1) {
-        removeItem(newBody, stashItems, item);
-    } else {
-        writeBits(std::span{newBody}.subspan(item.offset, item.size), item.stackFlagBit + 1, 8, *item.stackSize - 1);
-    }
-    return {std::move(newCharacter), replaceStashContents(stash, tab, newBody), item.code};
+    return {std::move(newCharacter), replaceStashContents(stash, tab, reduceStack(body, stashItems, item, 1)),
+            item.code};
 }
 
 } // namespace
@@ -255,8 +268,7 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
     }
     const auto tab = selectedStashTab(stash, tabNumber);
     const bool toStash = direction == TransferDirection::toStash;
-    const bool takeStack = !toStash && version == 105 && tab.version == version && tab.format == 2 &&
-                           tab.type == 1 && !tab.withdrawOnly;
+    const bool takeStack = !toStash && version == transferVersion && writableStackTab(tab);
     if (!takeStack) requireWritableNormalTab(tab, version);
 
     const auto tabBody = stashTabContents(stash, tab);
@@ -397,6 +409,40 @@ SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNu
     writeLittleEndian(std::span{edited}.subspan(list.countOffset, 2),
                      list.declaredCount - static_cast<unsigned>(indices.size()));
     return {body, std::move(list), replaceStashContents(stash, tab, edited)};
+}
+
+bool canExtractSharedStack(const ItemRecord& item, const GameTables* tables)
+{
+    const auto isType = [&](const char* type) {
+        const auto* codes = tables ? tables->codesForType(type) : nullptr;
+        return codes && std::ranges::find(*codes, item.code) != codes->end();
+    };
+    return item.compact && item.stackSize.value_or(0) > 0 && item.page == stashPage &&
+           (item.mode == storedMode || item.mode == 4) && (isType("rune") || isType("gem"));
+}
+
+SharedStackExtraction extractSharedStack(SaveBytes stash, std::size_t tabNumber, std::size_t itemNumber,
+                                         std::size_t quantity, const GameTables* tables)
+{
+    const auto tab = selectedStashTab(stash, tabNumber);
+    if (!writableStackTab(tab)) throw std::runtime_error("Select a writable v105 stacked items tab");
+    const auto body = stashTabContents(stash, tab);
+    const auto list = readStashItems(body, transferVersion, tables);
+    requireComplete(list, "Shared stash tab");
+    if (itemNumber == 0 || itemNumber > list.items.size()) {
+        throw std::runtime_error("Shared stack item number is out of range");
+    }
+    const auto& item = list.items[itemNumber - 1];
+    if (!canExtractSharedStack(item, tables)) {
+        throw std::runtime_error("Select a stacked rune or gem and supply the matching game tables");
+    }
+    if (quantity == 0 || quantity > *item.stackSize) {
+        throw std::runtime_error("Quantity must be between 1 and the selected stack count");
+    }
+    auto unit = unpackStackUnit(body, item);
+    placeItem(unit, stashPage, {0, 0});
+    return {std::move(unit), replaceStashContents(stash, tab,
+        reduceStack(body, list, item, static_cast<unsigned>(quantity)))};
 }
 
 } // namespace bettermule

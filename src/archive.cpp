@@ -398,6 +398,25 @@ ArchiveBatch depositSharedItems(const std::filesystem::path& archive, SaveBytes 
                            profile, extracted.items, indices);
 }
 
+ArchiveBatch depositSharedStack(const std::filesystem::path& archive, SaveBytes stash,
+                                 const std::filesystem::path& filename, std::size_t tab,
+                                 std::size_t item, std::size_t quantity, const GameTables& tables)
+{
+    const auto name = checkedFilename(filename, false);
+    const auto profile = sharedStashProfile(name);
+    const auto extracted = extractSharedStack(stash, tab, item, quantity, &tables);
+    const auto unit = readArchivedItem(extracted.unit, &tables);
+    checkItem(unit, &tables);
+    ItemList units;
+    units.items.assign(quantity, unit);
+    std::vector<std::size_t> indices(quantity);
+    std::iota(indices.begin(), indices.end(), std::size_t{1});
+    const auto selection = "stack:" + std::to_string(tab) + ':' + std::to_string(item) + ':' +
+                           std::to_string(quantity);
+    return depositSnapshot(archive, name, stash, extracted.unit, extracted.edited, selection,
+                           profile, units, indices);
+}
+
 ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
                               const std::filesystem::path& source, CharacterProfile profile,
                               const GameTables& tables)

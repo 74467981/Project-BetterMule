@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added partial and full rune and gem stack deposits from writable v105 advanced tabs. The desktop preview and CLI archive each unit separately and preserve other entries and tabs.
+
 - Added batch deposits from writable normal v105 shared stash tabs through the Storage preview and CLI. Exported copies keep the original filename and preserve the other tabs byte for byte.
 
 - Added withdrawal history to the Windows app. It lists recorded destinations and item counts and can export any recorded copy into a new folder, including after a restart or an earlier export failure.

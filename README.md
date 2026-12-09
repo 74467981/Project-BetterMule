@@ -77,6 +77,8 @@ Colored tiles occupy their actual footprint. Select a tile to see the base item,
 
 On a v105 character or a writable normal v105 shared stash tab, click eligible items to toggle their selection. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
+On a writable v105 stacked items tab, select a rune or gem stack, enter a **Quantity**, and click **Deposit from stack**. Each unit becomes an individual archive item. The edited copy keeps any remaining units and removes the entry if you deposit the entire stack.
+
 ## Experimental transfer
 
 Use offline test copies and keep the shared stash's original filename. Use `--items` to find the one-based tab and source item indexes. BetterMule chooses the first space that fits the entire item. The input pair stays intact and both new saves appear under `<new-directory>/saves`.
@@ -106,6 +108,12 @@ For a shared stash deposit, pass the one-based tab number and item indexes. Expo
 
 ```powershell
 .\build\bettermule-inspect.exe --archive-deposit-shared 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 3 '1,4' --tables 'C:\path\to\excel'
+```
+
+For a stacked rune or gem, pass the one-based tab and item numbers followed by a quantity.
+
+```powershell
+.\build\bettermule-inspect.exe --archive-deposit-stack 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 6 2 5 --tables 'C:\path\to\excel'
 ```
 
 Use the item IDs from `--archive-list` for withdrawals. The destination can be `inventory`, `personal-stash`, or a one-based normal shared stash tab. Keep the shared stash's original filename so BetterMule can identify its era and hardcore mode. The items must match the destination's era and mode, and the full batch must fit before any items are marked withdrawn.

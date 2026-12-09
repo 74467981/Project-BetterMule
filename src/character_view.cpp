@@ -25,6 +25,7 @@ constexpr int loadCharacter = 201;
 constexpr int stashTabChoice = 204;
 constexpr int stackCategoryChoice = 206;
 constexpr int depositItems = 207;
+constexpr int stackQuantity = 210;
 constexpr std::array heights{4, 10};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
                                   L"Set", L"Rare", L"Unique", L"Crafted", L"Tempered"};
@@ -200,7 +201,8 @@ private:
             SendMessageW(stackCategory_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         }
         SendMessageW(stackCategory_, CB_SETCURSEL, 0, 0);
-        stacks_ = control(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER, 205, WS_EX_CLIENTEDGE);
+        stacks_ = control(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                          LVS_NOSORTHEADER, 205, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(stacks_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         const std::array columns{L"Item", L"Code", L"Count"};
         for (std::size_t index = 0; index < columns.size(); ++index) {
@@ -215,6 +217,9 @@ private:
         outputLabel_ = control(L"STATIC", L"New export folder", SS_LEFT);
         output_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 209, WS_EX_CLIENTEDGE);
         deposit_ = control(L"BUTTON", L"Deposit selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, depositItems);
+        quantityLabel_ = control(L"STATIC", L"Quantity", SS_LEFT);
+        quantity_ = control(L"EDIT", L"1", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, stackQuantity, WS_EX_CLIENTEDGE);
+        SendMessageW(quantity_, EM_SETLIMITTEXT, 3, 0);
         DragAcceptFiles(window_, TRUE);
         updateFont();
     }
@@ -224,7 +229,8 @@ private:
         const auto font = CreateFontW(-scale(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
-                                 stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
+                                 stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_,
+                                 quantityLabel_, quantity_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         if (font_) DeleteObject(font_);
@@ -255,6 +261,9 @@ private:
         ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         ShowWindow(stackCategory_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         const bool depositing = canDeposit();
+        const bool stackDeposit = depositing && view_ == View::stacks;
+        ShowWindow(quantityLabel_, stackDeposit ? SW_SHOW : SW_HIDE);
+        ShowWindow(quantity_, stackDeposit ? SW_SHOW : SW_HIDE);
         for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
             ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
         }
@@ -265,9 +274,12 @@ private:
             const int height = static_cast<int>(area.bottom) - top - scale(22);
             place(stackCategory_, left, top - scale(36), std::min(split - left, scale(255)), scale(130));
             place(details_, view_ == View::note ? left : split, top,
-                  view_ == View::note ? right - left : right - split, depositing ? height - scale(166) : height);
+                  view_ == View::note ? right - left : right - split,
+                  height - scale(stackDeposit ? 210 : depositing ? 166 : 0));
             if (depositing) {
                 const int fieldsTop = top + height - scale(158);
+                place(quantityLabel_, split, fieldsTop - scale(40), scale(88), scale(24));
+                place(quantity_, split + scale(90), fieldsTop - scale(44), scale(70), scale(30));
                 place(archiveLabel_, split, fieldsTop, right - split, scale(23));
                 place(archive_, split, fieldsTop + scale(23), right - split, scale(30));
                 place(outputLabel_, split, fieldsTop + scale(59), right - split, scale(23));
@@ -354,14 +366,14 @@ private:
     bool canDeposit() const
     {
         if (snapshot_) return true;
-        if (!shared_ || view_ != View::sharedGrid) return false;
+        if (!shared_ || (view_ != View::sharedGrid && view_ != View::stacks)) return false;
         const auto index = selectedSharedTab();
         if (index >= shared_->tabs.size()) return false;
         const auto& tab = shared_->tabs[index];
-        return tab.format == 2 && tab.version == 105 && tab.type == 0 && !tab.withdrawOnly;
+        return tab.format == 2 && tab.version == 105 && !tab.withdrawOnly;
     }
 
-    void load(std::size_t preferredTab = 0)
+    void load(std::size_t preferredTab = 0, LRESULT preferredStackCategory = 0)
     {
         if (pending_) throw std::runtime_error("Export the pending archive batch before opening another save.");
         const auto file = readPath(file_);
@@ -380,7 +392,7 @@ private:
             auto tabs = readStashTabs(bytes);
             shared_ = SharedPreview{file, tables, std::move(bytes), std::move(tabs), std::move(gameTables)};
             snapshot_.reset();
-            SendMessageW(stackCategory_, CB_SETCURSEL, 0, 0);
+            SendMessageW(stackCategory_, CB_SETCURSEL, preferredStackCategory, 0);
             SendMessageW(tabChoice_, CB_RESETCONTENT, 0, 0);
             for (std::size_t index = 0; index < shared_->tabs.size(); ++index) {
                 const auto& tab = shared_->tabs[index];
@@ -466,7 +478,8 @@ private:
         const auto selection = SendMessageW(stackCategory_, CB_GETCURSEL, 0, 0);
         const auto* runes = shared_->tables.codesForType("rune");
         const auto* gems = shared_->tables.codesForType("gem");
-        for (const auto& record : stackRecords_) {
+        for (std::size_t sourceIndex = 0; sourceIndex < stackRecords_.size(); ++sourceIndex) {
+            const auto& record = stackRecords_[sourceIndex];
             const bool rune = runes && std::ranges::find(*runes, record.code) != runes->end();
             const bool gem = gems && std::ranges::find(*gems, record.code) != gems->end();
             if ((selection == 1 && !rune) || (selection == 2 && !gem) || (selection == 3 && (rune || gem))) continue;
@@ -477,18 +490,46 @@ private:
             total += value;
             ++entries;
             LVITEMW row{};
-            row.mask = LVIF_TEXT;
+            row.mask = LVIF_TEXT | LVIF_PARAM;
             row.iItem = ListView_GetItemCount(stacks_);
             row.pszText = name.data();
+            row.lParam = static_cast<LPARAM>(sourceIndex);
             const int index = ListView_InsertItem(stacks_, &row);
             if (index >= 0) {
                 ListView_SetItemText(stacks_, index, 1, code.data());
                 ListView_SetItemText(stacks_, index, 2, count.data());
             }
         }
-        const auto summary = std::to_wstring(entries) + L" stored entries\r\n" +
-                             std::to_wstring(total) + L" items across these entries";
+        const auto summary = std::to_wstring(entries) + (entries == 1 ? L" stored entry\r\n" : L" stored entries\r\n") +
+            std::to_wstring(total) + (total == 1 ? L" item in total" : L" items in total") +
+            (canDeposit() && entries > 0 ? L"\r\nSelect a rune or gem stack to deposit." : L"");
         SetWindowTextW(details_, summary.c_str());
+        SetWindowTextW(quantity_, L"1");
+        updateDepositControls();
+    }
+
+    std::optional<std::size_t> selectedStack() const
+    {
+        if (view_ != View::stacks || !canDeposit()) return std::nullopt;
+        LVITEMW row{};
+        row.mask = LVIF_PARAM;
+        row.iItem = ListView_GetNextItem(stacks_, -1, LVNI_SELECTED);
+        if (row.iItem < 0 || !ListView_GetItem(stacks_, &row)) return std::nullopt;
+        const auto index = static_cast<std::size_t>(row.lParam);
+        if (index >= stackRecords_.size() || !canExtractSharedStack(stackRecords_[index], &shared_->tables)) {
+            return std::nullopt;
+        }
+        return index;
+    }
+
+    unsigned readStackQuantity() const
+    {
+        const auto text = readText(quantity_);
+        if (text.empty() || text.size() > 3 ||
+            !std::ranges::all_of(text, [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
+            throw std::runtime_error("Enter a whole number for the quantity.");
+        }
+        return static_cast<unsigned>(std::stoul(text));
     }
 
     void select(POINT point)
@@ -510,16 +551,22 @@ private:
     void updateDepositControls()
     {
         const auto marked = std::ranges::count_if(tiles_, &Tile::marked);
-        const auto button = pending_ ? L"Retry export" : marked == 0 ? L"Deposit selected" :
+        const auto stack = selectedStack();
+        const auto button = pending_ ? L"Retry export" : view_ == View::stacks ? L"Deposit from stack" :
+            marked == 0 ? L"Deposit selected" :
                         L"Deposit " + std::to_wstring(marked) + (marked == 1 ? L" item" : L" items");
         SetWindowTextW(deposit_, button.c_str());
-        EnableWindow(deposit_, pending_ || marked > 0);
-        for (const auto widget : {file_, tables_, load_, archive_, tabChoice_}) EnableWindow(widget, !pending_);
+        EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
+        EnableWindow(quantity_, !pending_ && stack.has_value());
+        for (const auto widget : {file_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_}) {
+            EnableWindow(widget, !pending_);
+        }
     }
 
     void deposit()
     {
         const auto tab = shared_ ? selectedSharedTab() : 0;
+        const auto category = SendMessageW(stackCategory_, CB_GETCURSEL, 0, 0);
         const auto output = readPath(output_);
         if (output.empty() || fs::exists(output) || !fs::is_directory(fs::absolute(output).parent_path())) {
             throw std::runtime_error("Choose a new export folder inside an existing directory.");
@@ -539,8 +586,12 @@ private:
             for (const auto& tile : tiles_) {
                 if (tile.marked) indices.push_back(tile.sourceIndex);
             }
-            if (indices.empty()) return;
-            const auto batch = shared_
+            const auto stack = selectedStack();
+            if (indices.empty() && !stack) return;
+            const auto batch = stack
+                ? depositSharedStack(archive, bytes, source.filename(), tab + 1, *stack + 1,
+                                     readStackQuantity(), shared_->tables)
+                : shared_
                 ? depositSharedItems(archive, bytes, source.filename(), tab + 1, std::move(indices), &shared_->tables)
                 : depositCharacterItems(archive, bytes, source.filename(), std::move(indices), &snapshot_->tables);
             pending_ = PendingDeposit{archive, batch.batch, batch.count};
@@ -564,9 +615,9 @@ private:
         updateDepositControls();
         SetWindowTextW(file_, newSave.c_str());
         SetWindowTextW(output_, L"");
-        load(tab);
+        load(tab, category);
         const auto message = std::to_wstring(saved.count) + L" saved to archive batch " + std::to_wstring(saved.batch) +
-                             L".\r\nThe grid shows the exported copy.";
+                             L".\r\nPreviewing the exported copy.";
         SetWindowTextW(details_, message.c_str());
         SendMessageW(archiveWindow_, archiveChanged, 0, reinterpret_cast<LPARAM>(&saved.archive));
     }
@@ -609,6 +660,21 @@ private:
             if (!readPath(tables_).empty()) load();
             return 0;
         }
+        case WM_NOTIFY: {
+            const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
+            if (change->hdr.hwndFrom == stacks_ && change->hdr.code == LVN_ITEMCHANGED &&
+                ((change->uNewState ^ change->uOldState) & LVIS_SELECTED) != 0 && !pending_) {
+                if (const auto stack = selectedStack()) {
+                    SetWindowTextW(quantity_, L"1");
+                    const auto& item = stackRecords_[*stack];
+                    const auto details = wide(shared_->tables.itemName(item.code)) + L" (" + wide(item.code) +
+                                         L")\r\nAvailable to deposit  " + std::to_wstring(*item.stackSize);
+                    SetWindowTextW(details_, details.c_str());
+                }
+                updateDepositControls();
+            }
+            return 0;
+        }
         case WM_LBUTTONDOWN:
             select({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
             return 0;
@@ -619,7 +685,7 @@ private:
 
     HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
-         output_{}, deposit_{};
+         output_{}, deposit_{}, quantityLabel_{}, quantity_{};
     HFONT font_{};
     HWND archiveWindow_{};
     const fs::path initialTables_;
