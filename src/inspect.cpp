@@ -230,17 +230,21 @@ std::vector<std::size_t> parseIndexes(std::string_view selection)
     return indexes;
 }
 
-int archiveDeposit(const fs::path& archive, const fs::path& character, const fs::path& selection,
-                   const fs::path& tableDirectory = {})
+int archiveDeposit(const fs::path& archive, const fs::path& save, const fs::path& selection,
+                   const fs::path& tableDirectory = {}, const fs::path& tab = {})
 {
     try {
         std::optional<bettermule::GameTables> data;
         if (!tableDirectory.empty()) {
             data.emplace(bettermule::GameTables::fromDirectory(tableDirectory));
         }
-        const auto result = bettermule::depositCharacterItems(
-            archive, readSave(character), character.filename(), parseIndexes(selection.string()),
-            data ? &*data : nullptr);
+        const auto bytes = readSave(save);
+        auto indices = parseIndexes(selection.string());
+        const auto* tables = data ? &*data : nullptr;
+        const auto result = tab.empty()
+            ? bettermule::depositCharacterItems(archive, bytes, save.filename(), std::move(indices), tables)
+            : bettermule::depositSharedItems(archive, bytes, save.filename(), parseNumber(tab.string()),
+                                             std::move(indices), tables);
         std::cout << "batch=" << result.batch << " deposited=" << result.count
                   << " already_stored=" << std::boolalpha << result.repeated << '\n';
         return 0;
@@ -416,6 +420,12 @@ int main(int argc, char* argv[])
     if (argc == 7 && operation == "--archive-deposit" && fs::path{argv[5]} == "--tables") {
         return archiveDeposit(argv[2], argv[3], argv[4], argv[6]);
     }
+    if (operation == "--archive-deposit-shared") {
+        if (argc == 6) return archiveDeposit(argv[2], argv[3], argv[5], {}, argv[4]);
+        if (argc == 8 && fs::path{argv[6]} == "--tables") {
+            return archiveDeposit(argv[2], argv[3], argv[5], argv[7], argv[4]);
+        }
+    }
     if (argc == 7 && operation == "--archive-import-gomule" && fs::path{argv[5]} == "--tables") {
         return archiveImportGoMule(argv[2], argv[3], argv[4], argv[6]);
     }
@@ -452,6 +462,8 @@ int main(int argc, char* argv[])
                  "<character.d2s> <stash.d2i> <tab> <item> <new-directory> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-deposit <archive> <character.d2s> "
                  "<item-indexes> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-deposit-shared <archive> <stash.d2i> "
+                 "<tab> <item-indexes> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-import-gomule <archive> <stash.d2x|directory> "
                  "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
                  "       bettermule-inspect --archive-set-rules <archive> <rules.txt> --tables <directory>\n"

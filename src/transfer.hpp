@@ -15,6 +15,12 @@ struct TransferResult {
     std::string itemCode;
 };
 
+struct SharedStashExtraction {
+    SaveBytes originalTab;
+    ItemList items;
+    SaveBuffer edited;
+};
+
 std::string_view expectedStashName(SaveBytes character);
 CharacterProfile sharedStashProfile(std::string_view filename);
 TransferResult transferItem(SaveBytes character, SaveBytes stash,
@@ -24,5 +30,7 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
                                CharacterDestination destination, const GameTables* tables);
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
                                             std::size_t tabNumber, const GameTables* tables);
+SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNumber,
+                                               std::span<const std::size_t> indices, const GameTables* tables);
 
 } // namespace bettermule

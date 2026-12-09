@@ -10,7 +10,7 @@ The experimental transfer command moves a single supported item between a v99 or
 
 The equipment check moved a 1×4 runeword staff with two socketed runes between the personal and shared stashes in a mixed save with 56 top-level items. Both directions matched D2SSharp byte for byte. D2R build 3.0.91735 opened each exported pair and showed the same runeword, properties, and runes after the return.
 
-The internal SQLite archive accepts batches from character save copies and can withdraw batches to a character's inventory, personal stash, or a normal shared stash tab. It stores complete item records and edited save snapshots. A withdrawal of two socketed items into a v105 shared stash matched D2SSharp byte for byte. D2R build 3.0.91735 displayed both items on the selected shared page in an isolated offline session.
+The internal SQLite archive accepts batches from character saves and writable normal shared stash tabs, and can withdraw batches to a character's inventory, personal stash, or a normal shared stash tab. It stores complete item records and edited save snapshots. A withdrawal of two socketed items into a v105 shared stash matched D2SSharp byte for byte. D2R build 3.0.91735 displayed both items on the selected shared page in an isolated offline session.
 
 Archive sorting uses virtual categories. One rule can collect runes, gems, or an entire family of equipment across the whole archive. Rule updates apply to the existing collection and future imports and deposits.
 
@@ -73,9 +73,9 @@ Open **Withdrawal history** to recover a save copy at any time. The list shows t
 
 Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory and personal stash. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
 
-Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. The preview opens both formats read-only. Item sprites are planned.
+Colored tiles occupy their actual footprint. Select a tile to see the base item, quality, item level, dimensions, and socket contents. Item sprites are planned.
 
-On a v105 character, click eligible inventory and personal stash items to toggle their selection. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule puts the selected items into the archive in one batch, applies the archive's rules, and opens the edited save copy from the new folder. The original save stays intact. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
+On a v105 character or a writable normal v105 shared stash tab, click eligible items to toggle their selection. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
 ## Experimental transfer
 
@@ -100,6 +100,12 @@ Select one-based indexes from `--items` and pass them as a comma-separated list.
 .\build\bettermule-inspect.exe --archive-deposit 'test\BetterMule.sqlite3' 'test\Hero.d2s' '1,4' --tables 'C:\path\to\excel'
 .\build\bettermule-inspect.exe --archive-list 'test\BetterMule.sqlite3'
 .\build\bettermule-inspect.exe --archive-export 'test\BetterMule.sqlite3' 1 'test\after-deposit'
+```
+
+For a shared stash deposit, pass the one-based tab number and item indexes. Export the reported batch with the same `--archive-export` command.
+
+```powershell
+.\build\bettermule-inspect.exe --archive-deposit-shared 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 3 '1,4' --tables 'C:\path\to\excel'
 ```
 
 Use the item IDs from `--archive-list` for withdrawals. The destination can be `inventory`, `personal-stash`, or a one-based normal shared stash tab. Keep the shared stash's original filename so BetterMule can identify its era and hardcore mode. The items must match the destination's era and mode, and the full batch must fit before any items are marked withdrawn.

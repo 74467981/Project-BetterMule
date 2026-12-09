@@ -837,6 +837,51 @@ def check_archive_sorting(executable, root):
     assert hero.read_bytes() == hero_save and stash.read_bytes() == stash_contents
 
 
+def check_shared_archive_deposit(executable, root):
+    database = root / "shared-deposit.sqlite3"
+    stash = root / "ModernSharedStashHardCoreV2.d2i"
+    tables = root / "tables"
+    selected = compact_rune(105, page=5, x=3, y=0, stack=None)
+    kept = compact_rune(105, page=5, x=2, y=0, stack=None)
+    socket = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    armor = extended_armor() + socket
+    advanced = stash_tab(1, 105, item_list(compact_rune(105, stack=12)))
+    readonly = stash_tab(0, 105, item_list(selected), withdraw_only=True)
+    original = advanced + stash_tab(0, 105, item_list(armor, kept, selected)) + readonly
+    stash.write_bytes(original)
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    def deposit(tab, indices):
+        return run("--archive-deposit-shared", database, stash, tab, indices, "--tables", tables)
+
+    for tab, indices in [("0", "1"), ("1", "1"), ("2", "1,1"), ("2", "4"), ("3", "1")]:
+        denied = deposit(tab, indices)
+        assert denied.returncode == 1, denied
+    assert not database.exists()
+
+    source = deposit("2", "3,1")
+    assert source.returncode == 0 and "batch=1 deposited=2" in source.stdout, source
+    assert "already_stored=true" in deposit("2", "1,3").stdout
+    conflicting = deposit("2", "2")
+    assert conflicting.returncode == 1 and "already deposited" in conflicting.stderr, conflicting
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT era, hardcore FROM deposits").fetchall() == [(3, 1)]
+        assert db.execute("SELECT source_index, record FROM items ORDER BY id").fetchall() == [
+            (1, armor), (3, selected)
+        ]
+
+    output = root / "shared-deposit-export"
+    exported = run("--archive-export", database, "1", output)
+    assert exported.returncode == 0, exported.stderr
+    copy = output / "saves" / stash.name
+    assert copy.read_bytes() == advanced + stash_tab(0, 105, item_list(kept)) + readonly
+    assert stash.read_bytes() == original
+    second = run("--archive-deposit-shared", database, copy, "2", "1", "--tables", tables)
+    assert second.returncode == 0 and "batch=2 deposited=1" in second.stdout, second
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -877,6 +922,7 @@ def main():
         check_stash_versions_and_stacks(executable, root)
         check_equipment_transfer(executable, root)
         check_archive(executable, root)
+        check_shared_archive_deposit(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)

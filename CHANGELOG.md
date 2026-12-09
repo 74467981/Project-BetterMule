@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added batch deposits from writable normal v105 shared stash tabs through the Storage preview and CLI. Exported copies keep the original filename and preserve the other tabs byte for byte.
+
 - Added withdrawal history to the Windows app. It lists recorded destinations and item counts and can export any recorded copy into a new folder, including after a restart or an earlier export failure.
 
 - Added a Windows sorting-rule editor that loads existing rules and immediately updates archive categories when applied. The editor uses the command-line rule syntax and detects rule changes made elsewhere while it is open.

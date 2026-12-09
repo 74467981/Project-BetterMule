@@ -318,6 +318,32 @@ std::int64_t insertDeposit(const Database& db, const std::string& filename, Save
     return batch;
 }
 
+ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::string& filename,
+                             SaveBytes source, SaveBytes originalItems, SaveBytes edited,
+                             const std::string& selection, CharacterProfile profile,
+                             const ItemList& list, const std::vector<std::size_t>& indices)
+{
+    Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    Transaction transaction(db);
+    checkSchema(db, true);
+    {
+        Statement existing(db, "SELECT id, selection, era, hardcore FROM deposits WHERE original = ?1");
+        existing.bind(1, source);
+        if (existing.next()) {
+            if (existing.string(1) != selection || existing.integer(2) != profile.era ||
+                existing.integer(3) != profile.hardcore) {
+                throw std::runtime_error("This save snapshot was already deposited. Export that batch first.");
+            }
+            return {existing.integer(0), indices.size(), true};
+        }
+    }
+    requireUnusedSnapshot(db, source, "SELECT 1 FROM withdrawals WHERE original = ?1");
+    const auto batch = insertDeposit(db, filename, source, originalItems, edited, selection,
+                                     profile, list, indices, false);
+    transaction.commit();
+    return {batch, indices.size(), false};
+}
+
 } // namespace
 
 ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
@@ -352,24 +378,24 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
                      list.declaredCount - static_cast<unsigned>(indices.size()));
     updateCharacterHeader(edited);
 
-    Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
-    Transaction transaction(db);
-    checkSchema(db, true);
-    {
-        Statement existing(db, "SELECT id, selection FROM deposits WHERE original = ?1");
-        existing.bind(1, character);
-        if (existing.next()) {
-            if (existing.string(1) != selection) {
-                throw std::runtime_error("This save snapshot was already deposited. Export that batch first.");
-            }
-            return {existing.integer(0), indices.size(), true};
-        }
+    return depositSnapshot(archive, name, character, character, edited, selection, profile, list, indices);
+}
+
+ArchiveBatch depositSharedItems(const std::filesystem::path& archive, SaveBytes stash,
+                                 const std::filesystem::path& filename, std::size_t tab,
+                                 std::vector<std::size_t> indices, const GameTables* tables)
+{
+    const auto name = checkedFilename(filename, false);
+    const auto profile = sharedStashProfile(name);
+    std::ranges::sort(indices);
+    const auto extracted = extractSharedStashItems(stash, tab, indices, tables);
+    std::string selection = "shared:" + std::to_string(tab) + ':';
+    for (const auto index : indices) {
+        checkItem(extracted.items.items[index - 1], tables);
+        selection += std::to_string(index) + ',';
     }
-    requireUnusedSnapshot(db, character, "SELECT 1 FROM withdrawals WHERE original = ?1");
-    const auto batch = insertDeposit(db, name, character, character, edited, selection,
-                                     profile, list, indices, false);
-    transaction.commit();
-    return {batch, indices.size(), false};
+    return depositSnapshot(archive, name, stash, extracted.originalTab, extracted.edited, selection,
+                           profile, extracted.items, indices);
 }
 
 ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
@@ -885,7 +911,9 @@ ArchiveExport readExport(const std::filesystem::path& archive, std::int64_t batc
     }
     const auto name = query.string(0);
     const std::filesystem::path filename{std::u8string(name.begin(), name.end())};
-    const bool shared = query.integer(2) != 0;
+    const bool shared = withdrawal ? query.integer(2) != 0 :
+        std::ranges::equal(filename.extension().u8string(), std::u8string_view{u8".d2i"},
+                           [](char8_t left, char8_t right) { return std::tolower(left) == right; });
     checkedFilename(filename, !shared);
     auto bytes = query.bytes(1);
     if (shared) {

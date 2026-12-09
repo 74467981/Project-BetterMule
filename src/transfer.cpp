@@ -371,4 +371,32 @@ SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const Sav
     return replaceStashContents(stash, tab, fillFromArchive(body, list, records, stashPage, true, tables));
 }
 
+SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNumber,
+                                               std::span<const std::size_t> indices, const GameTables* tables)
+{
+    const auto tab = selectedStashTab(stash, tabNumber);
+    requireWritableNormalTab(tab, transferVersion);
+    const auto body = stashTabContents(stash, tab);
+    auto list = readStashItems(body, transferVersion, tables);
+    requireComplete(list, "Shared stash tab");
+    if (indices.empty() || indices.front() == 0 || indices.back() > list.items.size() ||
+        !std::ranges::is_sorted(indices) || std::ranges::adjacent_find(indices) != indices.end()) {
+        throw std::runtime_error("Select distinct, existing shared stash item indexes");
+    }
+    const Grid source(list, stashPage, stashHeight, true, tables);
+
+    SaveBuffer edited;
+    edited.reserve(body.size());
+    auto keptFrom = body.begin();
+    for (const auto index : indices) {
+        const auto& item = list.items[index - 1];
+        edited.insert(edited.end(), keptFrom, body.begin() + item.offset);
+        keptFrom = body.begin() + item.offset + item.size;
+    }
+    edited.insert(edited.end(), keptFrom, body.end());
+    writeLittleEndian(std::span{edited}.subspan(list.countOffset, 2),
+                     list.declaredCount - static_cast<unsigned>(indices.size()));
+    return {body, std::move(list), replaceStashContents(stash, tab, edited)};
+}
+
 } // namespace bettermule

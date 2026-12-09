@@ -58,6 +58,8 @@ struct PendingDeposit {
 };
 
 struct SharedPreview {
+    fs::path source;
+    fs::path tableDirectory;
     SaveBuffer bytes;
     std::vector<StashTab> tabs;
     GameTables tables;
@@ -252,8 +254,9 @@ private:
         ShowWindow(tabChoice_, shared_ ? SW_SHOW : SW_HIDE);
         ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         ShowWindow(stackCategory_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
+        const bool depositing = canDeposit();
         for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
-            ShowWindow(widget, snapshot_ ? SW_SHOW : SW_HIDE);
+            ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
         }
         if (shared_) {
             place(tabLabel_, left, scale(103), scale(144), scale(26));
@@ -262,7 +265,15 @@ private:
             const int height = static_cast<int>(area.bottom) - top - scale(22);
             place(stackCategory_, left, top - scale(36), std::min(split - left, scale(255)), scale(130));
             place(details_, view_ == View::note ? left : split, top,
-                  view_ == View::note ? right - left : right - split, height);
+                  view_ == View::note ? right - left : right - split, depositing ? height - scale(166) : height);
+            if (depositing) {
+                const int fieldsTop = top + height - scale(158);
+                place(archiveLabel_, split, fieldsTop, right - split, scale(23));
+                place(archive_, split, fieldsTop + scale(23), right - split, scale(30));
+                place(outputLabel_, split, fieldsTop + scale(59), right - split, scale(23));
+                place(output_, split, fieldsTop + scale(82), right - split, scale(30));
+                place(deposit_, split, fieldsTop + scale(124), scale(180), scale(32));
+            }
             place(stacks_, left, top, split - left - scale(12), height);
             ListView_SetColumnWidth(stacks_, 0, std::max(scale(100), split - left - scale(177)));
             ListView_SetColumnWidth(stacks_, 1, scale(68));
@@ -335,7 +346,22 @@ private:
         EndPaint(window_, &state);
     }
 
-    void load()
+    std::size_t selectedSharedTab() const
+    {
+        return static_cast<std::size_t>(SendMessageW(tabChoice_, CB_GETCURSEL, 0, 0));
+    }
+
+    bool canDeposit() const
+    {
+        if (snapshot_) return true;
+        if (!shared_ || view_ != View::sharedGrid) return false;
+        const auto index = selectedSharedTab();
+        if (index >= shared_->tabs.size()) return false;
+        const auto& tab = shared_->tabs[index];
+        return tab.format == 2 && tab.version == 105 && tab.type == 0 && !tab.withdrawOnly;
+    }
+
+    void load(std::size_t preferredTab = 0)
     {
         if (pending_) throw std::runtime_error("Export the pending archive batch before opening another save.");
         const auto file = readPath(file_);
@@ -352,7 +378,7 @@ private:
         auto gameTables = GameTables::fromDirectory(tables);
         if (shared) {
             auto tabs = readStashTabs(bytes);
-            shared_ = SharedPreview{std::move(bytes), std::move(tabs), std::move(gameTables)};
+            shared_ = SharedPreview{file, tables, std::move(bytes), std::move(tabs), std::move(gameTables)};
             snapshot_.reset();
             SendMessageW(stackCategory_, CB_SETCURSEL, 0, 0);
             SendMessageW(tabChoice_, CB_RESETCONTENT, 0, 0);
@@ -364,7 +390,7 @@ private:
                 if (tab.withdrawOnly) label += L" (withdraw-only)";
                 SendMessageW(tabChoice_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
             }
-            SendMessageW(tabChoice_, CB_SETCURSEL, 0, 0);
+            SendMessageW(tabChoice_, CB_SETCURSEL, preferredTab, 0);
             showSharedTab();
             return;
         }
@@ -396,19 +422,20 @@ private:
     {
         selected_ = tiles_.size();
         const auto message = std::to_wstring(tiles_.size()) + (tiles_.size() == 1 ? L" stored item" : L" stored items") +
-            (tiles_.empty() ? std::wstring{} : snapshot_ ? L"\r\nClick items to select them for sorting." :
+            (tiles_.empty() ? std::wstring{} : canDeposit() ? L"\r\nClick items to select them for sorting." :
                                                             L"\r\nSelect an item to inspect it.");
         SetWindowTextW(details_, message.c_str());
     }
 
     void showSharedTab()
     {
-        const auto index = static_cast<std::size_t>(SendMessageW(tabChoice_, CB_GETCURSEL, 0, 0));
+        const auto index = selectedSharedTab();
         if (!shared_ || index >= shared_->tabs.size()) return;
         const auto& tab = shared_->tabs[index];
         tiles_.clear();
         stackRecords_.clear();
         view_ = View::note;
+        updateDepositControls();
         layout();
         if (tab.type == 2) {
             SetWindowTextW(details_, L"Chronicle tab · Collection tracking preview is pending.");
@@ -470,7 +497,7 @@ private:
             auto& tile = tiles_[index];
             const auto box = tileBounds(tile);
             if (PtInRect(&box, point)) {
-                if (snapshot_ && !pending_ && tile.depositable) tile.marked = !tile.marked;
+                if (canDeposit() && !pending_ && tile.depositable) tile.marked = !tile.marked;
                 selected_ = index;
                 if (!pending_) SetWindowTextW(details_, tile.details.c_str());
                 updateDepositControls();
@@ -487,31 +514,35 @@ private:
                         L"Deposit " + std::to_wstring(marked) + (marked == 1 ? L" item" : L" items");
         SetWindowTextW(deposit_, button.c_str());
         EnableWindow(deposit_, pending_ || marked > 0);
-        for (const auto widget : {file_, tables_, load_, archive_}) EnableWindow(widget, !pending_);
+        for (const auto widget : {file_, tables_, load_, archive_, tabChoice_}) EnableWindow(widget, !pending_);
     }
 
     void deposit()
     {
+        const auto tab = shared_ ? selectedSharedTab() : 0;
         const auto output = readPath(output_);
         if (output.empty() || fs::exists(output) || !fs::is_directory(fs::absolute(output).parent_path())) {
             throw std::runtime_error("Choose a new export folder inside an existing directory.");
         }
         if (!pending_) {
             const auto archive = readPath(archive_);
-            if (!snapshot_ || !isArchivePath(archive)) {
-                throw std::runtime_error("Choose a .sqlite3, .sqlite, or .db archive for this character.");
+            if (!canDeposit() || !isArchivePath(archive)) {
+                throw std::runtime_error("Choose a supported source and a .sqlite3, .sqlite, or .db archive.");
             }
-            if (readPath(file_) != snapshot_->source || readPath(tables_) != snapshot_->tableDirectory ||
-                readSave(snapshot_->source) != snapshot_->bytes) {
-                throw std::runtime_error("Reload the character preview before depositing. The source changed.");
+            const auto& source = shared_ ? shared_->source : snapshot_->source;
+            const auto& tables = shared_ ? shared_->tableDirectory : snapshot_->tableDirectory;
+            const auto& bytes = shared_ ? shared_->bytes : snapshot_->bytes;
+            if (readPath(file_) != source || readPath(tables_) != tables || readSave(source) != bytes) {
+                throw std::runtime_error("Reload the storage preview before depositing. The source changed.");
             }
             std::vector<std::size_t> indices;
             for (const auto& tile : tiles_) {
                 if (tile.marked) indices.push_back(tile.sourceIndex);
             }
             if (indices.empty()) return;
-            const auto batch = depositCharacterItems(archive, snapshot_->bytes, snapshot_->source.filename(),
-                                                     std::move(indices), &snapshot_->tables);
+            const auto batch = shared_
+                ? depositSharedItems(archive, bytes, source.filename(), tab + 1, std::move(indices), &shared_->tables)
+                : depositCharacterItems(archive, bytes, source.filename(), std::move(indices), &snapshot_->tables);
             pending_ = PendingDeposit{archive, batch.batch, batch.count};
             updateDepositControls();
         }
@@ -533,7 +564,7 @@ private:
         updateDepositControls();
         SetWindowTextW(file_, newSave.c_str());
         SetWindowTextW(output_, L"");
-        load();
+        load(tab);
         const auto message = std::to_wstring(saved.count) + L" saved to archive batch " + std::to_wstring(saved.batch) +
                              L".\r\nThe grid shows the exported copy.";
         SetWindowTextW(details_, message.c_str());
