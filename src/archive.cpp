@@ -6,10 +6,13 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cctype>
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -581,8 +584,155 @@ ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes
                          std::move(ids), tables);
 }
 
+namespace {
+
+constexpr std::array<std::string_view, 9> qualities{
+    "low", "normal", "superior", "magic", "set", "rare", "unique", "crafted", "tempered"
+};
+
+std::string_view trimRuleSpace(std::string_view text)
+{
+    const auto start = text.find_first_not_of(" \t\r");
+    if (start == text.npos) {
+        return {};
+    }
+    return text.substr(start, text.find_last_not_of(" \t\r") - start + 1);
+}
+
+unsigned parseItemLevel(std::string_view text)
+{
+    unsigned level = 0;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, level);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || level > 127) {
+        throw std::runtime_error("Item level must be an integer from 0 to 127");
+    }
+    return level;
+}
+
+unsigned parseQuality(std::string_view text)
+{
+    const auto found = std::ranges::find(qualities, text);
+    if (found == qualities.end()) {
+        throw std::runtime_error("Unknown item quality: " + std::string{text});
+    }
+    return static_cast<unsigned>(found - qualities.begin() + 1);
+}
+
+ArchiveRule parseArchiveRule(std::string_view line)
+{
+    const auto separator = line.find('|');
+    if (separator == line.npos || trimRuleSpace(line.substr(0, separator)).empty()) {
+        throw std::runtime_error("Expected a category followed by | and its conditions");
+    }
+    ArchiveRule rule;
+    rule.category = trimRuleSpace(line.substr(0, separator));
+    const auto conditions = trimRuleSpace(line.substr(separator + 1));
+    if (conditions == "*") {
+        return rule;
+    }
+    if (conditions.empty()) {
+        throw std::runtime_error("Expected a condition or *");
+    }
+
+    std::istringstream tokens{std::string{conditions}};
+    std::unordered_set<std::string> seen;
+    for (std::string token; tokens >> token;) {
+        const auto equals = token.find('=');
+        if (equals == token.npos || equals == 0 || equals + 1 == token.size()) {
+            throw std::runtime_error("Expected a key=value condition");
+        }
+        const auto key = token.substr(0, equals);
+        const auto value = std::string_view{token}.substr(equals + 1);
+        if (!seen.insert(key).second) {
+            throw std::runtime_error("Repeated condition: " + key);
+        }
+        if (key == "type") {
+            rule.type = value;
+        } else if (key == "code") {
+            rule.code = value;
+        } else if (key == "quality") {
+            rule.quality = parseQuality(value);
+        } else if (key == "min_level") {
+            rule.minLevel = parseItemLevel(value);
+        } else if (key == "max_level") {
+            rule.maxLevel = parseItemLevel(value);
+        } else {
+            throw std::runtime_error("Unknown condition: " + key);
+        }
+    }
+    return rule;
+}
+
+std::vector<ArchiveRule> readRules(const Database& db, int version)
+{
+    if (version < 5) return {};
+    Statement query(db, "SELECT category, item_type, code, quality, min_level, max_level "
+                        "FROM sorting_rules ORDER BY priority");
+    std::vector<ArchiveRule> rules;
+    while (query.next()) {
+        rules.push_back({query.string(0), query.string(1), query.string(2), static_cast<unsigned>(query.integer(3)),
+                         static_cast<unsigned>(query.integer(4)), static_cast<unsigned>(query.integer(5))});
+    }
+    return rules;
+}
+
+} // namespace
+
+std::vector<ArchiveRule> readArchiveRules(const std::filesystem::path& archive)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    return readRules(db, checkSchema(db, false));
+}
+
+std::vector<ArchiveRule> parseArchiveRules(std::istream& input)
+{
+    std::vector<ArchiveRule> rules;
+    std::size_t lineNumber = 0;
+    for (std::string line; std::getline(input, line);) {
+        std::string_view text = line;
+        if (++lineNumber == 1 && text.starts_with("\xef\xbb\xbf")) {
+            text.remove_prefix(3);
+        }
+        text = trimRuleSpace(text);
+        if (!text.empty() && !text.starts_with('#')) {
+            try {
+                rules.push_back(parseArchiveRule(text));
+            } catch (const std::exception& error) {
+                throw std::runtime_error("Rules line " + std::to_string(lineNumber) + ": " + error.what());
+            }
+        }
+    }
+    if (input.bad()) {
+        throw std::runtime_error("Cannot read complete rules file");
+    }
+    return rules;
+}
+
+std::string formatArchiveRules(std::span<const ArchiveRule> rules)
+{
+    std::string result;
+    for (const auto& rule : rules) {
+        result += rule.category + " |";
+        const auto start = result.size();
+        if (!rule.type.empty()) result += " type=" + rule.type;
+        if (!rule.code.empty()) result += " code=" + rule.code;
+        if (rule.quality != 0) {
+            if (rule.quality > qualities.size()) throw std::runtime_error("Invalid stored rule quality");
+            result += " quality=";
+            result += qualities[rule.quality - 1];
+        }
+        if (rule.minLevel != 0) result += " min_level=" + std::to_string(rule.minLevel);
+        if (rule.maxLevel != 127) result += " max_level=" + std::to_string(rule.maxLevel);
+        if (result.size() == start) result += " *";
+        result += "\r\n";
+    }
+    return result;
+}
+
 void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
-                     const GameTables& tables)
+                     const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected)
 {
     for (const auto& rule : rules) {
         if (rule.category.empty() || rule.category == "Unsorted" ||
@@ -600,9 +750,13 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
         }
     }
 
-    Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    const int flags = expected ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+    Database db(archive, flags);
     Transaction transaction(db);
-    checkSchema(db, true);
+    const auto version = checkSchema(db, true);
+    if (expected && !std::ranges::equal(*expected, readRules(db, version))) {
+        throw std::runtime_error("Rules changed since you opened the editor. Copy your edits, then reopen the editor.");
+    }
     db.execute("DELETE FROM sorting_rules; DELETE FROM sorting_item_types");
     Statement insertRule(db, "INSERT INTO sorting_rules(category, item_type, code, quality, min_level, max_level) "
                              "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");

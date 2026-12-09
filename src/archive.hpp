@@ -5,6 +5,8 @@
 #include "transfer.hpp"
 
 #include <filesystem>
+#include <iosfwd>
+#include <optional>
 
 namespace bettermule {
 
@@ -45,6 +47,8 @@ struct ArchiveRule {
     unsigned quality = 0;
     unsigned minLevel = 0;
     unsigned maxLevel = 127;
+
+    bool operator==(const ArchiveRule&) const = default;
 };
 
 struct ArchiveCategory {
@@ -79,8 +83,11 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
 ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes stash,
                                  const std::filesystem::path& filename, std::size_t tab,
                                  std::vector<std::size_t> ids, const GameTables* tables);
+std::vector<ArchiveRule> readArchiveRules(const std::filesystem::path& archive);
+std::vector<ArchiveRule> parseArchiveRules(std::istream& input);
+std::string formatArchiveRules(std::span<const ArchiveRule> rules);
 void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
-                     const GameTables& tables);
+                     const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected = std::nullopt);
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {});
 ArchiveContents readArchiveContents(const std::filesystem::path& archive);

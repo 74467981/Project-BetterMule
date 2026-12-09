@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -24,6 +25,18 @@ inline std::wstring readText(HWND control)
     std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(control)) + 1, L'\0');
     text.resize(GetWindowTextW(control, text.data(), static_cast<int>(text.size())));
     return text;
+}
+
+inline std::string utf8(std::wstring_view text)
+{
+    if (text.empty()) return {};
+    const auto length = static_cast<int>(text.size());
+    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), length,
+                                          nullptr, 0, nullptr, nullptr);
+    if (bytes == 0) throw std::runtime_error("Text contains invalid Unicode");
+    std::string result(bytes, '\0');
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), length, result.data(), bytes, nullptr, nullptr);
+    return result;
 }
 
 inline std::filesystem::path readPath(HWND control)

@@ -22,6 +22,7 @@
 #include <future>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -34,7 +35,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                focusSearch, archivePath, focusArchivePath, previousPage, nextPage, importPane, startImport,
                importSource, importTables, importProfile, importResults, characterPreview,
                withdrawPane, clearPicks, withdrawTarget, withdrawFile, withdrawTables, withdrawOutput,
-               withdrawTab, discoverTabs, executeWithdrawal };
+               withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules };
 constexpr UINT_PTR importTimer = 1;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
@@ -91,6 +92,10 @@ public:
 
     void showError(std::string_view message)
     {
+        if (rulesVisible_) {
+            SetWindowTextW(rulesStatus_, wide(message).c_str());
+            return;
+        }
         if (withdrawVisible_ && pendingWithdrawal_) {
             const auto report = L"Withdrawal " + std::to_wstring(pendingWithdrawal_->batch) +
                 L" was recorded. Choose a new folder and retry export.\r\n" + wide(message);
@@ -155,10 +160,12 @@ public:
         if (!sameArchive) {
             SetWindowTextW(search_, L"");
         }
-        if (!importVisible_ && !withdrawVisible_) filter();
+        EnableWindow(rulesButton_, TRUE);
+        if (browsing()) filter();
     }
 
 private:
+    bool browsing() const { return !importVisible_ && !withdrawVisible_ && !rulesVisible_; }
     HWND makeControl(DWORD extended, const wchar_t* type, const wchar_t* label, DWORD style, int id = 0)
     {
         const auto control = CreateWindowExW(extended, type, label, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0,
@@ -227,8 +234,24 @@ private:
         withdrawalRun_ = makeControl(0, L"BUTTON", L"Withdraw items", WS_TABSTOP | BS_PUSHBUTTON, executeWithdrawal);
         withdrawalReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
+        rulesButton_ = makeControl(0, L"BUTTON", L"Sorting rules", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, editRules);
+        rulesCancel_ = makeControl(0, L"BUTTON", L"Cancel edits", WS_TABSTOP | BS_PUSHBUTTON, cancelRules);
+        rulesTablesLabel_ = makeControl(0, L"STATIC", L"Game tables folder", SS_LEFT);
+        rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
+        rulesLabel_ = makeControl(0, L"STATIC", L"Sorting rules", SS_LEFT);
+        rulesText_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                 WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN);
+        SendMessageW(rulesText_, EM_SETLIMITTEXT, 0, 0);
+        rulesHelp_ = makeControl(0, L"STATIC",
+            L"One rule per line, first match wins.\r\n"
+            L"Example  Runes | type=rune\r\n"
+            L"Filters  type, code, quality, min_level, max_level\r\n"
+            L"Use * for any item. Leave empty to clear rules.", SS_LEFT);
+        rulesSave_ = makeControl(0, L"BUTTON", L"Apply rules", WS_TABSTOP | BS_PUSHBUTTON, saveRules);
+        rulesStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         showImportPane(false);
         showWithdrawalPane(false);
+        showRuleControls(false);
         ListView_SetExtendedListViewStyle(items_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
         for (std::size_t index = 0; index < columnNames.size(); ++index) {
             LVCOLUMNW column{};
@@ -256,7 +279,9 @@ private:
                                     tablesLabel_, tables_, profileLabel_, profile_, runImport_, importReport_, withdraw_,
                                     clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
-                                    withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalReport_}) {
+                                    withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalReport_,
+                                    rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
+                                    rulesHelp_, rulesSave_, rulesStatus_}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
         }
         SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(nextTitle), TRUE);
@@ -296,7 +321,8 @@ private:
         MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
-        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(78));
+        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(115));
+        MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
         MoveWindow(clearPicks_, scaled(22), tableBottom - scaled(31), scaled(206), scaled(31), TRUE);
         place(searchLabel_, 248, 116, scaled(129), scaled(25));
@@ -320,6 +346,15 @@ private:
         place(withdrawalTab_, 524, 234, scaled(105), scaled(210));
         MoveWindow(withdrawalRun_, right - scaled(146), scaled(234), scaled(146), scaled(32), TRUE);
         place(withdrawalReport_, 22, 280, right - scaled(22), static_cast<int>(area.bottom) - scaled(303));
+
+        MoveWindow(rulesCancel_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
+        place(rulesTablesLabel_, 22, 116, scaled(168), scaled(25));
+        place(rulesTables_, 193, 108, right - scaled(193), scaled(31));
+        place(rulesLabel_, 22, 151, scaled(168), scaled(25));
+        place(rulesText_, 22, 179, right - scaled(22), tableBottom - scaled(300));
+        MoveWindow(rulesHelp_, scaled(22), tableBottom - scaled(110), right - scaled(178), scaled(90), TRUE);
+        MoveWindow(rulesSave_, right - scaled(146), tableBottom - scaled(110), scaled(146), scaled(34), TRUE);
+        MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(14), right - scaled(22), scaled(59), TRUE);
 
         const std::array widths{scaled(93), scaled(100), scaled(66),
                                 std::max(scaled(140), right - tableLeft - scaled(435)),
@@ -354,9 +389,63 @@ private:
     void showBrowser(bool visible)
     {
         for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
-                                    items_, status_, previous_, next_, withdraw_, clearPicks_}) {
+                                    items_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
+    }
+
+    void showRuleControls(bool visible)
+    {
+        for (const auto control : {rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
+                                    rulesHelp_, rulesSave_, rulesStatus_}) {
+            ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+        }
+    }
+
+    void openRuleEditor()
+    {
+        if (path_.empty() || !browsing()) return;
+        openedRules_ = bettermule::readArchiveRules(path_);
+        SetWindowTextW(rulesText_, wide(bettermule::formatArchiveRules(openedRules_)).c_str());
+        SetWindowTextW(rulesStatus_, L"");
+        if (readPath(rulesTables_).empty()) {
+            auto directory = readText(tables_);
+            if (directory.empty()) directory = readText(withdrawalTables_);
+            SetWindowTextW(rulesTables_, directory.c_str());
+        }
+        rulesVisible_ = true;
+        SetWindowTextW(title_, L"Sorting rules");
+        showBrowser(false);
+        ShowWindow(importButton_, SW_HIDE);
+        EnableWindow(pathEntry_, FALSE);
+        showRuleControls(true);
+        SetFocus(rulesText_);
+    }
+
+    void closeRuleEditor()
+    {
+        showRuleControls(false);
+        rulesVisible_ = false;
+        SetWindowTextW(title_, L"Archive");
+        EnableWindow(pathEntry_, TRUE);
+        ShowWindow(importButton_, SW_SHOW);
+        showBrowser(true);
+        filter();
+        SetFocus(rulesButton_);
+    }
+
+    void applyRules()
+    {
+        if (!rulesVisible_) return;
+        std::istringstream input{bettermule::desktop::utf8(readText(rulesText_))};
+        const auto rules = bettermule::parseArchiveRules(input);
+        const auto directory = readPath(rulesTables_);
+        if (directory.empty()) throw std::runtime_error("Enter the matching D2R tables folder.");
+        bettermule::setArchiveRules(path_, rules, bettermule::GameTables::fromDirectory(directory),
+                                  std::span<const bettermule::ArchiveRule>{openedRules_});
+        openedRules_ = rules;
+        load(path_);
+        closeRuleEditor();
     }
 
     void showWithdrawalPane(bool visible)
@@ -644,9 +733,9 @@ private:
         }
         case WM_COMMAND:
             switch (LOWORD(wParam)) {
-            case openArchive: if (!importVisible_ && !withdrawVisible_) openPath(); return 0;
-            case refreshArchive: if (!importVisible_ && !withdrawVisible_ && !path_.empty()) load(path_); return 0;
-            case focusSearch: if (!importVisible_ && !withdrawVisible_ && !path_.empty()) SetFocus(search_); return 0;
+            case openArchive: if (browsing()) openPath(); return 0;
+            case refreshArchive: if (browsing() && !path_.empty()) load(path_); return 0;
+            case focusSearch: if (browsing() && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
             case characterPreview:
@@ -671,8 +760,14 @@ private:
                 return 0;
             case discoverTabs: readWithdrawalTabs(); return 0;
             case executeWithdrawal: runWithdrawal(); return 0;
-            case categoryList: if (!importVisible_ && !withdrawVisible_ && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
-            case searchBox: if (!importVisible_ && !withdrawVisible_ && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
+            case editRules: openRuleEditor(); return 0;
+            case cancelRules:
+                closeRuleEditor();
+                load(path_);
+                return 0;
+            case saveRules: applyRules(); return 0;
+            case categoryList: if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
+            case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case previousPage: if (firstVisible_ >= pageSize) showPage(firstVisible_ - pageSize); return 0;
             case nextPage: if (visible_.size() - firstVisible_ > pageSize) showPage(firstVisible_ + pageSize); return 0;
             }
@@ -685,7 +780,7 @@ private:
             return 0;
         }
         case WM_DROPFILES:
-            if (importVisible_ || withdrawVisible_) {
+            if (!browsing()) {
                 DragFinish(reinterpret_cast<HDROP>(wParam));
                 return 0;
             }
@@ -695,7 +790,7 @@ private:
             if (wParam == importTimer) finishImport();
             return 0;
         case bettermule::desktop::archiveChanged:
-            if (!importVisible_ && !withdrawVisible_ && lParam) load(*reinterpret_cast<const fs::path*>(lParam));
+            if (browsing() && lParam) load(*reinterpret_cast<const fs::path*>(lParam));
             return 0;
         case WM_CLOSE:
             if (importJob_.valid()) return 0;
@@ -716,6 +811,10 @@ private:
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
          withdrawalRun_{}, withdrawalReport_{};
+    HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesLabel_{}, rulesText_{},
+         rulesHelp_{}, rulesSave_{}, rulesStatus_{};
+    bool rulesVisible_ = false;
+    std::vector<bettermule::ArchiveRule> openedRules_;
     bool importVisible_ = false;
     bool withdrawVisible_ = false;
     bool renderingPage_ = false;

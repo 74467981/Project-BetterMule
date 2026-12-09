@@ -15,11 +15,9 @@
 #include <iostream>
 #include <limits>
 #include <span>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -318,83 +316,6 @@ int archiveImportGoMule(const fs::path& archive, const fs::path& source,
     }
 }
 
-std::string_view trimRuleSpace(std::string_view text)
-{
-    const auto start = text.find_first_not_of(" \t\r");
-    if (start == text.npos) {
-        return {};
-    }
-    return text.substr(start, text.find_last_not_of(" \t\r") - start + 1);
-}
-
-unsigned parseItemLevel(std::string_view text)
-{
-    unsigned level = 0;
-    const auto end = text.data() + text.size();
-    const auto parsed = std::from_chars(text.data(), end, level);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || level > 127) {
-        throw std::runtime_error("Item level must be an integer from 0 to 127");
-    }
-    return level;
-}
-
-unsigned parseQuality(std::string_view text)
-{
-    constexpr std::array<std::string_view, 9> qualities{
-        "low", "normal", "superior", "magic", "set", "rare", "unique", "crafted", "tempered"
-    };
-    const auto found = std::ranges::find(qualities, text);
-    if (found == qualities.end()) {
-        throw std::runtime_error("Unknown item quality: " + std::string{text});
-    }
-    return static_cast<unsigned>(found - qualities.begin() + 1);
-}
-
-bettermule::ArchiveRule parseArchiveRule(std::string_view line)
-{
-    const auto separator = line.find('|');
-    if (separator == line.npos || trimRuleSpace(line.substr(0, separator)).empty()) {
-        throw std::runtime_error("Expected a category followed by | and its conditions");
-    }
-    bettermule::ArchiveRule rule;
-    rule.category = trimRuleSpace(line.substr(0, separator));
-    const auto conditions = trimRuleSpace(line.substr(separator + 1));
-    if (conditions == "*") {
-        return rule;
-    }
-    if (conditions.empty()) {
-        throw std::runtime_error("Expected a condition or *");
-    }
-
-    std::istringstream tokens{std::string{conditions}};
-    std::unordered_set<std::string> seen;
-    for (std::string token; tokens >> token;) {
-        const auto equals = token.find('=');
-        if (equals == token.npos || equals == 0 || equals + 1 == token.size()) {
-            throw std::runtime_error("Expected a key=value condition");
-        }
-        const auto key = token.substr(0, equals);
-        const auto value = std::string_view{token}.substr(equals + 1);
-        if (!seen.insert(key).second) {
-            throw std::runtime_error("Repeated condition: " + key);
-        }
-        if (key == "type") {
-            rule.type = value;
-        } else if (key == "code") {
-            rule.code = value;
-        } else if (key == "quality") {
-            rule.quality = parseQuality(value);
-        } else if (key == "min_level") {
-            rule.minLevel = parseItemLevel(value);
-        } else if (key == "max_level") {
-            rule.maxLevel = parseItemLevel(value);
-        } else {
-            throw std::runtime_error("Unknown condition: " + key);
-        }
-    }
-    return rule;
-}
-
 int archiveSetRules(const fs::path& archive, const fs::path& rulesPath, const fs::path& tableDirectory)
 {
     try {
@@ -402,25 +323,7 @@ int archiveSetRules(const fs::path& archive, const fs::path& rulesPath, const fs
         if (!input) {
             throw std::runtime_error("Cannot open rules file");
         }
-        std::vector<bettermule::ArchiveRule> rules;
-        unsigned lineNumber = 0;
-        for (std::string line; std::getline(input, line);) {
-            std::string_view text = line;
-            if (++lineNumber == 1 && text.starts_with("\xef\xbb\xbf")) {
-                text.remove_prefix(3);
-            }
-            text = trimRuleSpace(text);
-            if (!text.empty() && !text.starts_with('#')) {
-                try {
-                    rules.push_back(parseArchiveRule(text));
-                } catch (const std::exception& error) {
-                    throw std::runtime_error("Rules line " + std::to_string(lineNumber) + ": " + error.what());
-                }
-            }
-        }
-        if (input.bad()) {
-            throw std::runtime_error("Cannot read complete rules file");
-        }
+        const auto rules = bettermule::parseArchiveRules(input);
         bettermule::setArchiveRules(archive, rules, bettermule::GameTables::fromDirectory(tableDirectory));
         std::cout << "rules=" << rules.size() << '\n';
         return 0;
