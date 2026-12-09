@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the archive gold bank with exact decimal balances for all four offline era and mode profiles. Gold deposits and withdrawals use local shared stash copies and record recoverable exports.
+
 - Added the Horadric Cube preview and v105 archive transfers in both directions. The app checks cube ownership and available cells before writing a withdrawal.
 - Added local PNG artwork for inventory, cube, personal and shared stash grids and base item sprites. Artwork stays outside the application bundle.
 

@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cwctype>
 #include <future>
+#include <limits>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -36,7 +37,8 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                importSource, importTables, importProfile, importResults, characterPreview,
                withdrawPane, clearPicks, withdrawTarget, withdrawFile, withdrawTables, withdrawOutput,
                withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules,
-               openHistory, closeHistory, historyList, exportHistory };
+               openHistory, closeHistory, historyList, exportHistory,
+               openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover };
 constexpr UINT_PTR importTimer = 1;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
@@ -93,6 +95,10 @@ public:
 
     void showError(std::string_view message)
     {
+        if (goldVisible_) {
+            SetWindowTextW(goldStatus_, wide(message).c_str());
+            return;
+        }
         if (historyVisible_) {
             SetWindowTextW(historyStatus_, wide(message).c_str());
             return;
@@ -167,11 +173,15 @@ public:
         }
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
+        EnableWindow(goldButton_, TRUE);
         if (browsing()) filter();
     }
 
 private:
-    bool browsing() const { return !importVisible_ && !withdrawVisible_ && !rulesVisible_ && !historyVisible_; }
+    bool browsing() const
+    {
+        return !importVisible_ && !withdrawVisible_ && !rulesVisible_ && !historyVisible_ && !goldVisible_;
+    }
     HWND makeControl(DWORD extended, const wchar_t* type, const wchar_t* label, DWORD style, int id = 0)
     {
         const auto control = CreateWindowExW(extended, type, label, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0,
@@ -275,10 +285,31 @@ private:
         historyExport_ = makeControl(0, L"BUTTON", L"Export save copy", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
                                       exportHistory);
         historyStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+        goldButton_ = makeControl(0, L"BUTTON", L"Gold bank", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, openGold);
+        goldBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, closeGold);
+        goldFileLabel_ = makeControl(0, L"STATIC", L"Shared stash file", SS_LEFT);
+        goldFile_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, goldFile);
+        goldRead_ = makeControl(0, L"BUTTON", L"Read stash", WS_TABSTOP | BS_PUSHBUTTON, goldRead);
+        goldTabLabel_ = makeControl(0, L"STATIC", L"Gold source or target", SS_LEFT);
+        goldTab_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, goldTab);
+        goldAmountLabel_ = makeControl(0, L"STATIC", L"Gold amount", SS_LEFT);
+        goldAmount_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER);
+        SendMessageW(goldAmount_, EM_SETLIMITTEXT, 10, 0);
+        goldDeposit_ = makeControl(0, L"BUTTON", L"Deposit to bank", WS_TABSTOP | BS_PUSHBUTTON, goldDeposit);
+        goldWithdraw_ = makeControl(0, L"BUTTON", L"Withdraw to stash", WS_TABSTOP | BS_PUSHBUTTON, goldWithdraw);
+        goldOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
+        goldOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
+        goldHistoryLabel_ = makeControl(0, L"STATIC", L"Recorded transfers", SS_LEFT);
+        goldHistory_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST);
+        goldRecover_ = makeControl(0, L"BUTTON", L"Export saved copy", WS_TABSTOP | BS_PUSHBUTTON, goldRecover);
+        goldBalanceLabel_ = makeControl(0, L"STATIC", L"Bank balance", SS_LEFT);
+        goldBalance_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_READONLY);
+        goldStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         showImportPane(false);
         showWithdrawalPane(false);
         showRuleControls(false);
         showHistoryControls(false);
+        showGoldControls(false);
         ListView_SetExtendedListViewStyle(items_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
         for (std::size_t index = 0; index < columnNames.size(); ++index) {
             LVCOLUMNW column{};
@@ -309,7 +340,11 @@ private:
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
                                     rulesHelp_, rulesSave_, rulesStatus_, historyButton_, historyBack_, historyListLabel_,
-                                    historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_}) {
+                                    historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_,
+                                    goldButton_, goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
+                                    goldAmountLabel_, goldAmount_, goldDeposit_, goldWithdraw_, goldOutLabel_, goldOut_,
+                                    goldHistoryLabel_, goldHistory_, goldRecover_, goldBalanceLabel_, goldBalance_,
+                                    goldStatus_}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
         }
         SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(nextTitle), TRUE);
@@ -349,7 +384,8 @@ private:
         MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
-        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(152));
+        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(189));
+        MoveWindow(goldButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31), TRUE);
         MoveWindow(historyButton_, scaled(22), tableBottom - scaled(142), scaled(206), scaled(31), TRUE);
         MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
@@ -397,6 +433,25 @@ private:
         ListView_SetColumnWidth(historyList_, 2, scaled(178));
         ListView_SetColumnWidth(historyList_, 3, scaled(66));
 
+        MoveWindow(goldBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
+        place(goldFileLabel_, 22, 116, scaled(168), scaled(25));
+        place(goldFile_, 193, 108, right - scaled(349), scaled(31));
+        MoveWindow(goldRead_, right - scaled(146), scaled(108), scaled(146), scaled(31), TRUE);
+        place(goldTabLabel_, 22, 158, scaled(168), scaled(25));
+        place(goldTab_, 193, 150, scaled(225), scaled(210));
+        place(goldBalanceLabel_, 434, 158, scaled(108), scaled(25));
+        place(goldBalance_, 547, 150, right - scaled(547), scaled(31));
+        place(goldAmountLabel_, 22, 200, scaled(168), scaled(25));
+        place(goldAmount_, 193, 192, scaled(158), scaled(31));
+        place(goldDeposit_, 365, 192, scaled(147), scaled(31));
+        place(goldWithdraw_, 522, 192, scaled(156), scaled(31));
+        place(goldOutLabel_, 22, 242, scaled(168), scaled(25));
+        place(goldOut_, 193, 234, right - scaled(193), scaled(31));
+        place(goldHistoryLabel_, 22, 284, scaled(168), scaled(25));
+        place(goldHistory_, 193, 276, right - scaled(359), scaled(240));
+        MoveWindow(goldRecover_, right - scaled(156), scaled(276), scaled(156), scaled(31), TRUE);
+        place(goldStatus_, 22, 327, right - scaled(22), static_cast<int>(area.bottom) - scaled(344));
+
         const std::array widths{scaled(93), scaled(100), scaled(66),
                                 std::max(scaled(140), right - tableLeft - scaled(435)),
                                 scaled(88), scaled(65)};
@@ -430,7 +485,8 @@ private:
     void showBrowser(bool visible)
     {
         for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
-                                    items_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_, historyButton_}) {
+                                    items_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_, historyButton_,
+                                    goldButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
     }
@@ -457,6 +513,147 @@ private:
         EnableWindow(pathEntry_, !visible);
         ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
         showBrowser(!visible);
+    }
+
+    void showGoldControls(bool visible)
+    {
+        for (const auto control : {goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
+                                    goldAmountLabel_, goldAmount_, goldDeposit_, goldWithdraw_, goldOutLabel_, goldOut_,
+                                    goldHistoryLabel_, goldHistory_, goldRecover_, goldBalanceLabel_, goldBalance_,
+                                    goldStatus_}) {
+            ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+        }
+    }
+
+    void refreshGoldHistory()
+    {
+        goldTransfers_ = bettermule::listGoldTransfers(path_);
+        SendMessageW(goldHistory_, CB_RESETCONTENT, 0, 0);
+        for (const auto& entry : goldTransfers_) {
+            const auto label = L"#" + std::to_wstring(entry.batch) + (entry.deposit ? L"  Deposit " : L"  Withdraw ") +
+                std::to_wstring(entry.amount) + L"  ·  Tab " + std::to_wstring(entry.tab) + L"  ·  " + wide(entry.filename);
+            SendMessageW(goldHistory_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendMessageW(goldHistory_, CB_SETCURSEL, 0, 0);
+        EnableWindow(goldRecover_, !goldTransfers_.empty());
+    }
+
+    void clearGoldPreview()
+    {
+        goldSnapshot_.clear();
+        goldTabs_.clear();
+        SendMessageW(goldTab_, CB_RESETCONTENT, 0, 0);
+        SetWindowTextW(goldBalance_, L"");
+        EnableWindow(goldDeposit_, FALSE);
+        EnableWindow(goldWithdraw_, FALSE);
+    }
+
+    void showGoldTab()
+    {
+        const auto index = static_cast<std::size_t>(SendMessageW(goldTab_, CB_GETCURSEL, 0, 0));
+        if (index >= goldTabs_.size()) return;
+        const auto& tab = goldTabs_[index];
+        const auto message = L"Gold in stash  " + std::to_wstring(tab.gold) +
+            L"\r\nAvailable space for withdrawals  " + std::to_wstring(tab.room);
+        SetWindowTextW(goldStatus_, message.c_str());
+    }
+
+    void readGoldStash(std::size_t preferredTab = 0)
+    {
+        clearGoldPreview();
+        const auto file = readPath(goldFile_);
+        const auto encoded = file.filename().u8string();
+        const auto profile = bettermule::sharedStashProfile(std::string{encoded.begin(), encoded.end()});
+        auto bytes = bettermule::readSave(file);
+        auto tabs = bettermule::readSharedGoldTabs(bytes);
+        if (tabs.empty()) throw std::runtime_error("No supported writable shared gold tab in this save");
+        const auto account = std::wstring{profile.era == 3 ? L"Warlock " : L"Expansion "} +
+                             (profile.hardcore ? L"Hardcore" : L"Softcore");
+        const auto balance = wide(bettermule::readGoldBalance(path_, profile)) + L"  ·  " + account;
+        SetWindowTextW(goldBalance_, balance.c_str());
+        int selected = 0;
+        for (std::size_t index = 0; index < tabs.size(); ++index) {
+            const auto& tab = tabs[index];
+            const auto label = L"Tab " + std::to_wstring(tab.number) + L"  ·  " + std::to_wstring(tab.gold);
+            SendMessageW(goldTab_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            if (preferredTab == tab.number) selected = static_cast<int>(index);
+        }
+        goldSnapshot_ = std::move(bytes);
+        goldTabs_ = std::move(tabs);
+        SendMessageW(goldTab_, CB_SETCURSEL, selected, 0);
+        EnableWindow(goldDeposit_, TRUE);
+        EnableWindow(goldWithdraw_, TRUE);
+        showGoldTab();
+    }
+
+    void openGoldBank()
+    {
+        if (path_.empty() || !browsing()) return;
+        refreshGoldHistory();
+        clearGoldPreview();
+        goldVisible_ = true;
+        showArchivePanel(true, L"Gold bank");
+        showGoldControls(true);
+        SetWindowTextW(goldStatus_, L"Read a shared stash to see its bank balance, or export a recorded transfer.");
+        SetFocus(goldFile_);
+    }
+
+    fs::path exportGold(std::int64_t batch, const fs::path& output)
+    {
+        const auto saved = bettermule::readGoldExport(path_, batch);
+        const std::array copies{bettermule::SaveCopy{saved.filename, saved.character}};
+        bettermule::publishCopies(output, copies);
+        return output / "saves" / saved.filename;
+    }
+
+    void recoverGoldCopy()
+    {
+        const auto index = static_cast<std::size_t>(SendMessageW(goldHistory_, CB_GETCURSEL, 0, 0));
+        if (index >= goldTransfers_.size()) return;
+        const auto batch = goldTransfers_[index].batch;
+        const auto exported = exportGold(batch, newExportFolder(goldOut_));
+        const auto message = L"Gold transfer " + std::to_wstring(batch) + L" exported.\r\n" + exported.wstring();
+        SetWindowTextW(goldStatus_, message.c_str());
+    }
+
+    void moveGold(bettermule::GoldDirection direction)
+    {
+        const auto index = static_cast<std::size_t>(SendMessageW(goldTab_, CB_GETCURSEL, 0, 0));
+        if (index >= goldTabs_.size()) return;
+        const auto tab = goldTabs_[index].number;
+        const auto input = readPath(goldFile_);
+        const auto output = newExportFolder(goldOut_);
+        const auto amountText = readText(goldAmount_);
+        if (amountText.empty() || amountText.size() > 10 ||
+            !std::ranges::all_of(amountText, [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
+            throw std::runtime_error("Enter a positive whole number for the gold amount");
+        }
+        const auto amount = std::stoull(amountText);
+        if (amount > std::numeric_limits<std::uint32_t>::max()) {
+            throw std::runtime_error("Gold amount exceeds the shared stash field size");
+        }
+        if (bettermule::readSave(input) != goldSnapshot_) {
+            throw std::runtime_error("The source changed. Read the shared stash again.");
+        }
+        const auto result = bettermule::transferSharedGold(path_, goldSnapshot_, input.filename(), tab,
+                                                           static_cast<std::uint32_t>(amount), direction);
+        refreshGoldHistory();
+        SetWindowTextW(goldBalance_, wide(result.balance).c_str());
+        fs::path exported;
+        try {
+            exported = exportGold(result.batch, output);
+        } catch (const std::exception& error) {
+            const auto message = L"Gold transfer " + std::to_wstring(result.batch) +
+                L" was recorded. Choose a new folder and export its saved copy.\r\n" + wide(error.what());
+            SetWindowTextW(goldStatus_, message.c_str());
+            return;
+        }
+        SetWindowTextW(goldFile_, exported.c_str());
+        SetWindowTextW(goldOut_, L"");
+        readGoldStash(tab);
+        const auto message = L"Gold transfer " + std::to_wstring(result.batch) + L" exported. Stash gold  " +
+                             std::to_wstring(result.stashGold) + L"\r\n" + exported.wstring();
+        SetWindowTextW(goldStatus_, message.c_str());
     }
 
     void openWithdrawalHistory()
@@ -896,6 +1093,20 @@ private:
             case openHistory: openWithdrawalHistory(); return 0;
             case closeHistory: closeWithdrawalHistory(); return 0;
             case exportHistory: exportHistorySelection(); return 0;
+            case openGold: openGoldBank(); return 0;
+            case closeGold:
+                showGoldControls(false);
+                goldVisible_ = false;
+                showArchivePanel(false, L"");
+                load(path_);
+                SetFocus(goldButton_);
+                return 0;
+            case goldFile: if (goldVisible_ && HIWORD(wParam) == EN_CHANGE) clearGoldPreview(); return 0;
+            case goldRead: readGoldStash(); return 0;
+            case goldTab: if (HIWORD(wParam) == CBN_SELCHANGE) showGoldTab(); return 0;
+            case goldDeposit: moveGold(bettermule::GoldDirection::deposit); return 0;
+            case goldWithdraw: moveGold(bettermule::GoldDirection::withdraw); return 0;
+            case goldRecover: recoverGoldCopy(); return 0;
             case categoryList: if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
             case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case previousPage: if (firstVisible_ >= pageSize) showPage(firstVisible_ - pageSize); return 0;
@@ -950,6 +1161,13 @@ private:
          historyExport_{}, historyStatus_{};
     bool historyVisible_ = false;
     std::vector<bettermule::ArchiveWithdrawal> withdrawals_;
+    HWND goldButton_{}, goldBack_{}, goldFileLabel_{}, goldFile_{}, goldRead_{}, goldTabLabel_{}, goldTab_{},
+         goldAmountLabel_{}, goldAmount_{}, goldDeposit_{}, goldWithdraw_{}, goldOutLabel_{}, goldOut_{},
+         goldHistoryLabel_{}, goldHistory_{}, goldRecover_{}, goldBalanceLabel_{}, goldBalance_{}, goldStatus_{};
+    bool goldVisible_ = false;
+    bettermule::SaveBuffer goldSnapshot_;
+    std::vector<bettermule::SharedGoldTab> goldTabs_;
+    std::vector<bettermule::GoldTransferEntry> goldTransfers_;
     bool rulesVisible_ = false;
     std::vector<bettermule::ArchiveRule> openedRules_;
     bool importVisible_ = false;

@@ -71,6 +71,20 @@ To withdraw items, check rows in the archive and click **Withdraw selected**. Th
 
 Open **Withdrawal history** to recover a save copy at any time. The list shows the batch number, original filename, destination, and item count. Select a withdrawal, enter a new export folder, then click **Export save copy**. This publishes the saved copy without repeating the withdrawal or changing the archive. The command-line equivalent is `--archive-export-withdrawal`.
 
+### Gold bank
+
+Open an archive and choose **Gold bank**. Enter the original filename of a local shared stash and click **Read stash**. Select a supported tab, enter a gold amount and a new export folder, then choose **Deposit to bank** or **Withdraw to stash**.
+
+The archive keeps exact decimal balances for Expansion Softcore, Expansion Hardcore, Warlock Softcore, and Warlock Hardcore. The bank has no game-defined storage limit. Each transfer records the balance change and an edited save copy in one transaction. If an export fails, select its entry under **Recorded transfers** and use **Export saved copy** with a new folder. Use the exported copy for later operations. BetterMule treats byte-identical input as the same snapshot.
+
+This version supports ordinary writable tabs in v99 shared stashes and the first ordinary tab in v105 shared stashes. The app uses a 2.5 million withdrawal ceiling per v99 tab and a conservative 2.5 million combined ceiling for v105 until its higher in-game cap has been verified. This ceiling applies to writing a game save. Character inventory and personal stash gold transfers remain planned.
+
+```powershell
+.\build\bettermule-inspect.exe --archive-gold-balance 'test\BetterMule.sqlite3' ModernSharedStashSoftCoreV2.d2i
+.\build\bettermule-inspect.exe --archive-gold-transfer 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 1 deposit 100000
+.\build\bettermule-inspect.exe --archive-export-gold 'test\BetterMule.sqlite3' 1 'test\after-gold-transfer'
+```
+
 Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory, personal stash, and 3×4 Horadric Cube grid. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
 
 Items occupy their actual footprint. Select an item to see its base name, quality, level, dimensions, and socket contents.
@@ -192,7 +206,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 | Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Equipment, belt, corpse and mercenary views, direct moves, and stack withdrawals remain. |
 | Collection and projects | Rule-sorted internal archive and v105 GoMule import. Project profiles, saved filters, search by item properties, and game-format overflow export remain. |
 | Save history | Copy-only exports and withdrawal recovery. A unified deposit and withdrawal history and backup retention remain. |
-| Gold and reports | Character and stash gold management, Flavie-style collection reports, and text exports remain. |
+| Gold and reports | Shared stash gold bank with separate profile balances and recoverable exports. Character gold, Flavie-style collection reports, and text exports remain. |
 
 See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp](https://github.com/ResurrectedTrader/D2SSharp) as a reference. BetterMule was developed with AI assistance.
 

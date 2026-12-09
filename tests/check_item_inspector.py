@@ -44,8 +44,8 @@ def compact_cube(**position):
     return compact_item(105, "0101" "1111111" "00111", **position)  # box
 
 
-def stash_tab(kind, version, body, *, withdraw_only=False, format=2):
-    header = struct.pack("<IIIIHHB", 0xAA55AA55, format, version, 0, 64 + len(body), 0, kind)
+def stash_tab(kind, version, body, *, withdraw_only=False, format=2, gold=0):
+    header = struct.pack("<IIIIHHB", 0xAA55AA55, format, version, gold, 64 + len(body), 0, kind)
     header = header.ljust(24, b"\x00") + struct.pack("<I", withdraw_only)
     return header.ljust(64, b"\x00") + body
 
@@ -89,6 +89,7 @@ def inspect(executable, path, data, *options, tables=None):
 def drop_sorting_schema(database):
     database.executescript(
         "DROP VIEW sorted_archive; DROP TABLE sorting_item_types; DROP TABLE sorting_rules;"
+        "DROP TABLE gold_transfers; DROP TABLE gold_balances;"
     )
 
 
@@ -374,7 +375,7 @@ def check_archive_withdrawal(executable, root):
         assert (destination / "saves" / patient.name).read_bytes() == expected
 
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (5,)
+        assert db.execute("PRAGMA user_version").fetchone() == (6,)
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -831,7 +832,7 @@ def check_archive_sorting(executable, root):
                             'category="Spare" items=3', 'category="Unsorted" items=0']
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT id, record FROM items WHERE deposit_id=1 ORDER BY id").fetchall() == original_rows
-        assert db.execute("PRAGMA user_version").fetchone() == (5,)
+        assert db.execute("PRAGMA user_version").fetchone() == (6,)
 
     empty_save = root / "SortingWithdrawQA.d2s"
     empty_save.write_bytes(character(105, ()))
@@ -982,6 +983,78 @@ def check_cube_archive(executable, root):
     assert hero.read_bytes() == original
 
 
+def check_gold_bank(executable, root):
+    database = root / "gold.sqlite3"
+    tables = root / "tables"
+    filename = "ModernSharedStashSoftCoreV2.d2i"
+    rules = root / "empty-rules.txt"
+    rules.write_text("", encoding="utf-8")
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    def transfer(path, direction, amount, tab="1"):
+        return run("--archive-gold-transfer", database, path, tab, direction, str(amount))
+
+    def balance(name=filename):
+        result = run("--archive-gold-balance", database, name)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    assert run("--archive-set-rules", database, rules, "--tables", tables).returncode == 0
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript("DROP TABLE gold_transfers; DROP TABLE gold_balances; PRAGMA user_version=5;")
+    assert balance() == "balance=0"
+    assert transfer(root / "absent.d2i", "deposit", 10).returncode == 1
+
+    stash = root / filename
+    first_tab = stash_tab(0, 105, item_list(compact_rune(105, x=0, y=0, stack=None)), gold=2_500_000)
+    for index in range(5):
+        neighbor = stash_tab(0, 105, item_list(compact_rune(105, x=index, y=1, stack=None)), gold=33)
+        original = first_tab + neighbor
+        stash.write_bytes(original)
+        result = transfer(stash, "deposit", 2_500_000)
+        assert result.returncode == 0 and f"balance={(index + 1) * 2_500_000}" in result.stdout, result
+        assert stash.read_bytes() == original
+    assert balance() == "balance=12500000"
+    assert balance("ModernSharedStashHardCoreV2.d2i") == "balance=0"
+    repeat = transfer(stash, "deposit", 2_500_000)
+    assert repeat.returncode == 0 and "batch=5" in repeat.stdout and "repeated=true" in repeat.stdout, repeat
+    assert transfer(stash, "deposit", 1).returncode == 1
+    item_branch = run("--archive-deposit-shared", database, stash, "1", "1", "--tables", tables)
+    assert item_branch.returncode == 1 and "already used" in item_branch.stderr, item_branch
+
+    output = root / "gold-deposit-output"
+    exported = run("--archive-export-gold", database, "5", output)
+    assert exported.returncode == 0, exported.stderr
+    expected = bytearray(original)
+    struct.pack_into("<I", expected, 12, 0)
+    assert (output / "saves" / filename).read_bytes() == expected
+
+    target = output / "saves" / filename
+    blocked = transfer(target, "withdraw", 2_500_001)
+    assert blocked.returncode == 1 and "limit" in blocked.stderr, blocked
+    blocked = transfer(target, "withdraw", 1, tab="2")
+    assert blocked.returncode == 1 and "supported shared gold tab" in blocked.stderr, blocked
+    huge = 10 ** 30
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE gold_balances SET balance = ? WHERE era = 3 AND hardcore = 0", (str(huge),))
+    result = transfer(target, "withdraw", 1_234_567)
+    assert result.returncode == 0 and f"balance={huge - 1_234_567}" in result.stdout, result
+    assert balance() == f"balance={huge - 1_234_567}"
+    assert target.read_bytes() == expected
+
+    legacy = root / "SharedStashHardCoreV2.d2i"
+    legacy_original = stash_tab(0, 99, item_list(), format=1) + stash_tab(
+        0, 99, item_list(), gold=17, format=1
+    )
+    legacy.write_bytes(legacy_original)
+    result = transfer(legacy, "deposit", 10, tab="2")
+    assert result.returncode == 0 and "batch=7 balance=10 stash_gold=7" in result.stdout, result
+    assert balance(legacy.name) == "balance=10"
+    assert legacy.read_bytes() == legacy_original
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -1025,6 +1098,7 @@ def main():
         check_shared_archive_deposit(executable, root)
         check_stacked_archive_deposit(executable, root)
         check_cube_archive(executable, root)
+        check_gold_bank(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)

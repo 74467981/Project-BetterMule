@@ -157,8 +157,8 @@ int checkSchema(const Database& db, bool write)
     constexpr int applicationId = 0x424d554c; // BMUL
     const auto identity = readInteger(db, "PRAGMA application_id");
     const auto version = readInteger(db, "PRAGMA user_version");
-    const bool supported = identity == applicationId && version >= 1 && version <= 5;
-    if (supported && (!write || version == 5)) {
+    const bool supported = identity == applicationId && version >= 1 && version <= 6;
+    if (supported && (!write || version == 6)) {
         return static_cast<int>(version);
     }
     if (!supported && (!write || identity != 0 || version != 0 ||
@@ -215,7 +215,7 @@ int checkSchema(const Database& db, bool write)
                    "CHECK(gomule IN (0, 1)); "
                    "CREATE UNIQUE INDEX gomule_source ON deposits(selection) WHERE gomule = 1");
     }
-    db.execute(R"sql(
+    if (version <= 4) db.execute(R"sql(
         CREATE TABLE sorting_rules (
             priority INTEGER PRIMARY KEY,
             category TEXT NOT NULL,
@@ -245,9 +245,26 @@ int checkSchema(const Database& db, bool write)
                    ), 'Unsorted') AS category
             FROM items
             WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id);
-        PRAGMA user_version = 5;
     )sql");
-    return 5;
+    db.execute(R"sql(
+        CREATE TABLE gold_balances (
+            era INTEGER NOT NULL,
+            hardcore INTEGER NOT NULL,
+            balance TEXT NOT NULL,
+            PRIMARY KEY (era, hardcore)
+        ) WITHOUT ROWID;
+        CREATE TABLE gold_transfers (
+            id INTEGER PRIMARY KEY,
+            filename TEXT NOT NULL,
+            original BLOB NOT NULL UNIQUE,
+            edited BLOB NOT NULL,
+            tab INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            deposit INTEGER NOT NULL CHECK(deposit IN (0, 1))
+        );
+        PRAGMA user_version = 6;
+    )sql");
+    return 6;
 }
 
 void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* sql)
@@ -256,6 +273,26 @@ void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* 
     existing.bind(1, character);
     if (existing.next()) {
         throw std::runtime_error("This save snapshot was already used. Export the recorded batch first.");
+    }
+}
+
+SaveBuffer sharedSnapshotKey(SaveBytes stash, CharacterProfile profile)
+{
+    // Identical shared stashes can belong to different eras and hardcore modes.
+    SaveBuffer key{0, 'B', 'M', 'S', static_cast<std::uint8_t>(profile.era),
+                   static_cast<std::uint8_t>(profile.hardcore)};
+    key.insert(key.end(), stash.begin(), stash.end());
+    return key;
+}
+
+void requireNoSharedDeposit(const Database& db, SaveBytes stash, CharacterProfile profile)
+{
+    Statement existing(db, "SELECT 1 FROM deposits WHERE original = ?1 AND era = ?2 AND hardcore = ?3");
+    existing.bind(1, stash);
+    existing.bind(2, profile.era);
+    existing.bind(3, profile.hardcore);
+    if (existing.next()) {
+        throw std::runtime_error("This save snapshot was already deposited. Export the recorded batch first.");
     }
 }
 std::string checkedFilename(const std::filesystem::path& filename, bool requireCharacter = true)
@@ -321,7 +358,7 @@ std::int64_t insertDeposit(const Database& db, const std::string& filename, Save
 ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::string& filename,
                              SaveBytes source, SaveBytes originalItems, SaveBytes edited,
                              const std::string& selection, CharacterProfile profile,
-                             const ItemList& list, const std::vector<std::size_t>& indices)
+                             const ItemList& list, const std::vector<std::size_t>& indices, bool shared = false)
 {
     Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
     Transaction transaction(db);
@@ -337,7 +374,13 @@ ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::st
             return {existing.integer(0), indices.size(), true};
         }
     }
-    requireUnusedSnapshot(db, source, "SELECT 1 FROM withdrawals WHERE original = ?1");
+    if (shared) {
+        const auto key = sharedSnapshotKey(source, profile);
+        requireUnusedSnapshot(db, key, "SELECT 1 FROM gold_transfers WHERE original = ?1");
+        requireUnusedSnapshot(db, key, "SELECT 1 FROM withdrawals WHERE original = ?1");
+    } else {
+        requireUnusedSnapshot(db, source, "SELECT 1 FROM withdrawals WHERE original = ?1");
+    }
     const auto batch = insertDeposit(db, filename, source, originalItems, edited, selection,
                                      profile, list, indices, false);
     transaction.commit();
@@ -395,7 +438,7 @@ ArchiveBatch depositSharedItems(const std::filesystem::path& archive, SaveBytes 
         selection += std::to_string(index) + ',';
     }
     return depositSnapshot(archive, name, stash, extracted.originalTab, extracted.edited, selection,
-                           profile, extracted.items, indices);
+                           profile, extracted.items, indices, true);
 }
 
 ArchiveBatch depositSharedStack(const std::filesystem::path& archive, SaveBytes stash,
@@ -414,7 +457,7 @@ ArchiveBatch depositSharedStack(const std::filesystem::path& archive, SaveBytes 
     const auto selection = "stack:" + std::to_string(tab) + ':' + std::to_string(item) + ':' +
                            std::to_string(quantity);
     return depositSnapshot(archive, name, stash, extracted.unit, extracted.edited, selection,
-                           profile, units, indices);
+                           profile, units, indices, true);
 }
 
 ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
@@ -528,14 +571,7 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
 {
     const auto name = checkedFilename(filename, !shared);
     const auto profile = shared ? sharedStashProfile(name) : offlineCharacterProfile(save);
-    // Two empty shared stashes can be byte-identical across eras and modes.
-    // Namespace their retry keys while retaining the complete original bytes.
-    SaveBuffer sharedSnapshot;
-    if (shared) {
-        sharedSnapshot = {0, 'B', 'M', 'S', static_cast<std::uint8_t>(profile.era),
-                          static_cast<std::uint8_t>(profile.hardcore)};
-        sharedSnapshot.insert(sharedSnapshot.end(), save.begin(), save.end());
-    }
+    const auto sharedSnapshot = shared ? sharedSnapshotKey(save, profile) : SaveBuffer{};
     const SaveBytes snapshot = shared ? SaveBytes{sharedSnapshot} : save;
     std::ranges::sort(ids);
     if (ids.empty() || ids.front() == 0 ||
@@ -561,7 +597,10 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
             return {existing.integer(0), ids.size(), true};
         }
     }
-    if (!shared) {
+    if (shared) {
+        requireUnusedSnapshot(db, snapshot, "SELECT 1 FROM gold_transfers WHERE original = ?1");
+        requireNoSharedDeposit(db, save, profile);
+    } else {
         requireUnusedSnapshot(db, save, "SELECT 1 FROM deposits WHERE original = ?1");
     }
 
@@ -972,6 +1011,135 @@ std::vector<ArchiveWithdrawal> listArchiveWithdrawals(const std::filesystem::pat
     while (query.next()) {
         result.push_back({query.integer(0), query.string(1), static_cast<std::size_t>(query.integer(3)),
                           static_cast<std::size_t>(query.integer(2)), query.integer(4) != 0});
+    }
+    return result;
+}
+
+namespace {
+
+std::string goldBalance(const Database& db, CharacterProfile profile)
+{
+    Statement balance(db, "SELECT balance FROM gold_balances WHERE era = ?1 AND hardcore = ?2");
+    balance.bind(1, profile.era);
+    balance.bind(2, profile.hardcore);
+    if (!balance.next()) return "0";
+    auto digits = balance.string(0);
+    if (digits.empty() || (digits.size() > 1 && digits.front() == '0') ||
+        !std::ranges::all_of(digits, [](char digit) { return digit >= '0' && digit <= '9'; })) {
+        throw std::runtime_error("Invalid gold balance in archive");
+    }
+    return digits;
+}
+
+std::string updateBalance(std::string digits, std::uint32_t amount, bool deposit)
+{
+    const auto requested = std::to_string(amount);
+    if (!deposit && (digits.size() < requested.size() || (digits.size() == requested.size() && digits < requested))) {
+        throw std::runtime_error("The archive bank has insufficient gold for this profile");
+    }
+    std::int64_t carry = deposit ? std::int64_t{amount} : -std::int64_t{amount};
+    for (auto digit = digits.rbegin(); digit != digits.rend() && carry != 0; ++digit) {
+        const auto value = *digit - '0' + carry;
+        const auto remainder = (value % 10 + 10) % 10;
+        *digit = static_cast<char>('0' + remainder);
+        carry = (value - remainder) / 10;
+    }
+    if (carry > 0) digits.insert(0, std::to_string(carry));
+    const auto significant = digits.find_first_not_of('0');
+    return significant == digits.npos ? "0" : digits.substr(significant);
+}
+
+} // namespace
+
+std::string readGoldBalance(const std::filesystem::path& archive, CharacterProfile profile)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    return checkSchema(db, false) < 6 ? "0" : goldBalance(db, profile);
+}
+
+GoldTransfer transferSharedGold(const std::filesystem::path& archive, SaveBytes stash,
+                                 const std::filesystem::path& filename, std::size_t tabNumber,
+                                 std::uint32_t amount, GoldDirection direction)
+{
+    if (amount == 0) throw std::runtime_error("Enter a positive gold amount");
+    const auto name = checkedFilename(filename, false);
+    const auto profile = sharedStashProfile(name);
+    const auto tabs = readSharedGoldTabs(stash);
+    const auto tab = std::ranges::find(tabs, tabNumber, &SharedGoldTab::number);
+    if (tab == tabs.end()) throw std::runtime_error("Choose a supported shared gold tab");
+
+    const bool deposit = direction == GoldDirection::deposit;
+    const auto key = sharedSnapshotKey(stash, profile);
+    Database db(archive, SQLITE_OPEN_READWRITE);
+    Transaction transaction(db);
+    checkSchema(db, true);
+    {
+        Statement existing(db, "SELECT id, tab, amount, deposit FROM gold_transfers WHERE original = ?1");
+        existing.bind(1, key);
+        if (existing.next()) {
+            if (existing.integer(1) != static_cast<std::int64_t>(tabNumber) ||
+                existing.integer(2) != amount || existing.integer(3) != deposit) {
+                throw std::runtime_error("This stash snapshot already has a gold transfer. Export that batch first.");
+            }
+            const auto gold = deposit ? tab->gold - amount : tab->gold + amount;
+            return {existing.integer(0), goldBalance(db, profile), gold, true};
+        }
+    }
+    requireUnusedSnapshot(db, key, "SELECT 1 FROM withdrawals WHERE original = ?1");
+    requireNoSharedDeposit(db, stash, profile);
+    if (deposit && amount > tab->gold) throw std::runtime_error("The shared stash has insufficient gold");
+    if (!deposit && amount > tab->room) throw std::runtime_error("The transfer would exceed the shared stash gold limit");
+
+    const auto balance = updateBalance(goldBalance(db, profile), amount, deposit);
+    const auto gold = deposit ? tab->gold - amount : tab->gold + amount;
+    const auto edited = replaceSharedGold(stash, *tab, gold);
+    Statement storeBalance(db, "INSERT INTO gold_balances(era, hardcore, balance) VALUES (?1, ?2, ?3) "
+                              "ON CONFLICT(era, hardcore) DO UPDATE SET balance = excluded.balance");
+    storeBalance.bind(1, profile.era);
+    storeBalance.bind(2, profile.hardcore);
+    storeBalance.bind(3, balance);
+    storeBalance.next();
+    Statement storeTransfer(db, "INSERT INTO gold_transfers(filename, original, edited, tab, amount, deposit) "
+                               "VALUES (?1, ?2, ?3, ?4, ?5, ?6)");
+    storeTransfer.bind(1, name);
+    storeTransfer.bind(2, key);
+    storeTransfer.bind(3, edited);
+    storeTransfer.bind(4, static_cast<std::int64_t>(tabNumber));
+    storeTransfer.bind(5, amount);
+    storeTransfer.bind(6, deposit);
+    storeTransfer.next();
+    const auto batch = sqlite3_last_insert_rowid(db.get());
+    transaction.commit();
+    return {batch, balance, gold, false};
+}
+
+ArchiveExport readGoldExport(const std::filesystem::path& archive, std::int64_t batch)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    if (checkSchema(db, false) < 6) throw std::runtime_error("Archive has no gold transfers");
+    Statement stored(db, "SELECT filename, edited FROM gold_transfers WHERE id = ?1");
+    stored.bind(1, batch);
+    if (!stored.next()) throw std::runtime_error("Gold transfer batch does not exist");
+    const auto name = stored.string(0);
+    const std::filesystem::path filename{std::u8string(name.begin(), name.end())};
+    sharedStashProfile(checkedFilename(filename, false));
+    auto bytes = stored.bytes(1);
+    if (readSharedGoldTabs(bytes).empty()) throw std::runtime_error("Archive export has no supported gold tab");
+    return {filename, std::move(bytes)};
+}
+
+std::vector<GoldTransferEntry> listGoldTransfers(const std::filesystem::path& archive)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    if (checkSchema(db, false) < 6) return {};
+    Statement stored(db, "SELECT id, filename, tab, amount, deposit FROM gold_transfers ORDER BY id DESC");
+    std::vector<GoldTransferEntry> result;
+    while (stored.next()) {
+        result.push_back({stored.integer(0), stored.string(1), static_cast<std::size_t>(stored.integer(2)),
+                          static_cast<std::uint32_t>(stored.integer(3)), stored.integer(4) != 0});
     }
     return result;
 }

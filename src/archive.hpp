@@ -74,6 +74,23 @@ struct ArchiveWithdrawal {
     bool shared;
 };
 
+enum class GoldDirection { deposit, withdraw };
+
+struct GoldTransfer {
+    std::int64_t batch;
+    std::string balance;
+    std::uint32_t stashGold;
+    bool repeated;
+};
+
+struct GoldTransferEntry {
+    std::int64_t batch;
+    std::string filename;
+    std::size_t tab;
+    std::uint32_t amount;
+    bool deposit;
+};
+
 ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
                                      const std::filesystem::path& filename,
                                      std::vector<std::size_t> indices, const GameTables* tables);
@@ -108,5 +125,11 @@ ArchiveContents readArchiveContents(const std::filesystem::path& archive);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);
 std::vector<ArchiveWithdrawal> listArchiveWithdrawals(const std::filesystem::path& archive);
+std::string readGoldBalance(const std::filesystem::path& archive, CharacterProfile profile);
+GoldTransfer transferSharedGold(const std::filesystem::path& archive, SaveBytes stash,
+                                 const std::filesystem::path& filename, std::size_t tab,
+                                 std::uint32_t amount, GoldDirection direction);
+ArchiveExport readGoldExport(const std::filesystem::path& archive, std::int64_t batch);
+std::vector<GoldTransferEntry> listGoldTransfers(const std::filesystem::path& archive);
 
 } // namespace bettermule

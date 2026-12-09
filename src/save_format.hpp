@@ -33,6 +33,13 @@ struct CharacterProfile {
     bool hardcore;
 };
 
+struct SharedGoldTab {
+    std::size_t number;
+    std::size_t offset;
+    std::uint32_t gold;
+    std::uint32_t room;
+};
+
 std::uint32_t readLittleEndian(SaveBytes bytes);
 void writeLittleEndian(std::span<std::uint8_t> bytes, std::uint32_t value);
 std::uint32_t saveChecksum(SaveBytes bytes, std::size_t checksumOffset);
@@ -41,5 +48,7 @@ CharacterProfile offlineCharacterProfile(SaveBytes bytes);
 void updateCharacterHeader(SaveBuffer& bytes);
 std::vector<StashTab> readStashTabs(SaveBytes bytes);
 SaveBytes stashTabContents(SaveBytes bytes, const StashTab& tab);
+std::vector<SharedGoldTab> readSharedGoldTabs(SaveBytes bytes);
+SaveBuffer replaceSharedGold(SaveBytes bytes, const SharedGoldTab& tab, std::uint32_t gold);
 
 } // namespace bettermule

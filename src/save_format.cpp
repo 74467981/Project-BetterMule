@@ -13,6 +13,8 @@ constexpr std::uint32_t saveMagic = 0xaa55aa55;
 constexpr std::size_t characterHeaderSize = 16;
 constexpr std::size_t characterSizeOffset = 8;
 constexpr std::size_t checksumOffset = 12;
+constexpr std::size_t stashGoldOffset = 12;
+constexpr std::uint32_t sharedGoldLimit = 2'500'000;
 
 } // namespace
 
@@ -169,6 +171,38 @@ std::vector<StashTab> readStashTabs(SaveBytes bytes)
 SaveBytes stashTabContents(SaveBytes bytes, const StashTab& tab)
 {
     return bytes.subspan(tab.offset + stashHeaderSize, tab.size - stashHeaderSize);
+}
+
+std::vector<SharedGoldTab> readSharedGoldTabs(SaveBytes bytes)
+{
+    const auto tabs = readStashTabs(bytes);
+    std::uint64_t modernGold = 0;
+    for (const auto& tab : tabs) {
+        if (tab.format == 2 && tab.version == 105 && tab.type == 0 && !tab.withdrawOnly) {
+            modernGold += readLittleEndian(bytes.subspan(tab.offset + stashGoldOffset, 4));
+        }
+    }
+    std::vector<SharedGoldTab> result;
+    for (std::size_t index = 0; index < tabs.size(); ++index) {
+        const auto& tab = tabs[index];
+        const bool legacy = tab.format == 1 && tab.version == 99;
+        const bool modern = index == 0 && tab.format == 2 && tab.version == 105;
+        const auto header = bytes.subspan(tab.offset, stashHeaderSize);
+        const auto season = readLittleEndian(header.subspan(18, 2));
+        if ((!legacy && !modern) || tab.type != 0 || tab.withdrawOnly || season != 0) continue;
+        const auto gold = readLittleEndian(header.subspan(stashGoldOffset, 4));
+        const auto total = modern ? modernGold : gold;
+        const auto room = total < sharedGoldLimit ? static_cast<std::uint32_t>(sharedGoldLimit - total) : 0u;
+        result.push_back({index + 1, tab.offset, gold, room});
+    }
+    return result;
+}
+
+SaveBuffer replaceSharedGold(SaveBytes bytes, const SharedGoldTab& tab, std::uint32_t gold)
+{
+    SaveBuffer edited(bytes.begin(), bytes.end());
+    writeLittleEndian(std::span{edited}.subspan(tab.offset + stashGoldOffset, 4), gold);
+    return edited;
 }
 
 } // namespace bettermule

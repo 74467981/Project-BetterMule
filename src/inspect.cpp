@@ -398,6 +398,44 @@ int archiveExport(const fs::path& archive, const fs::path& batch, const fs::path
     }
 }
 
+int archiveGold(std::string_view action, const fs::path& archive, const fs::path& file,
+                 const fs::path& tab = {}, const fs::path& direction = {}, const fs::path& amount = {})
+{
+    try {
+        if (action == "balance") {
+            const auto filename = file.filename().u8string();
+            const auto profile = bettermule::sharedStashProfile(std::string{filename.begin(), filename.end()});
+            std::cout << "balance=" << bettermule::readGoldBalance(archive, profile) << '\n';
+        } else if (action == "export") {
+            const auto batch = parseNumber(file.string());
+            if (batch > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                throw std::runtime_error("Batch number is too large");
+            }
+            const auto saved = bettermule::readGoldExport(archive, static_cast<std::int64_t>(batch));
+            const std::array copies{SaveCopy{saved.filename, saved.character}};
+            publishCopies(tab, copies);
+            std::cout << "Exported gold batch " << batch << '\n';
+        } else {
+            if (direction != "deposit" && direction != "withdraw") {
+                throw std::runtime_error("Gold direction must be deposit or withdraw");
+            }
+            const auto gold = parseNumber(amount.string());
+            if (gold > std::numeric_limits<std::uint32_t>::max()) {
+                throw std::runtime_error("Gold amount exceeds the shared stash field size");
+            }
+            const auto result = bettermule::transferSharedGold(archive, readSave(file), file.filename(),
+                parseNumber(tab.string()), static_cast<std::uint32_t>(gold),
+                direction == "deposit" ? bettermule::GoldDirection::deposit : bettermule::GoldDirection::withdraw);
+            std::cout << "batch=" << result.batch << " balance=" << result.balance << " stash_gold=" << result.stashGold
+                      << " repeated=" << std::boolalpha << result.repeated << '\n';
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Gold bank failed: " << error.what() << '\n';
+        return 1;
+    }
+}
+
 } // namespace
 
 #ifdef _WIN32
@@ -455,6 +493,15 @@ int main(int argc, char* argv[])
     if (argc == 5 && operation == "--archive-export") {
         return archiveExport(argv[2], argv[3], argv[4]);
     }
+    if (argc == 4 && operation == "--archive-gold-balance") {
+        return archiveGold("balance", argv[2], argv[3]);
+    }
+    if (argc == 5 && operation == "--archive-export-gold") {
+        return archiveGold("export", argv[2], argv[3], argv[4]);
+    }
+    if (argc == 7 && operation == "--archive-gold-transfer") {
+        return archiveGold("transfer", argv[2], argv[3], argv[4], argv[5], argv[6]);
+    }
     if (operation == "--archive-withdraw" || operation == "--archive-withdraw-shared") {
         const bool shared = operation == "--archive-withdraw-shared";
         if (argc == 6) {
@@ -483,6 +530,9 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-categories <archive>\n"
                  "       bettermule-inspect --archive-list <archive> [--category <name>]\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
+                 "       bettermule-inspect --archive-gold-balance <archive> <stash-filename.d2i>\n"
+                 "       bettermule-inspect --archive-gold-transfer <archive> <stash.d2i> <tab> <deposit|withdraw> <amount>\n"
+                 "       bettermule-inspect --archive-export-gold <archive> <batch> <new-directory>\n"
                  "       bettermule-inspect --archive-withdraw <archive> <character.d2s> "
                  "<inventory|personal-stash|cube> <item-ids> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-withdraw-shared <archive> <stash.d2i> "
