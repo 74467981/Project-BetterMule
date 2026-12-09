@@ -57,6 +57,18 @@ struct Row {
     std::size_t id;
 };
 
+struct GoldTarget {
+    std::int64_t id;
+    std::uint32_t gold;
+    std::uint32_t room;
+};
+
+std::wstring goldTargetName(std::int64_t id)
+{
+    if (id > 0) return L"Tab " + std::to_wstring(id);
+    return id == static_cast<std::int64_t>(bettermule::CharacterGoldSlot::wallet) ? L"Wallet" : L"Personal stash";
+}
+
 class ArchiveWindow {
 public:
     ArchiveWindow() = default;
@@ -287,16 +299,16 @@ private:
         historyStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         goldButton_ = makeControl(0, L"BUTTON", L"Gold bank", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, openGold);
         goldBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, closeGold);
-        goldFileLabel_ = makeControl(0, L"STATIC", L"Shared stash file", SS_LEFT);
+        goldFileLabel_ = makeControl(0, L"STATIC", L"Character or stash file", SS_LEFT);
         goldFile_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, goldFile);
-        goldRead_ = makeControl(0, L"BUTTON", L"Read stash", WS_TABSTOP | BS_PUSHBUTTON, goldRead);
+        goldRead_ = makeControl(0, L"BUTTON", L"Read save", WS_TABSTOP | BS_PUSHBUTTON, goldRead);
         goldTabLabel_ = makeControl(0, L"STATIC", L"Gold source or target", SS_LEFT);
         goldTab_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, goldTab);
         goldAmountLabel_ = makeControl(0, L"STATIC", L"Gold amount", SS_LEFT);
         goldAmount_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER);
         SendMessageW(goldAmount_, EM_SETLIMITTEXT, 10, 0);
         goldDeposit_ = makeControl(0, L"BUTTON", L"Deposit to bank", WS_TABSTOP | BS_PUSHBUTTON, goldDeposit);
-        goldWithdraw_ = makeControl(0, L"BUTTON", L"Withdraw to stash", WS_TABSTOP | BS_PUSHBUTTON, goldWithdraw);
+        goldWithdraw_ = makeControl(0, L"BUTTON", L"Withdraw from bank", WS_TABSTOP | BS_PUSHBUTTON, goldWithdraw);
         goldOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
         goldOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
         goldHistoryLabel_ = makeControl(0, L"STATIC", L"Recorded transfers", SS_LEFT);
@@ -531,7 +543,7 @@ private:
         SendMessageW(goldHistory_, CB_RESETCONTENT, 0, 0);
         for (const auto& entry : goldTransfers_) {
             const auto label = L"#" + std::to_wstring(entry.batch) + (entry.deposit ? L"  Deposit " : L"  Withdraw ") +
-                std::to_wstring(entry.amount) + L"  ·  Tab " + std::to_wstring(entry.tab) + L"  ·  " + wide(entry.filename);
+                std::to_wstring(entry.amount) + L"  ·  " + goldTargetName(entry.target) + L"  ·  " + wide(entry.filename);
             SendMessageW(goldHistory_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         SendMessageW(goldHistory_, CB_SETCURSEL, 0, 0);
@@ -553,20 +565,33 @@ private:
         const auto index = static_cast<std::size_t>(SendMessageW(goldTab_, CB_GETCURSEL, 0, 0));
         if (index >= goldTabs_.size()) return;
         const auto& tab = goldTabs_[index];
-        const auto message = L"Gold in stash  " + std::to_wstring(tab.gold) +
+        const auto message = goldTargetName(tab.id) + L" gold  " + std::to_wstring(tab.gold) +
             L"\r\nAvailable space for withdrawals  " + std::to_wstring(tab.room);
         SetWindowTextW(goldStatus_, message.c_str());
     }
 
-    void readGoldStash(std::size_t preferredTab = 0)
+    void readGoldSave(std::optional<std::int64_t> preferredTarget = std::nullopt)
     {
         clearGoldPreview();
         const auto file = readPath(goldFile_);
-        const auto encoded = file.filename().u8string();
-        const auto profile = bettermule::sharedStashProfile(std::string{encoded.begin(), encoded.end()});
         auto bytes = bettermule::readSave(file);
-        auto tabs = bettermule::readSharedGoldTabs(bytes);
-        if (tabs.empty()) throw std::runtime_error("No supported writable shared gold tab in this save");
+        bettermule::CharacterProfile profile{};
+        std::vector<GoldTarget> tabs;
+        if (file.extension() == L".d2s") {
+            profile = bettermule::offlineCharacterProfile(bytes);
+            const auto gold = bettermule::readCharacterGold(bytes);
+            tabs = {{static_cast<std::int64_t>(bettermule::CharacterGoldSlot::wallet),
+                     gold.wallet, gold.walletLimit - std::min(gold.wallet, gold.walletLimit)},
+                    {static_cast<std::int64_t>(bettermule::CharacterGoldSlot::personalStash),
+                     gold.personalStash, gold.personalStashLimit - std::min(gold.personalStash, gold.personalStashLimit)}};
+        } else {
+            const auto encoded = file.filename().u8string();
+            profile = bettermule::sharedStashProfile(std::string{encoded.begin(), encoded.end()});
+            for (const auto& tab : bettermule::readSharedGoldTabs(bytes)) {
+                tabs.push_back({static_cast<std::int64_t>(tab.number), tab.gold, tab.room});
+            }
+            if (tabs.empty()) throw std::runtime_error("No supported writable shared gold tab in this save");
+        }
         const auto account = std::wstring{profile.era == 3 ? L"Warlock " : L"Expansion "} +
                              (profile.hardcore ? L"Hardcore" : L"Softcore");
         const auto balance = wide(bettermule::readGoldBalance(path_, profile)) + L"  ·  " + account;
@@ -574,9 +599,9 @@ private:
         int selected = 0;
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto& tab = tabs[index];
-            const auto label = L"Tab " + std::to_wstring(tab.number) + L"  ·  " + std::to_wstring(tab.gold);
+            const auto label = goldTargetName(tab.id) + L"  ·  " + std::to_wstring(tab.gold);
             SendMessageW(goldTab_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-            if (preferredTab == tab.number) selected = static_cast<int>(index);
+            if (preferredTarget == tab.id) selected = static_cast<int>(index);
         }
         goldSnapshot_ = std::move(bytes);
         goldTabs_ = std::move(tabs);
@@ -594,7 +619,7 @@ private:
         goldVisible_ = true;
         showArchivePanel(true, L"Gold bank");
         showGoldControls(true);
-        SetWindowTextW(goldStatus_, L"Read a shared stash to see its bank balance, or export a recorded transfer.");
+        SetWindowTextW(goldStatus_, L"Read a character or shared stash to see its bank balance, or export a recorded transfer.");
         SetFocus(goldFile_);
     }
 
@@ -620,7 +645,7 @@ private:
     {
         const auto index = static_cast<std::size_t>(SendMessageW(goldTab_, CB_GETCURSEL, 0, 0));
         if (index >= goldTabs_.size()) return;
-        const auto tab = goldTabs_[index].number;
+        const auto target = goldTabs_[index].id;
         const auto input = readPath(goldFile_);
         const auto output = newExportFolder(goldOut_);
         const auto amountText = readText(goldAmount_);
@@ -630,13 +655,17 @@ private:
         }
         const auto amount = std::stoull(amountText);
         if (amount > std::numeric_limits<std::uint32_t>::max()) {
-            throw std::runtime_error("Gold amount exceeds the shared stash field size");
+            throw std::runtime_error("Gold amount exceeds the save field size");
         }
         if (bettermule::readSave(input) != goldSnapshot_) {
-            throw std::runtime_error("The source changed. Read the shared stash again.");
+            throw std::runtime_error("The source changed. Read the save again.");
         }
-        const auto result = bettermule::transferSharedGold(path_, goldSnapshot_, input.filename(), tab,
-                                                           static_cast<std::uint32_t>(amount), direction);
+        const auto result = target > 0
+            ? bettermule::transferSharedGold(path_, goldSnapshot_, input.filename(), static_cast<std::size_t>(target),
+                                            static_cast<std::uint32_t>(amount), direction)
+            : bettermule::transferCharacterGold(path_, goldSnapshot_, input.filename(),
+                                                static_cast<bettermule::CharacterGoldSlot>(target),
+                                                static_cast<std::uint32_t>(amount), direction);
         refreshGoldHistory();
         SetWindowTextW(goldBalance_, wide(result.balance).c_str());
         fs::path exported;
@@ -650,9 +679,10 @@ private:
         }
         SetWindowTextW(goldFile_, exported.c_str());
         SetWindowTextW(goldOut_, L"");
-        readGoldStash(tab);
-        const auto message = L"Gold transfer " + std::to_wstring(result.batch) + L" exported. Stash gold  " +
-                             std::to_wstring(result.stashGold) + L"\r\n" + exported.wstring();
+        readGoldSave(target);
+        const auto message = L"Gold transfer " + std::to_wstring(result.batch) + L" exported. " +
+                             goldTargetName(target) + L" gold  " + std::to_wstring(result.saveGold) +
+                             L"\r\n" + exported.wstring();
         SetWindowTextW(goldStatus_, message.c_str());
     }
 
@@ -1102,7 +1132,7 @@ private:
                 SetFocus(goldButton_);
                 return 0;
             case goldFile: if (goldVisible_ && HIWORD(wParam) == EN_CHANGE) clearGoldPreview(); return 0;
-            case goldRead: readGoldStash(); return 0;
+            case goldRead: readGoldSave(); return 0;
             case goldTab: if (HIWORD(wParam) == CBN_SELCHANGE) showGoldTab(); return 0;
             case goldDeposit: moveGold(bettermule::GoldDirection::deposit); return 0;
             case goldWithdraw: moveGold(bettermule::GoldDirection::withdraw); return 0;
@@ -1166,7 +1196,7 @@ private:
          goldHistoryLabel_{}, goldHistory_{}, goldRecover_{}, goldBalanceLabel_{}, goldBalance_{}, goldStatus_{};
     bool goldVisible_ = false;
     bettermule::SaveBuffer goldSnapshot_;
-    std::vector<bettermule::SharedGoldTab> goldTabs_;
+    std::vector<GoldTarget> goldTabs_;
     std::vector<bettermule::GoldTransferEntry> goldTransfers_;
     bool rulesVisible_ = false;
     std::vector<bettermule::ArchiveRule> openedRules_;

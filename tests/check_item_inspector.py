@@ -54,7 +54,7 @@ def item_list(*records):
     return b"JM" + struct.pack("<H", len(records)) + b"".join(records)
 
 
-def character(version, records=None, *, era=3, hardcore=False):
+def character(version, records=None, *, era=3, hardcore=False, stats=()):
     stats_offset, skills_offset = (765, 42) if version == 99 else (833, 26)
     data = bytearray(stats_offset)
     data[skills_offset] = 2
@@ -63,7 +63,9 @@ def character(version, records=None, *, era=3, hardcore=False):
         data[20] = 4 if hardcore else 0
     elif version == 99:
         data[36] = 0x20 | (4 if hardcore else 0)
-    data += b"gf" + bits_to_bytes("1" * 9) + b"if\x00\x00"
+    stat_widths = (10, 10, 10, 10, 10, 8, 21, 21, 21, 21, 21, 21, 7, 32, 25, 25)
+    bits = "".join(little_bits(stat, 9) + little_bits(value, stat_widths[stat]) for stat, value in stats)
+    data += b"gf" + bits_to_bytes(bits + "1" * 9) + b"if\x00\x00"
     data += item_list(*(records if records is not None else (compact_rune(version),)))
     data += b"JM\x00\x00"
     struct.pack_into("<III", data, 0, 0xAA55AA55, version, len(data))
@@ -375,7 +377,7 @@ def check_archive_withdrawal(executable, root):
         assert (destination / "saves" / patient.name).read_bytes() == expected
 
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (6,)
+        assert db.execute("PRAGMA user_version").fetchone() == (7,)
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -832,7 +834,7 @@ def check_archive_sorting(executable, root):
                             'category="Spare" items=3', 'category="Unsorted" items=0']
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT id, record FROM items WHERE deposit_id=1 ORDER BY id").fetchall() == original_rows
-        assert db.execute("PRAGMA user_version").fetchone() == (6,)
+        assert db.execute("PRAGMA user_version").fetchone() == (7,)
 
     empty_save = root / "SortingWithdrawQA.d2s"
     empty_save.write_bytes(character(105, ()))
@@ -1055,6 +1057,60 @@ def check_gold_bank(executable, root):
     assert legacy.read_bytes() == legacy_original
 
 
+def check_character_gold_bank(executable, root):
+    database = root / "character-gold.sqlite3"
+    tables = root / "tables"
+    stash = root / "ModernSharedStashSoftCoreV2.d2i"
+    stash.write_bytes(stash_tab(0, 105, item_list(), gold=30_000))
+    rules = root / "empty-rules.txt"
+    rules.write_text("", encoding="utf-8")
+    hero = root / "GoldKeeper.d2s"
+    rune = compact_rune(105, page=1, x=0, y=0, stack=None)
+    original = character(105, [rune], stats=((0, 32), (12, 12), (13, 42000), (15, 2_490_000)))
+    hero.write_bytes(original)
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    def transfer(path, destination, direction, amount):
+        return run("--archive-gold-transfer", database, path, destination, direction, str(amount))
+
+    assert run("--archive-set-rules", database, rules, "--tables", tables).returncode == 0
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("PRAGMA user_version=6")
+    assert transfer(stash, "1", "deposit", 25_000).returncode == 0
+    assert transfer(hero, "wallet", "deposit", 1).returncode == 1
+    assert "character gold limit" in transfer(hero, "personal-stash", "withdraw", 10_001).stderr
+    assert "character gold limit" in transfer(hero, "wallet", "withdraw", 120_001).stderr
+    assert "insufficient gold" in transfer(hero, "wallet", "withdraw", 25_001).stderr
+    result = transfer(hero, "wallet", "withdraw", 15_000)
+    assert result.returncode == 0 and "batch=2 balance=10000 character_gold=15000" in result.stdout, result
+    repeat = transfer(hero, "wallet", "withdraw", 15_000)
+    assert repeat.returncode == 0 and "repeated=true" in repeat.stdout, repeat
+    assert transfer(hero, "personal-stash", "deposit", 100).returncode == 1
+    assert run("--archive-deposit", database, hero, "1", "--tables", tables).returncode == 1
+
+    output = root / "wallet-output"
+    exported = run("--archive-export-gold", database, "2", output)
+    assert exported.returncode == 0, exported.stderr
+    edited = output / "saves" / hero.name
+    assert edited.read_bytes() == character(
+        105, [rune], stats=((0, 32), (12, 12), (13, 42000), (14, 15_000), (15, 2_490_000))
+    )
+    result = transfer(edited, "personal-stash", "deposit", 500_000)
+    assert result.returncode == 0 and "balance=510000 character_gold=1990000" in result.stdout, result
+    recovered = root / "character-gold-recovery"
+    assert run("--archive-export-gold", database, "3", recovered).returncode == 0
+    assert (recovered / "saves" / hero.name).read_bytes() == character(
+        105, [rune], stats=((0, 32), (12, 12), (13, 42000), (14, 15_000), (15, 1_990_000))
+    )
+    assert hero.read_bytes() == original
+    assert run("--archive-gold-balance", database, hero).stdout.strip() == "balance=510000"
+    hard = root / "HardcoreGold.d2s"
+    hard.write_bytes(character(105, [], hardcore=True, stats=((12, 12),)))
+    assert run("--archive-gold-balance", database, hard).stdout.strip() == "balance=0"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -1099,6 +1155,7 @@ def main():
         check_stacked_archive_deposit(executable, root)
         check_cube_archive(executable, root)
         check_gold_bank(executable, root)
+        check_character_gold_bank(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)

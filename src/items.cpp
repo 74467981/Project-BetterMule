@@ -26,6 +26,13 @@ constexpr unsigned durabilityStat = 72;
 constexpr unsigned maxDurabilityStat = 73;
 constexpr unsigned socketsStat = 194;
 constexpr unsigned questDifficultyStat = 356;
+constexpr std::array playerStatWidths{10u, 10u, 10u, 10u, 10u, 8u, 21u, 21u,
+                                      21u, 21u, 21u, 21u, 7u, 32u, 25u, 25u};
+constexpr unsigned playerLevelStat = 12;
+constexpr unsigned playerGoldStat = 14;
+constexpr unsigned stashGoldStat = 15;
+constexpr unsigned playerStatsEnd = 511;
+constexpr std::size_t modernPlayerStats = 833;
 
 class BitReader {
 public:
@@ -54,6 +61,47 @@ private:
     SaveBytes data_;
     std::size_t position_ = 0;
 };
+
+template<typename Handler>
+void readPlayerStats(BitReader& reader, Handler entry)
+{
+    if (reader.read(16) != 0x6667) throw std::runtime_error("Missing player stats marker");
+    for (auto id = reader.read(9); id != playerStatsEnd; id = reader.read(9)) {
+        if (id >= playerStatWidths.size()) throw std::runtime_error("Unsupported player stat ID");
+        entry(id, reader.read(playerStatWidths[id]));
+    }
+    reader.align();
+}
+
+struct PlayerStats {
+    std::array<std::optional<unsigned>, playerStatWidths.size()> values;
+    std::vector<unsigned> order;
+    std::size_t end;
+};
+
+PlayerStats readGoldStats(SaveBytes bytes)
+{
+    offlineCharacterProfile(bytes);
+    if (bytes.size() < modernPlayerStats) throw std::runtime_error("Truncated character before player stats");
+    BitReader reader(bytes, modernPlayerStats);
+    PlayerStats stats{};
+    readPlayerStats(reader, [&](unsigned id, unsigned value) {
+        if (stats.values[id]) throw std::runtime_error("Repeated player stat ID");
+        stats.values[id] = value;
+        stats.order.push_back(id);
+    });
+    stats.end = reader.bytePosition();
+    if (reader.read(16) != 0x6669) throw std::runtime_error("Missing player skills marker");
+    return stats;
+}
+
+void appendBits(SaveBuffer& bytes, std::size_t& bit, unsigned count, unsigned value)
+{
+    for (unsigned index = 0; index < count; ++index, ++bit) {
+        if (bit % 8 == 0) bytes.push_back(0);
+        bytes.back() |= static_cast<std::uint8_t>(((value >> index) & 1u) << (bit % 8));
+    }
+}
 
 // D2R's on-disk prefix codes, verified against D2SSharp/HuffmanEncoding.cs.
 constexpr std::array codewords{
@@ -467,23 +515,12 @@ ItemList readCharacterItems(SaveBytes bytes, unsigned version, const GameTables*
         return {.declaredCount = 0, .items = {}, .stoppedAt = "unsupported_save_version"};
     }
     // Fixed header, character, quests, waypoints, and dialog history.
-    const std::size_t statsOffset = version >= 104 ? 833 : 765;
+    const std::size_t statsOffset = version >= 104 ? modernPlayerStats : 765;
     if (bytes.size() < statsOffset) {
         throw std::runtime_error("Truncated character before player stats");
     }
     BitReader reader(bytes, statsOffset);
-    if (reader.read(16) != 0x6667) { // gf
-        throw std::runtime_error("Missing player stats marker");
-    }
-    constexpr std::array statWidths{10u, 10u, 10u, 10u, 10u, 8u, 21u, 21u,
-                                    21u, 21u, 21u, 21u, 7u, 32u, 25u, 25u};
-    for (auto id = reader.read(9); id != 511; id = reader.read(9)) {
-        if (id >= statWidths.size()) {
-            throw std::runtime_error("Unsupported player stat ID");
-        }
-        reader.read(statWidths[id]);
-    }
-    reader.align();
+    readPlayerStats(reader, [](unsigned, unsigned) {});
     if (reader.read(16) != 0x6669) { // if
         throw std::runtime_error("Missing player skills marker");
     }
@@ -496,6 +533,36 @@ ItemList readCharacterItems(SaveBytes bytes, unsigned version, const GameTables*
         throw std::runtime_error("Missing corpse marker after character items");
     }
     return result;
+}
+
+CharacterGold readCharacterGold(SaveBytes bytes)
+{
+    const auto stats = readGoldStats(bytes);
+    const auto level = stats.values[playerLevelStat].value_or(0);
+    if (level < 1 || level > 99) throw std::runtime_error("Character level must be between 1 and 99");
+    return {stats.values[playerGoldStat].value_or(0), stats.values[stashGoldStat].value_or(0), level * 10'000};
+}
+
+SaveBuffer replaceCharacterGold(SaveBytes bytes, CharacterGoldSlot slot, std::uint32_t gold)
+{
+    auto stats = readGoldStats(bytes);
+    const auto id = slot == CharacterGoldSlot::wallet ? playerGoldStat : stashGoldStat;
+    if (gold >= (1u << playerStatWidths[id])) throw std::runtime_error("Character gold exceeds the save field size");
+    if (!stats.values[id]) {
+        const auto position = std::ranges::find_if(stats.order, [id](unsigned field) { return field > id; });
+        stats.order.insert(position, id);
+    }
+    stats.values[id] = gold;
+    SaveBuffer edited(bytes.begin(), bytes.begin() + modernPlayerStats + 2);
+    auto bit = edited.size() * 8;
+    for (const auto field : stats.order) {
+        appendBits(edited, bit, 9, field);
+        appendBits(edited, bit, playerStatWidths[field], *stats.values[field]);
+    }
+    appendBits(edited, bit, 9, playerStatsEnd);
+    edited.insert(edited.end(), bytes.begin() + stats.end, bytes.end());
+    updateCharacterHeader(edited);
+    return edited;
 }
 
 ItemList readStashItems(SaveBytes bytes, unsigned version, const GameTables* tables)

@@ -404,7 +404,8 @@ int archiveGold(std::string_view action, const fs::path& archive, const fs::path
     try {
         if (action == "balance") {
             const auto filename = file.filename().u8string();
-            const auto profile = bettermule::sharedStashProfile(std::string{filename.begin(), filename.end()});
+            const auto profile = file.extension() == ".d2s" ? bettermule::offlineCharacterProfile(readSave(file))
+                : bettermule::sharedStashProfile(std::string{filename.begin(), filename.end()});
             std::cout << "balance=" << bettermule::readGoldBalance(archive, profile) << '\n';
         } else if (action == "export") {
             const auto batch = parseNumber(file.string());
@@ -421,12 +422,23 @@ int archiveGold(std::string_view action, const fs::path& archive, const fs::path
             }
             const auto gold = parseNumber(amount.string());
             if (gold > std::numeric_limits<std::uint32_t>::max()) {
-                throw std::runtime_error("Gold amount exceeds the shared stash field size");
+                throw std::runtime_error("Gold amount exceeds the save field size");
             }
-            const auto result = bettermule::transferSharedGold(archive, readSave(file), file.filename(),
-                parseNumber(tab.string()), static_cast<std::uint32_t>(gold),
-                direction == "deposit" ? bettermule::GoldDirection::deposit : bettermule::GoldDirection::withdraw);
-            std::cout << "batch=" << result.batch << " balance=" << result.balance << " stash_gold=" << result.stashGold
+            const auto movement = direction == "deposit" ? bettermule::GoldDirection::deposit
+                                                         : bettermule::GoldDirection::withdraw;
+            const auto save = readSave(file);
+            const bool character = file.extension() == ".d2s";
+            if (character && tab != "wallet" && tab != "personal-stash") {
+                throw std::runtime_error("Choose wallet or personal-stash for a character save");
+            }
+            const auto result = character
+                ? bettermule::transferCharacterGold(archive, save, file.filename(), tab == "wallet"
+                    ? bettermule::CharacterGoldSlot::wallet : bettermule::CharacterGoldSlot::personalStash,
+                    static_cast<std::uint32_t>(gold), movement)
+                : bettermule::transferSharedGold(archive, save, file.filename(), parseNumber(tab.string()),
+                    static_cast<std::uint32_t>(gold), movement);
+            std::cout << "batch=" << result.batch << " balance=" << result.balance
+                      << (character ? " character_gold=" : " stash_gold=") << result.saveGold
                       << " repeated=" << std::boolalpha << result.repeated << '\n';
         }
         return 0;
@@ -530,8 +542,9 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-categories <archive>\n"
                  "       bettermule-inspect --archive-list <archive> [--category <name>]\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
-                 "       bettermule-inspect --archive-gold-balance <archive> <stash-filename.d2i>\n"
-                 "       bettermule-inspect --archive-gold-transfer <archive> <stash.d2i> <tab> <deposit|withdraw> <amount>\n"
+                 "       bettermule-inspect --archive-gold-balance <archive> <stash-filename.d2i|character.d2s>\n"
+                 "       bettermule-inspect --archive-gold-transfer <archive> <stash.d2i|character.d2s> "
+                 "<tab|wallet|personal-stash> <deposit|withdraw> <amount>\n"
                  "       bettermule-inspect --archive-export-gold <archive> <batch> <new-directory>\n"
                  "       bettermule-inspect --archive-withdraw <archive> <character.d2s> "
                  "<inventory|personal-stash|cube> <item-ids> [--tables <directory>]\n"

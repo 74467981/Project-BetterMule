@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extended the gold bank to offline v105 character wallets and personal stashes. Transfers respect save-side ceilings and preserve all other stats and items.
+
 - Added the archive gold bank with exact decimal balances for all four offline era and mode profiles. Gold deposits and withdrawals use local shared stash copies and record recoverable exports.
 
 - Added the Horadric Cube preview and v105 archive transfers in both directions. The app checks cube ownership and available cells before writing a withdrawal.

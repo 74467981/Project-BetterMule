@@ -40,6 +40,15 @@ struct SharedGoldTab {
     std::uint32_t room;
 };
 
+enum class CharacterGoldSlot { wallet = 0, personalStash = -1 };
+
+struct CharacterGold {
+    std::uint32_t wallet;
+    std::uint32_t personalStash;
+    std::uint32_t walletLimit;
+    static constexpr std::uint32_t personalStashLimit = 2'500'000;
+};
+
 std::uint32_t readLittleEndian(SaveBytes bytes);
 void writeLittleEndian(std::span<std::uint8_t> bytes, std::uint32_t value);
 std::uint32_t saveChecksum(SaveBytes bytes, std::size_t checksumOffset);
@@ -50,5 +59,7 @@ std::vector<StashTab> readStashTabs(SaveBytes bytes);
 SaveBytes stashTabContents(SaveBytes bytes, const StashTab& tab);
 std::vector<SharedGoldTab> readSharedGoldTabs(SaveBytes bytes);
 SaveBuffer replaceSharedGold(SaveBytes bytes, const SharedGoldTab& tab, std::uint32_t gold);
+CharacterGold readCharacterGold(SaveBytes bytes);
+SaveBuffer replaceCharacterGold(SaveBytes bytes, CharacterGoldSlot slot, std::uint32_t gold);
 
 } // namespace bettermule

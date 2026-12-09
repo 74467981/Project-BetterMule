@@ -79,14 +79,14 @@ enum class GoldDirection { deposit, withdraw };
 struct GoldTransfer {
     std::int64_t batch;
     std::string balance;
-    std::uint32_t stashGold;
+    std::uint32_t saveGold;
     bool repeated;
 };
 
 struct GoldTransferEntry {
     std::int64_t batch;
     std::string filename;
-    std::size_t tab;
+    std::int64_t target;
     std::uint32_t amount;
     bool deposit;
 };
@@ -129,6 +129,9 @@ std::string readGoldBalance(const std::filesystem::path& archive, CharacterProfi
 GoldTransfer transferSharedGold(const std::filesystem::path& archive, SaveBytes stash,
                                  const std::filesystem::path& filename, std::size_t tab,
                                  std::uint32_t amount, GoldDirection direction);
+GoldTransfer transferCharacterGold(const std::filesystem::path& archive, SaveBytes character,
+                                    const std::filesystem::path& filename, CharacterGoldSlot slot,
+                                    std::uint32_t amount, GoldDirection direction);
 ArchiveExport readGoldExport(const std::filesystem::path& archive, std::int64_t batch);
 std::vector<GoldTransferEntry> listGoldTransfers(const std::filesystem::path& archive);
 
