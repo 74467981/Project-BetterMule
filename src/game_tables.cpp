@@ -27,10 +27,10 @@ std::vector<std::string_view> columns(std::string_view line)
 
 class Table {
 public:
-    explicit Table(const std::filesystem::path& path)
-        : input_(path, std::ios::binary), filename_(path.filename().string())
+    Table(std::unique_ptr<std::istream> input, const char* filename)
+        : input_(std::move(input)), filename_(filename)
     {
-        if (!input_ || !std::getline(input_, line_)) {
+        if (!input_ || !std::getline(*input_, line_)) {
             throw std::runtime_error("Cannot read game table " + filename_);
         }
         trimCarriageReturn();
@@ -61,14 +61,14 @@ public:
 
     bool next()
     {
-        while (std::getline(input_, line_)) {
+        while (std::getline(*input_, line_)) {
             trimCarriageReturn();
             if (!line_.empty()) {
                 row_ = columns(line_);
                 return true;
             }
         }
-        if (input_.bad()) {
+        if (input_->bad()) {
             throw std::runtime_error("Error reading " + filename_);
         }
         return false;
@@ -102,7 +102,7 @@ private:
         }
     }
 
-    std::ifstream input_;
+    std::unique_ptr<std::istream> input_;
     std::string filename_;
     std::string line_;
     std::vector<std::string_view> row_;
@@ -155,8 +155,15 @@ ItemLayout classify(const std::unordered_set<std::string>& ancestors, bool quest
 
 GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
 {
+    return fromStreams([&](const char* filename) {
+        return std::make_unique<std::ifstream>(directory / filename, std::ios::binary);
+    });
+}
+
+GameTables GameTables::fromStreams(const std::function<std::unique_ptr<std::istream>(const char*)>& open)
+{
     GameTables result;
-    Table stats(directory / "itemstatcost.txt");
+    Table stats(open("itemstatcost.txt"), "itemstatcost.txt");
     const auto statName = stats.column("Stat");
     const auto valueBits = stats.column("Save Bits");
     const auto parameterBits = stats.column("Save Param Bits");
@@ -178,7 +185,7 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
         throw std::runtime_error("itemstatcost.txt has no stat rows");
     }
 
-    Table typeTable(directory / "itemtypes.txt");
+    Table typeTable(open("itemtypes.txt"), "itemtypes.txt");
     const auto typeCode = typeTable.column("Code");
     const auto firstParent = typeTable.column("Equiv1");
     const auto secondParent = typeTable.column("Equiv2");
@@ -193,7 +200,7 @@ GameTables GameTables::fromDirectory(const std::filesystem::path& directory)
     }
 
     for (const auto* filename : {"armor.txt", "weapons.txt", "misc.txt"}) {
-        Table table(directory / filename);
+        Table table(open(filename), filename);
         const auto code = table.column("code");
         const auto name = table.findColumn("name");
         const auto inventoryImage = table.findColumn("invfile");

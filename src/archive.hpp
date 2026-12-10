@@ -114,7 +114,7 @@ ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes s
 GoMuleImportReport importGoMuleCollection(const std::filesystem::path& archive,
                                           const std::filesystem::path& source,
                                           CharacterProfile profile,
-                                          const std::filesystem::path& tableDirectory);
+                                          const GameTables& tables);
 ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBytes character,
                                     const std::filesystem::path& filename,
                                     CharacterDestination destination,

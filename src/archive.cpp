@@ -521,9 +521,8 @@ ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes s
 GoMuleImportReport importGoMuleCollection(const std::filesystem::path& archive,
                                           const std::filesystem::path& source,
                                           CharacterProfile profile,
-                                          const std::filesystem::path& tableDirectory)
+                                          const GameTables& tables)
 {
-    const auto tables = GameTables::fromDirectory(tableDirectory);
     const auto isGoMule = [](const std::filesystem::path& path) {
         auto extension = path.extension().u8string();
         std::ranges::transform(extension, extension.begin(),

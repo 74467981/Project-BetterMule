@@ -3,7 +3,7 @@
 #define NOMINMAX
 #include "desktop_ui.hpp"
 #include "archive.hpp"
-#include "game_tables.hpp"
+#include "desktop_game_data.hpp"
 #include "save_format.hpp"
 #include "storage_artwork.hpp"
 
@@ -31,6 +31,7 @@ constexpr int loadArtwork = 212;
 constexpr int characterViewChoice = 213;
 constexpr int weaponSetChoice = 214;
 constexpr int corpseChoice = 216;
+constexpr int browseSave = 217;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
@@ -252,8 +253,10 @@ private:
     {
         fileLabel_ = control(L"STATIC", L"Save file", SS_LEFT);
         file_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 202, WS_EX_CLIENTEDGE);
-        tablesLabel_ = control(L"STATIC", L"Game tables folder", SS_LEFT);
+        browse_ = control(L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseSave);
+        tablesLabel_ = control(L"STATIC", L"D2R location", SS_LEFT);
         tables_ = control(L"EDIT", initialTables_.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 203, WS_EX_CLIENTEDGE);
+        SendMessageW(tables_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Automatic · or select the folder containing D2R.exe"));
         load_ = control(L"BUTTON", L"Load preview", WS_TABSTOP | BS_PUSHBUTTON, loadCharacter);
         artworkLabel_ = control(L"STATIC", L"Artwork folder", SS_LEFT);
         artworkPath_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 211, WS_EX_CLIENTEDGE);
@@ -317,7 +320,7 @@ private:
     {
         const auto font = CreateFontW(-scale(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
-        for (const auto child : {fileLabel_, file_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
+        for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_,
                                  quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
@@ -339,7 +342,8 @@ private:
             MoveWindow(child, x, y, std::max(0, width), std::max(0, height), TRUE);
         };
         place(fileLabel_, left, scale(23), scale(144), scale(26));
-        place(file_, fieldLeft, scale(16), right - fieldLeft - scale(135), scale(31));
+        place(file_, fieldLeft, scale(16), right - fieldLeft - scale(236), scale(31));
+        place(browse_, right - scale(227), scale(16), scale(92), scale(31));
         place(load_, right - scale(126), scale(16), scale(126), scale(31));
         place(tablesLabel_, left, scale(62), scale(144), scale(26));
         place(tables_, fieldLeft, scale(55), right - fieldLeft, scale(31));
@@ -696,18 +700,19 @@ private:
         if (pending_) throw std::runtime_error("Export the pending archive batch before opening another save.");
         const auto file = readPath(file_);
         const auto tables = readPath(tables_);
-        if (file.empty() || tables.empty()) {
-            throw std::runtime_error("Enter the save file and the D2R game tables folder.");
-        }
+        if (file.empty()) throw std::runtime_error("Choose a save file.");
         const auto extension = file.extension().wstring();
         const bool shared = _wcsicmp(extension.c_str(), L".d2i") == 0;
         if (!shared && _wcsicmp(extension.c_str(), L".d2s")) {
             throw std::runtime_error("Choose a character (.d2s) or shared stash (.d2i) file.");
         }
         auto bytes = readSave(file);
-        auto gameTables = GameTables::fromDirectory(tables);
         if (shared) {
             auto tabs = readStashTabs(bytes);
+            if (tabs.empty() || (tabs.front().version != 99 && tabs.front().version != 105)) {
+                throw std::runtime_error("Shared stash preview supports nonempty v99 and v105 files.");
+            }
+            auto gameTables = loadGameTables(tables, tabs.front().version);
             shared_ = SharedPreview{file, tables, std::move(bytes), std::move(tabs), std::move(gameTables)};
             snapshot_.reset();
             characterLoaded_ = false;
@@ -740,6 +745,7 @@ private:
         } else {
             throw std::runtime_error("Character storage preview supports v99 and v105.");
         }
+        auto gameTables = loadGameTables(tables, version);
         const auto records = readCharacterItems(bytes, version, &gameTables);
         tiles_ = makeTiles(records, gameTables);
         loadEquipment(records, gameTables);
@@ -907,7 +913,7 @@ private:
         SetWindowTextW(deposit_, button.c_str());
         EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
         EnableWindow(quantity_, !pending_ && stack.has_value());
-        for (const auto widget : {file_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_, characterPage_}) {
+        for (const auto widget : {file_, browse_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_, characterPage_}) {
             EnableWindow(widget, !pending_);
         }
     }
@@ -989,6 +995,11 @@ private:
         }
         case WM_COMMAND:
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
+            if (LOWORD(wParam) == browseSave) {
+                const auto path = chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
+                if (!path.empty()) SendMessageW(window_, openStorageFile, 0, reinterpret_cast<LPARAM>(&path));
+                return 0;
+            }
             if (LOWORD(wParam) == loadArtwork) { applyArtwork(); return 0; }
             if (LOWORD(wParam) == characterViewChoice && HIWORD(wParam) == CBN_SELCHANGE) {
                 changeCharacterView();
@@ -1018,10 +1029,15 @@ private:
             DragFinish(drop);
             if (pending_) throw std::runtime_error("Export the pending archive batch first.");
             if (!copied) throw std::runtime_error("Drop one save file at a time.");
-            SetWindowTextW(file_, path.c_str());
-            if (!readPath(tables_).empty()) load();
+            const fs::path file{path.c_str()};
+            SendMessageW(window_, openStorageFile, 0, reinterpret_cast<LPARAM>(&file));
             return 0;
         }
+        case openStorageFile:
+            if (pending_) throw std::runtime_error("Export the pending archive batch first.");
+            SetWindowTextW(file_, reinterpret_cast<const fs::path*>(lParam)->c_str());
+            load();
+            return 0;
         case WM_NOTIFY: {
             const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
             if (change->hdr.hwndFrom == equipment_ && change->hdr.code == LVN_ITEMCHANGED) {
@@ -1048,7 +1064,7 @@ private:
         return DefWindowProcW(window_, message, wParam, lParam);
     }
 
-    HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
+    HWND window_{}, fileLabel_{}, file_{}, browse_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
          output_{}, deposit_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},

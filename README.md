@@ -50,22 +50,31 @@ python tests/check_item_inspector.py build/bettermule-inspect.exe
 
 ## Windows desktop preview
 
-Build the native desktop program on Windows with MinGW-w64 and its static SQLite library. The resulting executable uses the Windows system libraries.
+Run `BetterMule.exe` and choose **Open file** to open an offline character (`.d2s`), a shared stash (`.d2i`), or a BetterMule archive. You can also drop the file onto the main window or pass its path as the executable's argument. In **Storage preview**, use **Browse** to switch saves.
+
+Leave **D2R location** blank for automatic detection. BetterMule reads the tables it needs from the installed game archives using CascLib. If detection misses your installation, enter the folder containing `D2R.exe` in **D2R location** and click **Load preview**. Use a Reign of the Warlock installation for v105 or a pre-Warlock installation for v99. For modded saves, enter the folder containing the matching exported tables. BetterMule reads the game installation and previewed saves without changing them.
+
+To build the desktop app from source, use MinGW-w64 with static SQLite and zlib, and CMake. Fetch the pinned CascLib source and apply the read-only access patch once.
 
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
+git clone https://github.com/ladislav-zezula/CascLib.git build/CascLib
+git -C build/CascLib checkout --detach bb758eab13ca4decf8327551ba4021c67008b9c4
+git -C build/CascLib apply ../../patches/casclib-read-only.patch
+cmake -S build/CascLib -B build/casc-native -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release -DCASC_UNICODE=ON -DCASC_BUILD_SHARED_LIB=OFF -DCASC_BUILD_STATIC_LIB=ON '-DCMAKE_POLICY_VERSION_MINIMUM=3.5' -DZLIB_USE_STATIC_LIBS=ON
+cmake --build build/casc-native --parallel
 windres -I src src/desktop.rc -O coff -o build/desktop-res.o
-g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static src/desktop.cpp src/character_view.cpp src/storage_artwork.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o -lsqlite3 -lcomctl32 -lgdi32 -lshell32 -lwindowscodecs -lole32 -lmsimg32 -o build/BetterMule.exe
+g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static -DUNICODE -D_UNICODE -DCASCLIB_NO_AUTO_LINK_LIBRARY -isystem build/CascLib/src src/desktop.cpp src/desktop_game_data.cpp src/character_view.cpp src/storage_artwork.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o build/casc-native/libcasc.a -lz -lwininet -lws2_32 -lsqlite3 -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lwindowscodecs -lole32 -lmsimg32 -o build/BetterMule.exe
 .\build\BetterMule.exe
 ```
 
-Drop an existing BetterMule SQLite file onto the window, or paste its path into **Archive file** and choose **Open archive**. You can also pass the archive path as the executable's argument. Select a category to narrow the item list and search for a base item code such as `r01` or an exact archive item ID. Use **Previous** and **Next** to browse the results. Press **Ctrl+O** to focus the archive path, **Ctrl+F** to focus search, or **F5** to refresh after a command-line change.
+Paste an archive path into **Archive file** and choose **Open file**. Select a category to narrow the item list and search for a base item code such as `r01` or an exact archive item ID. Use **Previous** and **Next** to browse the results. Press **Ctrl+O** to focus the archive path, **Ctrl+F** to focus search, or **F5** to refresh after a command-line change.
 
-Choose **Import GoMule**. Enter the destination archive, a `.d2x` file or folder, and the matching D2R tables folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection.
+Choose **Import GoMule**. Enter the destination archive and a `.d2x` file or folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection.
 
-Open an archive and choose **Sorting rules** to edit its existing rules. Enter the matching D2R tables folder and write one rule per line in the same format as the [command-line rules file](#sort-the-archive), for example `Runes | type=rune`. Order rules from most specific to most general. **Apply rules** immediately refreshes the categories for items already in the archive and uses the same rules for future imports and deposits. Apply an empty list to clear the rules. **Cancel edits** discards your changes.
+Open an archive and choose **Sorting rules** to edit its existing rules. Write one rule per line in the same format as the command-line rules file. For example, `Runes | type=rune` groups all runes. Order rules from most specific to most general. **Apply rules** immediately refreshes the categories for items already in the archive and uses the same rules for future imports and deposits. Apply an empty list to clear the rules. **Cancel edits** discards your changes. [Command-line rules format](#sort-the-archive)
 
-To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save, matching D2R tables, and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable normal tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
+To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable normal tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
 
 **Withdraw items** places the batch into free cells and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
 
@@ -94,7 +103,7 @@ Character transfers support offline v105 saves. BetterMule uses a conservative w
 .\build\bettermule-inspect.exe --archive-gold-transfer 'test\BetterMule.sqlite3' 'test\Hero.d2s' wallet withdraw 50000
 ```
 
-Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` file and its matching game tables. A character shows the inventory, personal stash, and 3×4 Horadric Cube grid. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
+Choose **Storage preview** and open an offline v99 or v105 `.d2s` or `.d2i` file. A character shows the inventory, personal stash, and 3×4 Horadric Cube grid. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
 
 For a character save, switch **Character view** to **Equipment and belt**. Choose **Set I** or **Set II** to see either weapon pair. Click an equipped item or occupied belt cell to inspect it. The belt preview shows all sixteen possible positions, with quick-access slots on the bottom row. This view is read-only.
 
@@ -226,3 +235,5 @@ See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp]
 ## License
 
 BetterMule source code is available under [GNU GPL version 3 or later](LICENSE).
+
+Dependency attributions are listed in [Third-party notices](THIRD_PARTY_NOTICES.md).

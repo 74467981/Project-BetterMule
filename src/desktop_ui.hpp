@@ -3,6 +3,7 @@
 #pragma once
 
 #include <windows.h>
+#include <commdlg.h>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -52,6 +53,28 @@ inline std::filesystem::path readPath(HWND control)
 }
 
 inline constexpr UINT archiveChanged = WM_APP + 1;
+inline constexpr UINT openStorageFile = WM_APP + 2;
+
+inline std::filesystem::path chooseFile(HWND owner, const wchar_t* filter)
+{
+    std::wstring filename(32768, L'\0');
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = filter;
+    dialog.lpstrFile = filename.data();
+    dialog.nMaxFile = static_cast<DWORD>(filename.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if (GetOpenFileNameW(&dialog)) return std::filesystem::path{filename.c_str()};
+    if (CommDlgExtendedError()) throw std::runtime_error("Cannot show the Open file dialog.");
+    return {};
+}
+
+inline bool isStoragePath(const std::filesystem::path& path)
+{
+    const auto extension = path.extension().wstring();
+    return _wcsicmp(extension.c_str(), L".d2s") == 0 || _wcsicmp(extension.c_str(), L".d2i") == 0;
+}
 
 inline bool isArchivePath(const std::filesystem::path& path)
 {

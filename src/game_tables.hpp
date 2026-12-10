@@ -3,6 +3,9 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
+#include <istream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,6 +42,7 @@ struct StatLayout {
 class GameTables {
 public:
     static GameTables fromDirectory(const std::filesystem::path& directory);
+    static GameTables fromStreams(const std::function<std::unique_ptr<std::istream>(const char*)>& open);
     std::optional<ItemLayout> item(const std::string& code) const;
     std::string_view itemName(const std::string& code) const;
     std::string_view inventoryImage(const std::string& code) const;

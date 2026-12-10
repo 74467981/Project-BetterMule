@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added direct opening of offline character and shared stash files from the Windows app. BetterMule detects local D2R installations and reads the matching v99 or v105 tables directly from CASC for storage previews, GoMule import, sorting rules, and withdrawals.
+
 - Added verified, standalone SQLite archive backups through the Windows app and CLI. Each backup includes the collection, sorting rules, gold balances, and recoverable transfers.
 
 - Added deposit recovery to Item history. It can re-export the saved result of character, shared tab, and stack deposits alongside the existing withdrawal recovery.

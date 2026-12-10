@@ -325,7 +325,8 @@ int archiveImportGoMule(const fs::path& archive, const fs::path& source,
             throw std::runtime_error("Choose expansion-sc, expansion-hc, warlock-sc, or warlock-hc");
         }
         const bettermule::CharacterProfile profile{expansion ? 2u : 3u, mode.ends_with("-hc")};
-        const auto report = bettermule::importGoMuleCollection(archive, source, profile, tableDirectory);
+        const auto tables = bettermule::GameTables::fromDirectory(tableDirectory);
+        const auto report = bettermule::importGoMuleCollection(archive, source, profile, tables);
         for (const auto& file : report.files) {
             const auto filename = file.source.filename().u8string();
             const std::string name(filename.begin(), filename.end());

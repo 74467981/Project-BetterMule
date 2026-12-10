@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "desktop_game_data.hpp"
+
+#include <CascLib.h>
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <mutex>
+#include <sstream>
+#include <stdexcept>
+
+namespace bettermule::desktop {
+namespace {
+
+namespace fs = std::filesystem;
+
+bool isFile(const fs::path& path)
+{
+    std::error_code error;
+    return fs::is_regular_file(path, error);
+}
+
+bool isInstallation(const fs::path& path)
+{
+    return isFile(path / L"D2R.exe") &&
+        (isFile(path / L".build.info") || isFile(path / L"Data" / L".build.config"));
+}
+
+fs::path registeredPath(HKEY hive, const wchar_t* key, const wchar_t* name, DWORD view = 0)
+{
+    std::wstring value(32768, L'\0');
+    DWORD bytes = static_cast<DWORD>(value.size() * sizeof(wchar_t));
+    if (RegGetValueW(hive, key, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | view, nullptr,
+                     value.data(), &bytes) != ERROR_SUCCESS) return {};
+    value.resize(bytes / sizeof(wchar_t) - 1);
+    return value;
+}
+
+std::vector<fs::path> installations()
+{
+    std::vector<fs::path> candidates;
+    const auto add = [&](const fs::path& path) {
+        if (!path.empty() && isInstallation(path) &&
+            std::ranges::find(candidates, path) == candidates.end()) {
+            candidates.push_back(path);
+        }
+    };
+    add(fs::current_path());
+    std::wstring module(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    if (length && length < module.size()) {
+        module.resize(length);
+        add(fs::path{module}.parent_path());
+    }
+
+    constexpr auto blizzard = L"SOFTWARE\\Blizzard Entertainment\\Diablo II Resurrected";
+    add(registeredPath(HKEY_CURRENT_USER, blizzard, L"InstallPath"));
+    for (const auto view : {RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY}) {
+        add(registeredPath(HKEY_LOCAL_MACHINE, blizzard, L"InstallPath", view));
+        add(registeredPath(HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Diablo II Resurrected",
+            L"InstallLocation", view));
+    }
+
+    constexpr std::array parents{L"", L"Program Files", L"Program Files (x86)", L"Games", L"CGames",
+        L"SteamLibrary\\steamapps\\common", L"Program Files (x86)\\Steam\\steamapps\\common"};
+    const auto drives = GetLogicalDrives();
+    for (unsigned index = 0; index < 26; ++index) {
+        if (!(drives & (1u << index))) continue;
+        const wchar_t root[]{static_cast<wchar_t>(L'A' + index), L':', L'\\', L'\0'};
+        if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
+        for (const auto parent : parents) {
+            const auto directory = fs::path{root} / parent;
+            add(directory / L"Diablo II Resurrected");
+            std::error_code error;
+            for (fs::directory_iterator entry(directory, fs::directory_options::skip_permission_denied, error), end;
+                 !error && entry != end; entry.increment(error)) {
+                constexpr std::wstring_view title = L"Diablo II Resurrected";
+                const auto name = entry->path().filename().wstring();
+                if (_wcsnicmp(name.c_str(), title.data(), title.size()) == 0) add(entry->path());
+            }
+        }
+    }
+    return candidates;
+}
+
+struct CascFile {
+    HANDLE handle{};
+    ~CascFile() { if (handle) CascCloseFile(handle); }
+};
+
+struct CascStorage {
+    HANDLE handle{};
+    ~CascStorage() { if (handle) CascCloseStorage(handle); }
+};
+
+GameTables fromInstallation(const fs::path& root, unsigned version)
+{
+    CascStorage storage;
+    const auto metadata = isFile(root / L".build.info") ? root / L".build.info" :
+                                                         root / L"Data" / L".build.config";
+    CASC_OPEN_STORAGE_ARGS options{};
+    options.Size = sizeof(options);
+    options.szLocalPath = metadata.c_str();
+    if (!CascOpenStorageEx(nullptr, &options, false, &storage.handle)) {
+        throw std::runtime_error("Cannot open the local D2R game archive (Windows error " +
+                                 std::to_string(GetLastError()) + ").");
+    }
+    auto tables = GameTables::fromStreams([&](const char* filename) {
+        CascFile file;
+        const auto name = std::string{"data:data\\global\\excel\\"} + filename;
+        if (!CascOpenFile(storage.handle, name.c_str(), 0, CASC_OPEN_BY_NAME, &file.handle) &&
+            !CascOpenFile(storage.handle, name.c_str() + 5, 0, CASC_OPEN_BY_NAME, &file.handle)) {
+            throw std::runtime_error(std::string{"Cannot find "} + filename + " in the local D2R game archive.");
+        }
+        ULONGLONG size = 0;
+        if (!CascGetFileSize64(file.handle, &size) || size == 0 || size > 16 * 1024 * 1024) {
+            throw std::runtime_error(std::string{"Invalid size for archived game table "} + filename + ".");
+        }
+        std::string bytes(static_cast<std::size_t>(size), '\0');
+        DWORD read = 0;
+        if (!CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) || read != size) {
+            throw std::runtime_error(std::string{"Cannot read archived game table "} + filename + ".");
+        }
+        return std::make_unique<std::istringstream>(std::move(bytes));
+    });
+    const bool warlock = tables.codesForType("warl") != nullptr;
+    if (warlock != (version == 105)) {
+        throw std::runtime_error(version == 105 ? "This save needs a Reign of the Warlock installation." :
+            "This save needs a pre-Warlock D2R installation or matching exported tables.");
+    }
+    return tables;
+}
+
+} // namespace
+
+GameTables loadGameTables(const fs::path& directory, unsigned version)
+{
+    if (!directory.empty()) {
+        if (isFile(directory / L"itemstatcost.txt")) return GameTables::fromDirectory(directory);
+        if (isInstallation(directory)) return fromInstallation(directory, version);
+        throw std::runtime_error("Enter the folder containing D2R.exe or matching exported game tables.");
+    }
+
+    // Keep an automatically selected stock table set ready for subsequent operations in this session.
+    static std::unordered_map<unsigned, GameTables> automatic;
+    static std::mutex cacheMutex;
+    const std::lock_guard lock(cacheMutex);
+    if (const auto cached = automatic.find(version); cached != automatic.end()) return cached->second;
+    std::string lastError;
+    for (const auto& installation : installations()) {
+        try {
+            auto tables = fromInstallation(installation, version);
+            return automatic.try_emplace(version, std::move(tables)).first->second;
+        } catch (const std::runtime_error& error) {
+            lastError = error.what();
+        }
+    }
+    const auto hint = "Enter the folder containing D2R.exe under D2R location and try again.";
+    throw std::runtime_error(lastError.empty() ? std::string{"D2R was not found. "} + hint : lastError + " " + hint);
+}
+
+} // namespace bettermule::desktop

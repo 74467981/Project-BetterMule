@@ -12,8 +12,8 @@
 #include <shellapi.h>
 
 #include "archive.hpp"
+#include "desktop_game_data.hpp"
 #include "desktop_ui.hpp"
-#include "game_tables.hpp"
 
 #include <algorithm>
 #include <array>
@@ -135,6 +135,17 @@ public:
                        wide(message).c_str());
     }
 
+    void openFile(const fs::path& path)
+    {
+        if (bettermule::desktop::isStoragePath(path)) {
+            showStorage();
+            SendMessageW(characterWindow_, bettermule::desktop::openStorageFile, 0,
+                         reinterpret_cast<LPARAM>(&path));
+            return;
+        }
+        load(path);
+    }
+
     void load(const fs::path& path)
     {
         const auto contents = bettermule::readArchiveContents(path);
@@ -217,7 +228,7 @@ private:
     {
         dpi_ = GetDpiForWindow(window_);
         title_ = makeControl(0, L"STATIC", L"Archive", SS_LEFT);
-        open_ = makeControl(0, L"BUTTON", L"&Open archive", WS_TABSTOP | BS_PUSHBUTTON, openArchive);
+        open_ = makeControl(0, L"BUTTON", L"&Open file", WS_TABSTOP | BS_PUSHBUTTON, openArchive);
         refresh_ = makeControl(0, L"BUTTON", L"&Refresh", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, refreshArchive);
         importButton_ = makeControl(0, L"BUTTON", L"Import GoMule", WS_TABSTOP | BS_PUSHBUTTON, importPane);
         characterButton_ = makeControl(0, L"BUTTON", L"Storage preview", WS_TABSTOP | BS_PUSHBUTTON, characterPreview);
@@ -229,7 +240,7 @@ private:
                                   LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, categoryList);
         searchLabel_ = makeControl(0, L"STATIC", L"Search code or ID", SS_LEFT);
         search_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | WS_DISABLED | ES_AUTOHSCROLL, searchBox);
-        status_ = makeControl(0, L"STATIC", L"Enter an archive path or drop an archive file here.",
+        status_ = makeControl(0, L"STATIC", L"Open or drop an offline save or archive.",
                               SS_LEFT | SS_NOPREFIX);
         items_ = makeControl(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT |
                              LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, itemList);
@@ -239,7 +250,7 @@ private:
         clearPicks_ = makeControl(0, L"BUTTON", L"Clear selection", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearPicks);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
         source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
-        tablesLabel_ = makeControl(0, L"STATIC", L"Game tables folder", SS_LEFT);
+        tablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         tables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importTables);
         profileLabel_ = makeControl(0, L"STATIC", L"Collection profile", SS_LEFT);
         profile_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, importProfile);
@@ -249,13 +260,13 @@ private:
         }
         SendMessageW(profile_, CB_SETCURSEL, 0, 0);
         runImport_ = makeControl(0, L"BUTTON", L"Import items", WS_TABSTOP | BS_PUSHBUTTON, startImport);
-        importReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"Enter an archive path, a GoMule source, and the matching D2R tables.",
+        importReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"Enter an archive path and a GoMule source. D2R is detected automatically when its location is blank.",
                                     WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                                     importResults);
         withdrawalBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, withdrawPane);
         withdrawalFileLabel_ = makeControl(0, L"STATIC", L"Destination save", SS_LEFT);
         withdrawalFile_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawFile);
-        withdrawalTablesLabel_ = makeControl(0, L"STATIC", L"Game tables folder", SS_LEFT);
+        withdrawalTablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         withdrawalTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawTables);
         withdrawalOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
         withdrawalOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawOutput);
@@ -272,7 +283,7 @@ private:
             WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
         rulesButton_ = makeControl(0, L"BUTTON", L"Sorting rules", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, editRules);
         rulesCancel_ = makeControl(0, L"BUTTON", L"Cancel edits", WS_TABSTOP | BS_PUSHBUTTON, cancelRules);
-        rulesTablesLabel_ = makeControl(0, L"STATIC", L"Game tables folder", SS_LEFT);
+        rulesTablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
         rulesLabel_ = makeControl(0, L"STATIC", L"Sorting rules", SS_LEFT);
         rulesText_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
@@ -504,14 +515,26 @@ private:
         }
     }
 
+    void showStorage()
+    {
+        if (IsWindow(characterWindow_)) {
+            ShowWindow(characterWindow_, SW_RESTORE);
+            SetForegroundWindow(characterWindow_);
+        } else {
+            const auto archive = readPath(pathEntry_);
+            characterWindow_ = bettermule::desktop::showStorageView(window_, readPath(tables_),
+                bettermule::desktop::isArchivePath(archive) ? archive : path_);
+        }
+    }
+
     void openPath()
     {
-        const auto path = readPath(pathEntry_);
+        auto path = readPath(pathEntry_);
         if (path.empty()) {
-            SetFocus(pathEntry_);
-            throw std::runtime_error("Enter the path to a BetterMule archive.");
+            path = bettermule::desktop::chooseFile(window_,
+                L"D2R saves and archives\0*.d2s;*.d2i;*.sqlite3;*.sqlite;*.db\0");
         }
-        load(path);
+        if (!path.empty()) openFile(path);
     }
 
     void showImportPane(bool visible)
@@ -895,8 +918,7 @@ private:
         std::istringstream input{bettermule::desktop::utf8(readText(rulesText_))};
         const auto rules = bettermule::parseArchiveRules(input);
         const auto directory = readPath(rulesTables_);
-        if (directory.empty()) throw std::runtime_error("Enter the matching D2R tables folder.");
-        bettermule::setArchiveRules(path_, rules, bettermule::GameTables::fromDirectory(directory),
+        bettermule::setArchiveRules(path_, rules, bettermule::desktop::loadGameTables(directory),
                                   std::span<const bettermule::ArchiveRule>{openedRules_});
         openedRules_ = rules;
         load(path_);
@@ -967,15 +989,15 @@ private:
             const auto tables = readPath(withdrawalTables_);
             const auto target = SendMessageW(withdrawalTarget_, CB_GETCURSEL, 0, 0);
             const bool shared = target == 2;
-            if (destination.empty() || tables.empty() || _wcsicmp(destination.extension().c_str(), shared ? L".d2i" : L".d2s")) {
-                throw std::runtime_error("Enter the matching game tables and destination save file.");
+            if (destination.empty() || _wcsicmp(destination.extension().c_str(), shared ? L".d2i" : L".d2s")) {
+                throw std::runtime_error("Enter the destination save file.");
             }
             const auto bytes = bettermule::readSave(destination);
             const auto tab = static_cast<std::size_t>(SendMessageW(withdrawalTab_, CB_GETCURSEL, 0, 0));
             if (shared && (tab >= withdrawalTabs_.size() || bytes != loadedWithdrawalStash_)) {
                 throw std::runtime_error("Read the shared tabs for this save and choose a destination tab.");
             }
-            const auto data = bettermule::GameTables::fromDirectory(tables);
+            const auto data = bettermule::desktop::loadGameTables(tables);
             std::vector<std::size_t> ids(picks_.begin(), picks_.end());
             pendingWithdrawal_ = shared
                 ? bettermule::withdrawSharedItems(path_, bytes, destination.filename(), withdrawalTabs_[tab],
@@ -1021,8 +1043,8 @@ private:
         const auto source = readPath(source_);
         const auto directory = readPath(tables_);
         const auto index = SendMessageW(profile_, CB_GETCURSEL, 0, 0);
-        if (destination.empty() || source.empty() || directory.empty() || index < 1 || index > 4) {
-            throw std::runtime_error("Enter all three paths and select the collection profile.");
+        if (destination.empty() || source.empty() || index < 1 || index > 4) {
+            throw std::runtime_error("Enter the archive and GoMule paths and select the collection profile.");
         }
         if (!bettermule::desktop::isArchivePath(destination)) {
             throw std::runtime_error("Use an archive filename ending in .sqlite3, .sqlite, or .db.");
@@ -1032,8 +1054,10 @@ private:
             throw std::runtime_error("Cannot start the import worker.");
         }
         try {
-            importJob_ = std::async(std::launch::async, bettermule::importGoMuleCollection,
-                                    destination, source, profile, directory);
+            importJob_ = std::async(std::launch::async, [destination, source, profile, directory] {
+                const auto tables = bettermule::desktop::loadGameTables(directory);
+                return bettermule::importGoMuleCollection(destination, source, profile, tables);
+            });
         } catch (...) {
             KillTimer(window_, importTimer);
             throw;
@@ -1084,10 +1108,10 @@ private:
         const auto copied = length ? DragQueryFileW(drop, 0, filename.data(), length + 1) : 0;
         DragFinish(drop);
         if (!copied) {
-            throw std::runtime_error("Drop one BetterMule archive file at a time.");
+            throw std::runtime_error("Drop one save or archive file at a time.");
         }
         filename.resize(copied);
-        load(fs::path{filename});
+        openFile(fs::path{filename});
     }
 
     void filter()
@@ -1196,15 +1220,7 @@ private:
             case focusSearch: if (browsing() && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
-            case characterPreview:
-                if (IsWindow(characterWindow_)) {
-                    ShowWindow(characterWindow_, SW_RESTORE);
-                    SetForegroundWindow(characterWindow_);
-                } else {
-                    characterWindow_ = bettermule::desktop::showStorageView(window_, readPath(tables_),
-                                                                            readPath(pathEntry_));
-                }
-                return 0;
+            case characterPreview: showStorage(); return 0;
             case startImport: beginImport(); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case clearPicks: picks_.clear(); showPage(firstVisible_); return 0;
@@ -1364,7 +1380,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     if (auto* values = CommandLineToArgvW(GetCommandLineW(), &arguments)) {
         if (arguments == 2) {
             try {
-                archive.load(values[1]);
+                archive.openFile(values[1]);
             } catch (const std::exception& error) {
                 archive.showError(error.what());
             }
