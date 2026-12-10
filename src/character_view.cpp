@@ -30,6 +30,7 @@ constexpr int stackQuantity = 210;
 constexpr int loadArtwork = 212;
 constexpr int characterViewChoice = 213;
 constexpr int weaponSetChoice = 214;
+constexpr int corpseChoice = 216;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
@@ -72,11 +73,16 @@ struct SharedPreview {
     GameTables tables;
 };
 
-enum class View { character, equipment, sharedGrid, stacks, note };
+enum class View { character, equipment, mercenary, corpses, sharedGrid, stacks, note };
 
 constexpr std::array equipmentNames{L"", L"Head", L"Amulet", L"Armor", L"Right hand", L"Left hand",
                                     L"Right ring", L"Left ring", L"Belt", L"Boots", L"Gloves",
                                     L"Right hand", L"Left hand"};
+
+struct EquipmentSection {
+    std::vector<std::pair<std::wstring, Tile>> rows;
+    std::wstring partial;
+};
 
 void requireComplete(const ItemList& records)
 {
@@ -117,6 +123,29 @@ Tile makeTile(const ItemRecord& item, const GameTables& tables, std::size_t sour
     }
     return {std::move(name), std::move(code), wide(tables.inventoryImage(item.code)), std::move(detail),
             grid, x, y, size.width, size.height, quality, sourceIndex, depositable};
+}
+
+EquipmentSection makeEquipmentSection(const ItemList& records, const GameTables& tables)
+{
+    EquipmentSection result;
+    if (!records.stoppedAt.empty()) {
+        result.partial = L"Decoded " + std::to_wstring(records.items.size()) + L" of " +
+            std::to_wstring(records.declaredCount) + L" items (" + wide(records.stoppedAt) + L").";
+    }
+    for (std::size_t index = 0; index < records.items.size(); ++index) {
+        const auto& item = records.items[index];
+        std::wstring location = L"Item " + std::to_wstring(index + 1);
+        if (item.mode == 1 && item.bodySlot != 0 && item.bodySlot < equipmentNames.size()) {
+            location = equipmentNames[item.bodySlot];
+            if (item.bodySlot >= 11) location += L" (II)";
+        } else if (item.mode == 2) {
+            location = L"Belt slot " + std::to_wstring(item.x + 1);
+        }
+        const auto layout = tables.item(item.code);
+        const auto size = layout ? layout->size : ItemSize{1, 1};
+        result.rows.emplace_back(std::move(location), makeTile(item, tables, index + 1, 0, 0, 0, size));
+    }
+    return result;
 }
 
 std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, bool shared = false)
@@ -233,12 +262,16 @@ private:
         characterPage_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, characterViewChoice);
         SendMessageW(characterPage_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Storage"));
         SendMessageW(characterPage_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Equipment and belt"));
+        SendMessageW(characterPage_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Mercenary"));
+        SendMessageW(characterPage_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Corpses"));
         SendMessageW(characterPage_, CB_SETCURSEL, 0, 0);
         weaponSetLabel_ = control(L"STATIC", L"Weapon set", SS_LEFT);
         weaponSet_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, weaponSetChoice);
         SendMessageW(weaponSet_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Set I"));
         SendMessageW(weaponSet_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Set II"));
         SendMessageW(weaponSet_, CB_SETCURSEL, 0, 0);
+        corpseLabel_ = control(L"STATIC", L"Body", SS_LEFT);
+        corpse_ = control(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, corpseChoice);
         equipment_ = control(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                               LVS_NOSORTHEADER, 215, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(equipment_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
@@ -288,7 +321,7 @@ private:
                                  stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_,
                                  quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
-                                 detailsLabel_}) {
+                                 detailsLabel_, corpseLabel_, corpse_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         if (font_) DeleteObject(font_);
@@ -323,11 +356,15 @@ private:
         ShowWindow(characterPageLabel_, characterLoaded_ ? SW_SHOW : SW_HIDE);
         ShowWindow(characterPage_, characterLoaded_ ? SW_SHOW : SW_HIDE);
         const bool equippedView = view_ == View::equipment;
-        for (const auto control : {weaponSetLabel_, weaponSet_, equipment_, detailsLabel_}) {
-            ShowWindow(control, equippedView ? SW_SHOW : SW_HIDE);
-        }
+        const bool gearView = equippedView || view_ == View::mercenary || view_ == View::corpses;
+        ShowWindow(weaponSetLabel_, equippedView ? SW_SHOW : SW_HIDE);
+        ShowWindow(weaponSet_, equippedView ? SW_SHOW : SW_HIDE);
+        ShowWindow(equipment_, gearView ? SW_SHOW : SW_HIDE);
+        ShowWindow(detailsLabel_, gearView ? SW_SHOW : SW_HIDE);
+        ShowWindow(corpseLabel_, view_ == View::corpses && !corpses_.empty() ? SW_SHOW : SW_HIDE);
+        ShowWindow(corpse_, view_ == View::corpses && !corpses_.empty() ? SW_SHOW : SW_HIDE);
         place(characterPageLabel_, left, scale(142), scale(144), scale(26));
-        place(characterPage_, fieldLeft, scale(135), scale(210), scale(110));
+        place(characterPage_, fieldLeft, scale(135), scale(210), scale(170));
         ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         ShowWindow(stackCategory_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         const bool depositing = canDeposit();
@@ -360,15 +397,17 @@ private:
             ListView_SetColumnWidth(stacks_, 0, std::max(scale(100), split - left - scale(177)));
             ListView_SetColumnWidth(stacks_, 1, scale(68));
             ListView_SetColumnWidth(stacks_, 2, scale(64));
-        } else if (equippedView) {
+        } else if (gearView) {
             const int split = origins_[1].x;
             const int listWidth = split - left - scale(16);
             place(weaponSetLabel_, split, scale(142), scale(100), scale(26));
             place(weaponSet_, split + scale(107), scale(135), scale(114), scale(110));
+            place(corpseLabel_, split, scale(142), scale(65), scale(26));
+            place(corpse_, split + scale(70), scale(135), std::min(scale(225), right - split - scale(70)), scale(230));
             place(equipment_, left, top, listWidth, static_cast<int>(area.bottom) - top - scale(20));
             ListView_SetColumnWidth(equipment_, 0, scale(117));
             ListView_SetColumnWidth(equipment_, 1, std::max(scale(100), listWidth - scale(140)));
-            const int labelTop = top + 4 * cell_ + scale(16);
+            const int labelTop = equippedView ? top + 4 * cell_ + scale(16) : top;
             place(detailsLabel_, split, labelTop, right - split, scale(22));
             const int detailsTop = labelTop + scale(24);
             place(details_, split, detailsTop, right - split, static_cast<int>(area.bottom) - detailsTop - scale(20));
@@ -528,19 +567,21 @@ private:
         }
     }
 
+    void appendEquipmentRow(std::wstring slot, std::wstring name, LPARAM item)
+    {
+        LVITEMW row{};
+        row.mask = LVIF_TEXT | LVIF_PARAM;
+        row.iItem = ListView_GetItemCount(equipment_);
+        row.pszText = slot.data();
+        row.lParam = item;
+        const int index = ListView_InsertItem(equipment_, &row);
+        if (index >= 0) ListView_SetItemText(equipment_, index, 1, name.data());
+    }
+
     void populateEquipment()
     {
         selectedBelt_.reset();
         ListView_DeleteAllItems(equipment_);
-        const auto append = [this](std::wstring slot, std::wstring name, LPARAM item) {
-            LVITEMW row{};
-            row.mask = LVIF_TEXT | LVIF_PARAM;
-            row.iItem = ListView_GetItemCount(equipment_);
-            row.pszText = slot.data();
-            row.lParam = item;
-            const int index = ListView_InsertItem(equipment_, &row);
-            if (index >= 0) ListView_SetItemText(equipment_, index, 1, name.data());
-        };
         const bool alternate = SendMessageW(weaponSet_, CB_GETCURSEL, 0, 0) == 1;
         for (unsigned slot = 1; slot <= 10; ++slot) {
             const auto stored = alternate && (slot == 4 || slot == 5) ? slot + 7 : slot;
@@ -548,25 +589,82 @@ private:
             for (std::size_t index = 0; index < equipmentItems_.size(); ++index) {
                 const auto& [location, tile] = equipmentItems_[index];
                 if (location != stored) continue;
-                append(equipmentNames[slot], tile.name + L" (" + tile.code + L")", static_cast<LPARAM>(index));
+                appendEquipmentRow(equipmentNames[slot], tile.name + L" (" + tile.code + L")", static_cast<LPARAM>(index));
                 found = true;
             }
-            if (!found) append(equipmentNames[slot], L"Empty", -1);
+            if (!found) appendEquipmentRow(equipmentNames[slot], L"Empty", -1);
         }
         for (std::size_t index = 0; index < equipmentItems_.size(); ++index) {
             const auto& [slot, tile] = equipmentItems_[index];
             if (slot != 0 && slot < equipmentNames.size()) continue;
-            append(L"Slot " + std::to_wstring(slot), tile.name + L" (" + tile.code + L")", static_cast<LPARAM>(index));
+            appendEquipmentRow(L"Slot " + std::to_wstring(slot), tile.name + L" (" + tile.code + L")",
+                               static_cast<LPARAM>(index));
         }
         SetWindowTextW(details_, L"Select an equipped item or belt slot to view its properties.");
         InvalidateRect(window_, nullptr, TRUE);
     }
 
+    void loadOtherEquipment(SaveBytes bytes, unsigned version, const ItemList& character, const GameTables& tables)
+    {
+        corpses_.clear();
+        mercenary_.reset();
+        otherGearError_.clear();
+        SendMessageW(corpse_, CB_RESETCONTENT, 0, 0);
+        try {
+            const auto parts = readCharacterOtherItems(bytes, version, character, &tables);
+            for (const auto& corpse : parts.corpses) {
+                corpses_.push_back(makeEquipmentSection(corpse, tables));
+                const auto label = L"Body " + std::to_wstring(corpses_.size()) + L" (" +
+                                   std::to_wstring(corpse.declaredCount) + L")";
+                SendMessageW(corpse_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            }
+            if (parts.mercenary) mercenary_ = makeEquipmentSection(*parts.mercenary, tables);
+            SendMessageW(corpse_, CB_SETCURSEL, 0, 0);
+        } catch (const std::runtime_error& error) {
+            otherGearError_ = wide(error.what());
+        }
+    }
+
+    const EquipmentSection* otherEquipment() const
+    {
+        if (view_ == View::mercenary) return mercenary_ ? &*mercenary_ : nullptr;
+        if (view_ == View::corpses) {
+            const auto index = static_cast<std::size_t>(SendMessageW(corpse_, CB_GETCURSEL, 0, 0));
+            return index < corpses_.size() ? &corpses_[index] : nullptr;
+        }
+        return nullptr;
+    }
+
+    void populateOtherEquipment()
+    {
+        ListView_DeleteAllItems(equipment_);
+        const auto* section = otherEquipment();
+        if (!section) {
+            const auto* message = view_ == View::corpses ? L"No bodies recorded in this save."
+                : L"No mercenary equipment section in this save.";
+            if (view_ == View::mercenary && !corpses_.empty() && !corpses_.back().partial.empty()) {
+                message = L"Cannot locate mercenary equipment after an incomplete corpse item list.";
+            }
+            SetWindowTextW(details_, otherGearError_.empty() ? message : otherGearError_.c_str());
+            return;
+        }
+        for (std::size_t index = 0; index < section->rows.size(); ++index) {
+            const auto& [location, tile] = section->rows[index];
+            appendEquipmentRow(location, tile.name + L" (" + tile.code + L")", static_cast<LPARAM>(index));
+        }
+        const auto* message = section->rows.empty() ? L"No items in this section." : L"Select an item to view its properties.";
+        SetWindowTextW(details_, section->partial.empty() ? message : section->partial.c_str());
+    }
+
     void changeCharacterView()
     {
         if (!characterLoaded_ || pending_) return;
-        view_ = SendMessageW(characterPage_, CB_GETCURSEL, 0, 0) == 1 ? View::equipment : View::character;
+        constexpr std::array views{View::character, View::equipment, View::mercenary, View::corpses};
+        const auto index = static_cast<std::size_t>(SendMessageW(characterPage_, CB_GETCURSEL, 0, 0));
+        if (index >= views.size()) return;
+        view_ = views[index];
         if (view_ == View::equipment) populateEquipment();
+        else if (view_ == View::mercenary || view_ == View::corpses) populateOtherEquipment();
         else showTileCount();
         updateDepositControls();
         layout();
@@ -574,7 +672,7 @@ private:
 
     void inspectEquippedRow(const NMLISTVIEW& change)
     {
-        if (view_ != View::equipment || change.iItem < 0 ||
+        if (change.iItem < 0 ||
             !(change.uNewState & LVIS_SELECTED) || (change.uOldState & LVIS_SELECTED)) return;
         selectedBelt_.reset();
         LVITEMW row{};
@@ -582,8 +680,14 @@ private:
         row.iItem = change.iItem;
         if (!ListView_GetItem(equipment_, &row)) return;
         const auto index = static_cast<std::size_t>(row.lParam);
-        SetWindowTextW(details_, index < equipmentItems_.size() ? equipmentItems_[index].second.details.c_str() :
-                                                                 L"This equipment slot is empty.");
+        if (view_ == View::equipment) {
+            SetWindowTextW(details_, index < equipmentItems_.size() ? equipmentItems_[index].second.details.c_str() :
+                                                                     L"This equipment slot is empty.");
+        } else if (const auto* section = otherEquipment(); section && index < section->rows.size()) {
+            auto detail = section->rows[index].second.details;
+            if (!section->partial.empty()) detail = section->partial + L"\r\n\r\n" + detail;
+            SetWindowTextW(details_, detail.c_str());
+        }
         InvalidateRect(window_, nullptr, TRUE);
     }
 
@@ -609,6 +713,8 @@ private:
             characterLoaded_ = false;
             equipmentItems_.clear();
             belt_.clear();
+            mercenary_.reset();
+            corpses_.clear();
             SendMessageW(stackCategory_, CB_SETCURSEL, preferredStackCategory, 0);
             SendMessageW(tabChoice_, CB_RESETCONTENT, 0, 0);
             for (std::size_t index = 0; index < shared_->tabs.size(); ++index) {
@@ -637,6 +743,7 @@ private:
         const auto records = readCharacterItems(bytes, version, &gameTables);
         tiles_ = makeTiles(records, gameTables);
         loadEquipment(records, gameTables);
+        loadOtherEquipment(bytes, version, records, gameTables);
         cacheTileArtwork();
         snapshot_.reset();
         if (version == 105) {
@@ -891,6 +998,10 @@ private:
                 populateEquipment();
                 return 0;
             }
+            if (LOWORD(wParam) == corpseChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::corpses) {
+                populateOtherEquipment();
+                return 0;
+            }
             if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
             if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             if (LOWORD(wParam) == stackCategoryChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::stacks) {
@@ -940,7 +1051,8 @@ private:
     HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
          output_{}, deposit_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
-         characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{};
+         characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
+         corpseLabel_{}, corpse_{};
     HFONT font_{};
     HWND archiveWindow_{};
     const fs::path initialTables_;
@@ -953,6 +1065,9 @@ private:
     std::vector<std::pair<unsigned, Tile>> equipmentItems_;
     std::vector<Tile> belt_;
     std::optional<std::size_t> selectedBelt_;
+    std::vector<EquipmentSection> corpses_;
+    std::optional<EquipmentSection> mercenary_;
+    std::wstring otherGearError_;
     std::size_t selected_ = 0;
     std::optional<SharedPreview> shared_;
     std::optional<CharacterSnapshot> snapshot_;

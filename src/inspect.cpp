@@ -137,7 +137,7 @@ void inspectSharedStash(SaveBytes bytes, bool showItems, const bettermule::GameT
     }
 }
 
-int inspect(const fs::path& path, bool showItems, const fs::path& tableDirectory = {})
+int inspect(const fs::path& path, bool showItems, const fs::path& tableDirectory = {}, bool otherGear = false)
 {
     try {
         std::optional<bettermule::GameTables> data;
@@ -146,6 +146,24 @@ int inspect(const fs::path& path, bool showItems, const fs::path& tableDirectory
         }
         const auto* tables = data ? &*data : nullptr;
         const auto extension = path.extension();
+        if (otherGear) {
+            if (extension != ".d2s") throw std::runtime_error("Character gear requires a .d2s file");
+            const auto bytes = readSave(path);
+            const auto version = bettermule::validateCharacterHeader(bytes);
+            const auto main = bettermule::readCharacterItems(bytes, version, tables);
+            const auto gear = bettermule::readCharacterOtherItems(bytes, version, main, tables);
+            std::cout << "corpses=" << gear.corpses.size() << '\n';
+            std::size_t index = 0;
+            for (const auto& corpse : gear.corpses) {
+                std::cout << "corpse=" << ++index << '\n';
+                printItems(corpse, tables);
+            }
+            if (gear.mercenary) {
+                std::cout << "mercenary\n";
+                printItems(*gear.mercenary, tables);
+            }
+            return 0;
+        }
         if (extension == ".d2s") {
             inspectCharacter(readSave(path), showItems, tables);
         } else if (extension == ".d2i") {
@@ -468,6 +486,10 @@ int main(int argc, char* argv[])
     if (argc == 5 && operation == "--items" && fs::path{argv[3]} == "--tables") {
         return inspect(argv[2], true, argv[4]);
     }
+    if (argc == 3 && operation == "--character-gear") return inspect(argv[2], false, {}, true);
+    if (argc == 5 && operation == "--character-gear" && fs::path{argv[3]} == "--tables") {
+        return inspect(argv[2], false, argv[4], true);
+    }
     if (argc == 8 && operation == "--transfer") {
         return transfer(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
     }
@@ -530,6 +552,7 @@ int main(int argc, char* argv[])
     }
     std::cerr << "Usage: bettermule-inspect <save.d2s|stash.d2i>\n"
                  "       bettermule-inspect --items <save.d2s|stash.d2i> [--tables <directory>]\n"
+                 "       bettermule-inspect --character-gear <save.d2s> [--tables <directory>]\n"
                  "       bettermule-inspect --transfer <to-stash|to-character|to-personal-stash> "
                  "<character.d2s> <stash.d2i> <tab> <item> <new-directory> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-deposit <archive> <character.d2s> "

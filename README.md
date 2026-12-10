@@ -90,6 +90,8 @@ Choose **Storage preview** and supply an offline v99 or v105 `.d2s` or `.d2i` fi
 
 For a character save, switch **Character view** to **Equipment and belt**. Choose **Set I** or **Set II** to see either weapon pair. Click an equipped item or occupied belt cell to inspect it. The belt preview shows all sixteen possible positions, with quick-access slots on the bottom row. This view is read-only.
 
+Choose **Mercenary** to inspect hireling equipment or **Corpses** to inspect the items recorded on each body. Use the **Body** selector when the save contains multiple bodies. Both views support v99 and v105 and only read the save. You can also list these sections with `--character-gear <character.d2s> --tables <directory>`.
+
 Storage items occupy their actual footprint. The item details show the base name, quality, level, dimensions, defense, durability, and socket contents when present. The scrolling details also show decoded stat names and values from the game tables, with set bonuses and runeword stats labeled.
 
 On a v105 character or a writable normal v105 shared stash tab, click eligible items to toggle their selection. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
@@ -206,7 +208,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 
 | Workflow | BetterMule status |
 |---|---|
-| Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Read-only equipment and belt. Corpse and mercenary views, direct moves, and stack withdrawals remain. |
+| Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Read-only equipment, belt, corpse and mercenary views. Direct moves and stack withdrawals remain. |
 | Collection and projects | Rule-sorted internal archive and v105 GoMule import. Project profiles, saved filters, search by item properties, and game-format overflow export remain. |
 | Save history | Copy-only exports and withdrawal recovery. A unified deposit and withdrawal history and backup retention remain. |
 | Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |

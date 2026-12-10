@@ -54,7 +54,7 @@ def item_list(*records):
     return b"JM" + struct.pack("<H", len(records)) + b"".join(records)
 
 
-def character(version, records=None, *, era=3, hardcore=False, stats=()):
+def character(version, records=None, *, era=3, hardcore=False, stats=(), other_items=b"JM\x00\x00"):
     stats_offset, skills_offset = (765, 42) if version == 99 else (833, 26)
     data = bytearray(stats_offset)
     data[skills_offset] = 2
@@ -67,7 +67,7 @@ def character(version, records=None, *, era=3, hardcore=False, stats=()):
     bits = "".join(little_bits(stat, 9) + little_bits(value, stat_widths[stat]) for stat, value in stats)
     data += b"gf" + bits_to_bytes(bits + "1" * 9) + b"if\x00\x00"
     data += item_list(*(records if records is not None else (compact_rune(version),)))
-    data += b"JM\x00\x00"
+    data += other_items
     struct.pack_into("<III", data, 0, 0xAA55AA55, version, len(data))
     checksum = 0
     for byte in data:
@@ -1126,6 +1126,32 @@ def check_equipped_positions(executable, root):
     assert output.stdout.count("mode=6 page_id=0") == 2
 
 
+def check_other_character_items(executable, root):
+    tables = root / "tables"
+    for version in (99, 105):
+        body = compact_gem(version, mode=2, x=9, y=0, page=0, stack=None)
+        socket = compact_rune(version, mode=6, page=0, x=0, y=0, stack=None)
+        hireling = extended_armor(version=version, mode=1, slot=1, page=0) + socket
+        header = struct.pack("<III", 0x1234, 17, 29)
+        suffix = b"JM\x02\x00" + header + item_list(body) + header + item_list() + b"jf" + item_list(hireling) + b"kf\x00"
+        fixture = character(version, [], other_items=suffix)
+        output = inspect(executable, root / "OtherGear.d2s", fixture, "--character-gear", tables=tables)
+        assert output.returncode == 0, output.stderr
+        assert "corpses=2\ncorpse=1\nitems declared=1 decoded=1" in output.stdout
+        assert "belt_slot=9" in output.stdout
+        assert "corpse=2\nitems declared=0 decoded=0\nmercenary\nitems declared=1 decoded=1" in output.stdout
+        assert "body_slot=1" in output.stdout and "sockets_filled=1" in output.stdout
+        empty = character(version, [], other_items=b"JM\0\0jfkf\0")
+        output = inspect(executable, root / "NoGear.d2s", empty, "--character-gear", tables=tables)
+        assert output.returncode == 0 and output.stdout.strip() == "corpses=0", output
+
+    corrupted = character(105, [], other_items=b"JM\1\0" + header + b"JM\1\0")
+    output = inspect(executable, root / "TruncatedGear.d2s", corrupted, "--character-gear", tables=tables)
+    assert output.returncode == 1 and "Truncated bit field" in output.stderr, output
+    output = inspect(executable, root / "TruncatedGear.d2s", corrupted, "--items", tables=tables)
+    assert output.returncode == 0 and "items declared=0 decoded=0" in output.stdout, output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -1166,6 +1192,7 @@ def main():
         check_stash_versions_and_stacks(executable, root)
         check_equipment_transfer(executable, root)
         check_equipped_positions(executable, root)
+        check_other_character_items(executable, root)
         check_archive(executable, root)
         check_shared_archive_deposit(executable, root)
         check_stacked_archive_deposit(executable, root)

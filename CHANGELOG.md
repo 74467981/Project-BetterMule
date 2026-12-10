@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added read-only mercenary gear and per-corpse item lists for v99 and v105 characters in the desktop app and CLI.
+
 - Added read-only equipment slots, both weapon sets, and a belt grid for offline v99 and v105 characters. Item details now include defense, durability, and separate set and runeword stats.
 
 - Extended the gold bank to offline v105 character wallets and personal stashes. Transfers respect save-side ceilings and preserve all other stats and items.

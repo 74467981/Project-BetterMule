@@ -535,6 +535,35 @@ ItemList readCharacterItems(SaveBytes bytes, unsigned version, const GameTables*
     return result;
 }
 
+CharacterOtherItems readCharacterOtherItems(SaveBytes bytes, unsigned version, const ItemList& character,
+                                           const GameTables* tables)
+{
+    if (version != 99 && version != 105) {
+        throw std::runtime_error("Corpse and mercenary inspection supports versions 99 and 105");
+    }
+    if (!character.stoppedAt.empty() || character.endOffset > bytes.size()) {
+        throw std::runtime_error("Cannot locate corpse data after an incomplete character item list");
+    }
+    BitReader reader(bytes, character.endOffset);
+    if (reader.read(16) != itemListMagic) throw std::runtime_error("Missing corpse marker");
+    CharacterOtherItems result;
+    const auto count = reader.read(16);
+    for (unsigned index = 0; index < count; ++index) {
+        // The fixed corpse record precedes its own JM item list.
+        for (int field = 0; field < 3; ++field) reader.read(32);
+        result.corpses.push_back(readItemList(reader, version, tables));
+        if (!result.corpses.back().stoppedAt.empty()) return result;
+    }
+    if (reader.atEnd() || reader.read(16) != 0x666a) return result; // jf
+    const auto gearOffset = reader.bytePosition();
+    const auto marker = reader.read(16);
+    if (marker == 0x666b) return result; // kf follows immediately when no mercenary is hired.
+    if (marker != itemListMagic) throw std::runtime_error("Missing mercenary item-list marker");
+    BitReader gearReader(bytes, gearOffset);
+    result.mercenary = readItemList(gearReader, version, tables);
+    return result;
+}
+
 CharacterGold readCharacterGold(SaveBytes bytes)
 {
     const auto stats = readGoldStats(bytes);
