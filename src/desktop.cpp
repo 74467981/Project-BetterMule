@@ -39,8 +39,9 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules,
                openHistory, closeHistory, historyList, exportHistory,
                openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover,
-               historyKind };
+               historyKind, openBackup, closeBackup, startBackup };
 constexpr UINT_PTR importTimer = 1;
+constexpr UINT_PTR backupTimer = 2;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
 constexpr std::array columnNames{L"Code", L"Quality", L"Level", L"Category", L"Item ID", L"Batch"};
@@ -108,6 +109,10 @@ public:
 
     void showError(std::string_view message)
     {
+        if (backupVisible_) {
+            SetWindowTextW(backupStatus_, wide(message).c_str());
+            return;
+        }
         if (goldVisible_) {
             SetWindowTextW(goldStatus_, wide(message).c_str());
             return;
@@ -187,13 +192,15 @@ public:
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
         EnableWindow(goldButton_, TRUE);
+        EnableWindow(backupButton_, TRUE);
         if (browsing()) filter();
     }
 
 private:
     bool browsing() const
     {
-        return !importVisible_ && !withdrawVisible_ && !rulesVisible_ && !historyVisible_ && !goldVisible_;
+        return !importVisible_ && !withdrawVisible_ && !rulesVisible_ && !historyVisible_ && !goldVisible_ &&
+               !backupVisible_;
     }
     HWND makeControl(DWORD extended, const wchar_t* type, const wchar_t* label, DWORD style, int id = 0)
     {
@@ -323,11 +330,19 @@ private:
         goldBalanceLabel_ = makeControl(0, L"STATIC", L"Bank balance", SS_LEFT);
         goldBalance_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_READONLY);
         goldStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+        backupButton_ = makeControl(0, L"BUTTON", L"Back up archive", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+                                    openBackup);
+        backupBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, closeBackup);
+        backupFolderLabel_ = makeControl(0, L"STATIC", L"New backup folder", SS_LEFT);
+        backupFolder_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
+        backupRun_ = makeControl(0, L"BUTTON", L"Create backup", WS_TABSTOP | BS_PUSHBUTTON, startBackup);
+        backupStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         showImportPane(false);
         showWithdrawalPane(false);
         showRuleControls(false);
         showHistoryControls(false);
         showGoldControls(false);
+        showBackupControls(false);
         ListView_SetExtendedListViewStyle(items_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
         for (std::size_t index = 0; index < columnNames.size(); ++index) {
             LVCOLUMNW column{};
@@ -363,7 +378,8 @@ private:
                                     goldButton_, goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
                                     goldAmountLabel_, goldAmount_, goldDeposit_, goldWithdraw_, goldOutLabel_, goldOut_,
                                     goldHistoryLabel_, goldHistory_, goldRecover_, goldBalanceLabel_, goldBalance_,
-                                    goldStatus_}) {
+                                    goldStatus_, backupButton_, backupBack_, backupFolderLabel_, backupFolder_,
+                                    backupRun_, backupStatus_}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
         }
         SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(nextTitle), TRUE);
@@ -403,7 +419,8 @@ private:
         MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
-        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(189));
+        place(categories_, 22, 147, scaled(206), tableBottom - tableTop - scaled(226));
+        MoveWindow(backupButton_, scaled(22), tableBottom - scaled(216), scaled(206), scaled(31), TRUE);
         MoveWindow(goldButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31), TRUE);
         MoveWindow(historyButton_, scaled(22), tableBottom - scaled(142), scaled(206), scaled(31), TRUE);
         MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
@@ -473,6 +490,12 @@ private:
         MoveWindow(goldRecover_, right - scaled(156), scaled(276), scaled(156), scaled(31), TRUE);
         place(goldStatus_, 22, 327, right - scaled(22), static_cast<int>(area.bottom) - scaled(344));
 
+        MoveWindow(backupBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
+        place(backupFolderLabel_, 22, 116, scaled(168), scaled(25));
+        place(backupFolder_, 193, 108, right - scaled(349), scaled(31));
+        MoveWindow(backupRun_, right - scaled(146), scaled(108), scaled(146), scaled(31), TRUE);
+        place(backupStatus_, 22, 158, right - scaled(22), static_cast<int>(area.bottom) - scaled(175));
+
         const std::array widths{scaled(93), scaled(100), scaled(66),
                                 std::max(scaled(140), right - tableLeft - scaled(435)),
                                 scaled(88), scaled(65)};
@@ -507,7 +530,7 @@ private:
     {
         for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
                                     items_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_, historyButton_,
-                                    goldButton_}) {
+                                    goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
     }
@@ -534,6 +557,50 @@ private:
         EnableWindow(pathEntry_, !visible);
         ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
         showBrowser(!visible);
+    }
+
+    void showBackupControls(bool visible)
+    {
+        for (const auto widget : {backupBack_, backupFolderLabel_, backupFolder_, backupRun_, backupStatus_}) {
+            ShowWindow(widget, visible ? SW_SHOW : SW_HIDE);
+        }
+    }
+
+    void openArchiveBackup()
+    {
+        if (path_.empty() || !browsing()) return;
+        backupVisible_ = true;
+        showArchivePanel(true, L"Archive backup");
+        showBackupControls(true);
+        SetWindowTextW(backupFolder_, L"");
+        SetWindowTextW(backupStatus_, L"The copy includes the collection, sorting rules, gold bank, and recorded transfers.");
+        SetFocus(backupFolder_);
+    }
+
+    void beginBackup()
+    {
+        if (!backupVisible_ || backupJob_.valid()) return;
+        const auto output = newExportFolder(backupFolder_);
+        if (!SetTimer(window_, backupTimer, 100, nullptr)) throw std::runtime_error("Cannot start the backup worker.");
+        try {
+            backupJob_ = std::async(std::launch::async, bettermule::backupArchive, path_, output);
+        } catch (...) {
+            KillTimer(window_, backupTimer);
+            throw;
+        }
+        for (const auto widget : {backupBack_, backupRun_, backupFolder_}) EnableWindow(widget, FALSE);
+        SetWindowTextW(backupStatus_, L"Creating and checking the archive backup…");
+    }
+
+    void finishBackup()
+    {
+        if (!backupJob_.valid() || backupJob_.wait_for(std::chrono::seconds{0}) != std::future_status::ready) return;
+        KillTimer(window_, backupTimer);
+        for (const auto widget : {backupBack_, backupRun_, backupFolder_}) EnableWindow(widget, TRUE);
+        const auto copy = backupJob_.get();
+        const auto report = L"Backup created and checked.\r\n" + copy.wstring() +
+                            L"\r\nOpen this file as an archive to use the backup.";
+        SetWindowTextW(backupStatus_, report.c_str());
     }
 
     void showGoldControls(bool visible)
@@ -1119,7 +1186,7 @@ private:
         }
         case WM_GETMINMAXINFO: {
             auto& info = *reinterpret_cast<MINMAXINFO*>(lParam);
-            info.ptMinTrackSize = {scaled(820), scaled(490)};
+            info.ptMinTrackSize = {scaled(820), scaled(530)};
             return 0;
         }
         case WM_COMMAND:
@@ -1177,6 +1244,16 @@ private:
             case goldDeposit: moveGold(bettermule::GoldDirection::deposit); return 0;
             case goldWithdraw: moveGold(bettermule::GoldDirection::withdraw); return 0;
             case goldRecover: recoverGoldCopy(); return 0;
+            case openBackup: openArchiveBackup(); return 0;
+            case closeBackup:
+                if (!backupVisible_ || backupJob_.valid()) return 0;
+                showBackupControls(false);
+                backupVisible_ = false;
+                showArchivePanel(false, L"");
+                load(path_);
+                SetFocus(backupButton_);
+                return 0;
+            case startBackup: beginBackup(); return 0;
             case categoryList: if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
             case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case previousPage: if (firstVisible_ >= pageSize) showPage(firstVisible_ - pageSize); return 0;
@@ -1202,12 +1279,13 @@ private:
             return 0;
         case WM_TIMER:
             if (wParam == importTimer) finishImport();
+            if (wParam == backupTimer) finishBackup();
             return 0;
         case bettermule::desktop::archiveChanged:
             if (browsing() && lParam) load(*reinterpret_cast<const fs::path*>(lParam));
             return 0;
         case WM_CLOSE:
-            if (importJob_.valid()) return 0;
+            if (importJob_.valid() || backupJob_.valid()) return 0;
             break;
         case WM_DESTROY:
             if (IsWindow(characterWindow_)) DestroyWindow(characterWindow_);
@@ -1230,6 +1308,9 @@ private:
     HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{},
          historyExport_{}, historyStatus_{}, historyKindLabel_{}, historyKind_{};
     bool historyVisible_ = false;
+    HWND backupButton_{}, backupBack_{}, backupFolderLabel_{}, backupFolder_{}, backupRun_{}, backupStatus_{};
+    bool backupVisible_ = false;
+    std::future<fs::path> backupJob_;
     std::vector<std::int64_t> historyBatches_;
     HWND goldButton_{}, goldBack_{}, goldFileLabel_{}, goldFile_{}, goldRead_{}, goldTabLabel_{}, goldTab_{},
          goldAmountLabel_{}, goldAmount_{}, goldDeposit_{}, goldWithdraw_{}, goldOutLabel_{}, goldOut_{},

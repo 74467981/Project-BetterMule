@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added verified, standalone SQLite archive backups through the Windows app and CLI. Each backup includes the collection, sorting rules, gold balances, and recoverable transfers.
+
 - Added deposit recovery to Item history. It can re-export the saved result of character, shared tab, and stack deposits alongside the existing withdrawal recovery.
 
 - Added read-only mercenary gear and per-corpse item lists for v99 and v105 characters in the desktop app and CLI.

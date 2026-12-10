@@ -130,6 +130,7 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {});
 ArchiveContents readArchiveContents(const std::filesystem::path& archive);
+std::filesystem::path backupArchive(const std::filesystem::path& archive, const std::filesystem::path& outputDirectory);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);
 std::vector<ArchiveWithdrawal> listArchiveWithdrawals(const std::filesystem::path& archive);

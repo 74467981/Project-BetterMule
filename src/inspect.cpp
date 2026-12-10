@@ -529,6 +529,16 @@ int main(int argc, char* argv[])
     if (argc == 5 && operation == "--archive-export") {
         return archiveExport(argv[2], argv[3], argv[4]);
     }
+    if (argc == 4 && operation == "--archive-backup") {
+        try {
+            const auto copy = bettermule::backupArchive(argv[2], argv[3]).u8string();
+            std::cout << "Backed up archive to " << std::string{copy.begin(), copy.end()} << '\n';
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << "Archive backup failed: " << error.what() << '\n';
+            return 1;
+        }
+    }
     if (argc == 4 && operation == "--archive-gold-balance") {
         return archiveGold("balance", argv[2], argv[3]);
     }
@@ -567,6 +577,7 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-categories <archive>\n"
                  "       bettermule-inspect --archive-list <archive> [--category <name>]\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
+                 "       bettermule-inspect --archive-backup <archive> <new-directory>\n"
                  "       bettermule-inspect --archive-gold-balance <archive> <stash-filename.d2i|character.d2s>\n"
                  "       bettermule-inspect --archive-gold-transfer <archive> <stash.d2i|character.d2s> "
                  "<tab|wallet|personal-stash> <deposit|withdraw> <amount>\n"

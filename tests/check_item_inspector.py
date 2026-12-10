@@ -1152,6 +1152,66 @@ def check_other_character_items(executable, root):
     assert output.returncode == 0 and "items declared=0 decoded=0" in output.stdout, output
 
 
+def check_archive_backup(executable, root):
+    source = root / "BackupSource.sqlite3"
+    tables = root / "tables"
+    rules = root / "backup-rules.txt"
+    rules.write_text("Runes | type=rune\n", encoding="utf-8")
+    hero = root / "BackupHero.d2s"
+    receiver = root / "BackupReceiver.d2s"
+    shared = root / "ModernSharedStashSoftCoreV2.d2i"
+    rune = compact_rune(105, page=1, x=0, y=0, stack=None)
+    hero.write_bytes(character(105, [rune, compact_rune(105, page=1, x=1, y=0, stack=None)]))
+    receiver.write_bytes(character(105, []))
+    shared.write_bytes(stash_tab(0, 105, item_list(), gold=30_000))
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    def succeed(*arguments):
+        completed = run(*arguments)
+        assert completed.returncode == 0, completed.stderr
+        return completed.stdout
+
+    succeed("--archive-set-rules", source, rules, "--tables", tables)
+    output = root / "complete-backup"
+    with closing(sqlite3.connect(source)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        db.execute("BEGIN")
+        assert db.execute("SELECT count(*) FROM deposits").fetchone() == (0,)
+        succeed("--archive-deposit", source, hero, "1,2", "--tables", tables)
+        succeed("--archive-withdraw", source, receiver, "inventory", "2", "--tables", tables)
+        succeed("--archive-gold-transfer", source, shared, "1", "deposit", "20000")
+        assert source.with_suffix(".sqlite3-wal").stat().st_size > 32
+        with closing(sqlite3.connect(source)) as writer:
+            writer.execute("UPDATE gold_balances SET balance = '999999999'")
+            succeed("--archive-backup", source, output)
+            writer.rollback()
+
+    copy = output / source.name
+    assert list(output.iterdir()) == [copy]
+    with closing(sqlite3.connect(copy)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
+    assert 'category="Runes" items=1' in succeed("--archive-categories", copy)
+    assert succeed("--archive-gold-balance", copy, shared.name).strip() == "balance=20000"
+    copied_gold = root / "backup-gold-output"
+    succeed("--archive-export-gold", copy, "1", copied_gold)
+    assert (copied_gold / "saves" / shared.name).read_bytes() == stash_tab(0, 105, item_list(), gold=10_000)
+    copied_item = root / "backup-item-output"
+    succeed("--archive-export-withdrawal", copy, "1", copied_item)
+    assert (copied_item / "saves" / receiver.name).read_bytes() == character(105, [rune])
+    before = copy.read_bytes()
+    assert run("--archive-backup", source, output).returncode == 1
+    assert copy.read_bytes() == before
+    unrelated = root / "Unrelated.sqlite3"
+    with closing(sqlite3.connect(unrelated)) as db:
+        db.execute("CREATE TABLE unrelated (id INTEGER)")
+    rejected = root / "rejected-backup"
+    assert run("--archive-backup", unrelated, rejected).returncode == 1
+    assert not rejected.exists()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -1199,6 +1259,7 @@ def main():
         check_cube_archive(executable, root)
         check_gold_bank(executable, root)
         check_character_gold_bank(executable, root)
+        check_archive_backup(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)

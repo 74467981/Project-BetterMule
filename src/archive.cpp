@@ -945,6 +945,60 @@ ArchiveContents readArchiveContents(const std::filesystem::path& archive)
     return {listCategories(db, version), listItems(db, version, {})};
 }
 
+std::filesystem::path backupArchive(const std::filesystem::path& archive, const std::filesystem::path& outputDirectory)
+{
+    namespace fs = std::filesystem;
+    Database source(archive, SQLITE_OPEN_READONLY);
+    source.execute("BEGIN");
+    checkSchema(source, false);
+
+    const auto output = fs::absolute(outputDirectory);
+    const auto pending = output / "archive.sqlite3.pending";
+    auto filename = archive.filename();
+    filename.replace_extension(".sqlite3");
+    checkedFilename(filename, false);
+    const auto backupFile = output / filename;
+    if (!fs::create_directory(output)) throw std::runtime_error("Backup directory already exists");
+
+    try {
+        {
+            Database target(pending, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+            auto* backup = sqlite3_backup_init(target.get(), "main", source.get(), "main");
+            if (!backup) {
+                throw std::runtime_error(std::string{"Cannot start archive backup: "} + sqlite3_errmsg(target.get()));
+            }
+            const auto copied = sqlite3_backup_step(backup, -1);
+            const auto finished = sqlite3_backup_finish(backup);
+            if (copied != SQLITE_DONE) {
+                throw std::runtime_error(std::string{"Cannot copy archive: "} + sqlite3_errstr(copied));
+            }
+            target.check(finished);
+            Statement journal(target, "PRAGMA journal_mode = DELETE");
+            if (!journal.next() || journal.string(0) != "delete") {
+                throw std::runtime_error("Cannot make the backup independent of journal files");
+            }
+            journal.next();
+            checkSchema(target, false);
+            Statement integrity(target, "PRAGMA quick_check");
+            if (!integrity.next() || integrity.string(0) != "ok") {
+                throw std::runtime_error("The archive backup failed its integrity check");
+            }
+        }
+        fs::rename(pending, backupFile);
+    } catch (...) {
+        std::error_code cleanupError;
+        fs::remove(pending, cleanupError);
+        for (const auto* suffix : {"-journal", "-wal", "-shm"}) {
+            auto sidecar = pending;
+            sidecar += suffix;
+            fs::remove(sidecar, cleanupError);
+        }
+        fs::remove(output, cleanupError);
+        throw;
+    }
+    return backupFile;
+}
+
 namespace {
 
 ArchiveExport readExport(const std::filesystem::path& archive, std::int64_t batch, bool withdrawal)

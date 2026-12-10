@@ -71,6 +71,14 @@ To withdraw items, check rows in the archive and click **Withdraw selected**. Th
 
 Open **Item history** and choose **Withdrawals** or **Deposits** to recover a save copy. Each list shows its own batch numbers, filenames, destinations or sources, and item counts. Select a row, enter a new export folder, then click **Export save copy**. This publishes the recorded copy with no changes to the archive. Deposits from characters, normal shared tabs, and rune or gem stacks all have recoverable copies. GoMule imports preserve their sources and produce no edited save. The command-line equivalents are `--archive-export-withdrawal` and `--archive-export`.
 
+### Back up an archive
+
+Open the archive and choose **Back up archive**. Enter a new backup folder and click **Create backup**. BetterMule captures the committed SQLite state, including items, rules, gold balances, and recorded save copies, and checks the result before publishing a standalone `.sqlite3` file. Open that file as an archive to browse or recover the backed-up collection. Backups are created on demand. [SQLite Online Backup API](https://www.sqlite.org/backup.html)
+
+```powershell
+.\build\bettermule-inspect.exe --archive-backup 'test\BetterMule.sqlite3' 'test\collection-backup'
+```
+
 ### Gold bank
 
 Open an archive and choose **Gold bank**. Enter the path to a local character save or a shared stash with its original filename and click **Read save**. Select the wallet, personal stash, or a supported shared tab, enter a gold amount and a new export folder, then choose **Deposit to bank** or **Withdraw from bank**.
@@ -210,7 +218,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 |---|---|
 | Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Read-only equipment, belt, corpse and mercenary views. Direct moves and stack withdrawals remain. |
 | Collection and projects | Rule-sorted internal archive and v105 GoMule import. Project profiles, saved filters, search by item properties, and game-format overflow export remain. |
-| Save history | Copy-only exports and item history for deposits and withdrawals. Backup retention remains. |
+| Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |
 
 See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp](https://github.com/ResurrectedTrader/D2SSharp) as a reference. BetterMule was developed with AI assistance.
