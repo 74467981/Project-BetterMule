@@ -1111,6 +1111,21 @@ def check_character_gold_bank(executable, root):
     assert run("--archive-gold-balance", database, hard).stdout.strip() == "balance=0"
 
 
+def check_equipped_positions(executable, root):
+    tables = root / "tables"
+    socket = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    primary = extended_armor(mode=1, slot=4, page=0) + socket
+    alternate = extended_armor(mode=1, slot=11, page=0) + socket
+    belt = compact_rune(105, mode=2, x=13, y=0, page=0, stack=None)
+    fixture = character(105, [primary, alternate, belt])
+    output = inspect(executable, root / "Equipped.d2s", fixture, "--items", tables=tables)
+    assert output.returncode == 0, output.stderr
+    assert "index=1 body_slot=4" in output.stdout
+    assert "index=2 body_slot=11" in output.stdout
+    assert "index=3 belt_slot=13" in output.stdout
+    assert output.stdout.count("mode=6 page_id=0") == 2
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -1150,6 +1165,7 @@ def main():
         check_extended_items(executable, root)
         check_stash_versions_and_stacks(executable, root)
         check_equipment_transfer(executable, root)
+        check_equipped_positions(executable, root)
         check_archive(executable, root)
         check_shared_archive_deposit(executable, root)
         check_stacked_archive_deposit(executable, root)

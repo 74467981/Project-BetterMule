@@ -28,6 +28,8 @@ constexpr int stackCategoryChoice = 206;
 constexpr int depositItems = 207;
 constexpr int stackQuantity = 210;
 constexpr int loadArtwork = 212;
+constexpr int characterViewChoice = 213;
+constexpr int weaponSetChoice = 214;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
@@ -70,13 +72,51 @@ struct SharedPreview {
     GameTables tables;
 };
 
-enum class View { character, sharedGrid, stacks, note };
+enum class View { character, equipment, sharedGrid, stacks, note };
+
+constexpr std::array equipmentNames{L"", L"Head", L"Amulet", L"Armor", L"Right hand", L"Left hand",
+                                    L"Right ring", L"Left ring", L"Belt", L"Boots", L"Gloves",
+                                    L"Right hand", L"Left hand"};
 
 void requireComplete(const ItemList& records)
 {
     if (!records.stoppedAt.empty()) {
         throw std::runtime_error("Cannot display an incomplete item list (" + std::string{records.stoppedAt} + ")");
     }
+}
+
+Tile makeTile(const ItemRecord& item, const GameTables& tables, std::size_t sourceIndex,
+              unsigned grid, unsigned x, unsigned y, ItemSize size, bool depositable = false)
+{
+    const auto quality = item.quality < qualityNames.size() ? item.quality : 0u;
+    auto name = wide(tables.itemName(item.code));
+    auto code = wide(item.code);
+    auto detail = name + L" (" + code + L")\r\n" + qualityNames[quality] +
+        L"  ·  Item level " + std::to_wstring(item.level) + L"  ·  " +
+        std::to_wstring(size.width) + L" × " + std::to_wstring(size.height) + L" cells\r\n" +
+        L"Source item " + std::to_wstring(sourceIndex);
+    if (item.defense) detail += L"\r\nDefense  " + std::to_wstring(*item.defense);
+    if (item.maxDurability) {
+        detail += L"\r\nDurability  " + std::to_wstring(item.durability.value_or(0)) + L" / " +
+                  std::to_wstring(*item.maxDurability);
+    }
+    if (item.quantity) detail += L"\r\nQuantity  " + std::to_wstring(*item.quantity);
+    if (!item.socketedItems.empty()) {
+        detail += L"\r\nSocket contents";
+        for (const auto& socket : item.socketedItems) {
+            detail += L"  " + wide(tables.itemName(socket.code));
+        }
+    }
+    for (const auto& stat : item.stats) {
+        const auto* layout = tables.stat(stat.id);
+        const auto label = layout ? wide(layout->name) : std::to_wstring(stat.id);
+        detail += L"\r\n" + label + L"  " + std::to_wstring(stat.value);
+        if (stat.layer) detail += L"  (layer " + std::to_wstring(stat.layer) + L")";
+        if (stat.group == 6) detail += L"  ·  Runeword";
+        else if (stat.group != 0) detail += L"  ·  Set bonus";
+    }
+    return {std::move(name), std::move(code), wide(tables.inventoryImage(item.code)), std::move(detail),
+            grid, x, y, size.width, size.height, quality, sourceIndex, depositable};
 }
 
 std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, bool shared = false)
@@ -106,22 +146,9 @@ std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, b
                 used = true;
             }
         }
-        const auto quality = item.quality < qualityNames.size() ? item.quality : 0u;
-        const auto name = wide(tables.itemName(item.code));
-        auto detail = name + L" (" + wide(item.code) + L")\r\n" + qualityNames[quality] +
-            L"  ·  Item level " + std::to_wstring(item.level) + L"  ·  " +
-            std::to_wstring(size.width) + L" × " + std::to_wstring(size.height) + L" cells\r\n" +
-            L"Source item " + std::to_wstring(index + 1);
-        if (!item.socketedItems.empty()) {
-            detail += L"\r\nSocket contents";
-            for (const auto& socket : item.socketedItems) {
-                detail += L"  " + wide(tables.itemName(socket.code));
-            }
-        }
         const bool depositable = layout && !layout->questItem && layout->kind != ItemKind::gold &&
                                  item.code != "ear" && canPlaceArchiveItem(item);
-        result.push_back({name, wide(item.code), wide(tables.inventoryImage(item.code)), std::move(detail), grid, item.x, item.y,
-                          size.width, size.height, quality, index + 1, depositable});
+        result.push_back(makeTile(item, tables, index + 1, grid, item.x, item.y, size, depositable));
     }
     return result;
 }
@@ -202,6 +229,25 @@ private:
         artworkLabel_ = control(L"STATIC", L"Artwork folder", SS_LEFT);
         artworkPath_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 211, WS_EX_CLIENTEDGE);
         artworkApply_ = control(L"BUTTON", L"Apply artwork", WS_TABSTOP | BS_PUSHBUTTON, loadArtwork);
+        characterPageLabel_ = control(L"STATIC", L"Character view", SS_LEFT);
+        characterPage_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, characterViewChoice);
+        SendMessageW(characterPage_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Storage"));
+        SendMessageW(characterPage_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Equipment and belt"));
+        SendMessageW(characterPage_, CB_SETCURSEL, 0, 0);
+        weaponSetLabel_ = control(L"STATIC", L"Weapon set", SS_LEFT);
+        weaponSet_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, weaponSetChoice);
+        SendMessageW(weaponSet_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Set I"));
+        SendMessageW(weaponSet_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Set II"));
+        SendMessageW(weaponSet_, CB_SETCURSEL, 0, 0);
+        equipment_ = control(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                              LVS_NOSORTHEADER, 215, WS_EX_CLIENTEDGE);
+        ListView_SetExtendedListViewStyle(equipment_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        for (const auto* name : {L"Equipped slot", L"Item"}) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_TEXT;
+            column.pszText = const_cast<wchar_t*>(name);
+            ListView_InsertColumn(equipment_, Header_GetItemCount(ListView_GetHeader(equipment_)), &column);
+        }
         tabLabel_ = control(L"STATIC", L"Shared stash tab", SS_LEFT);
         tabChoice_ = control(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, stashTabChoice);
         stackCategory_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, stackCategoryChoice);
@@ -219,7 +265,9 @@ private:
             column.pszText = const_cast<wchar_t*>(columns[index]);
             ListView_InsertColumn(stacks_, static_cast<int>(index), &column);
         }
-        details_ = control(L"STATIC", L"Open an offline v99 or v105 character (.d2s) or shared stash (.d2i).", SS_NOPREFIX);
+        detailsLabel_ = control(L"STATIC", L"Item details", SS_LEFT);
+        details_ = control(L"EDIT", L"Open an offline v99 or v105 character (.d2s) or shared stash (.d2i).",
+                           WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL);
         archiveLabel_ = control(L"STATIC", L"Archive file", SS_LEFT);
         archive_ = control(L"EDIT", initialArchive_.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 208, WS_EX_CLIENTEDGE);
         outputLabel_ = control(L"STATIC", L"New export folder", SS_LEFT);
@@ -238,7 +286,9 @@ private:
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_,
-                                 quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_}) {
+                                 quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
+                                 characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
+                                 detailsLabel_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         if (font_) DeleteObject(font_);
@@ -263,13 +313,21 @@ private:
         place(artworkLabel_, left, scale(101), scale(144), scale(26));
         place(artworkPath_, fieldLeft, scale(94), right - fieldLeft - scale(135), scale(31));
         place(artworkApply_, right - scale(126), scale(94), scale(126), scale(31));
-        const int top = scale(shared_ ? 208 : 169);
+        const int top = scale(shared_ || characterLoaded_ ? 208 : 169);
         cell_ = std::max(1, std::min({(right - left - scale(25)) / 20,
                                      (static_cast<int>(area.bottom) - top - scale(22)) / 10, scale(45)}));
         const int belowInventory = top + 4 * cell_ + scale(36);
         origins_ = {{{left, top}, {left + 10 * cell_ + scale(25), top}, {left, belowInventory}}};
         ShowWindow(tabLabel_, shared_ ? SW_SHOW : SW_HIDE);
         ShowWindow(tabChoice_, shared_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(characterPageLabel_, characterLoaded_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(characterPage_, characterLoaded_ ? SW_SHOW : SW_HIDE);
+        const bool equippedView = view_ == View::equipment;
+        for (const auto control : {weaponSetLabel_, weaponSet_, equipment_, detailsLabel_}) {
+            ShowWindow(control, equippedView ? SW_SHOW : SW_HIDE);
+        }
+        place(characterPageLabel_, left, scale(142), scale(144), scale(26));
+        place(characterPage_, fieldLeft, scale(135), scale(210), scale(110));
         ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         ShowWindow(stackCategory_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         const bool depositing = canDeposit();
@@ -302,6 +360,18 @@ private:
             ListView_SetColumnWidth(stacks_, 0, std::max(scale(100), split - left - scale(177)));
             ListView_SetColumnWidth(stacks_, 1, scale(68));
             ListView_SetColumnWidth(stacks_, 2, scale(64));
+        } else if (equippedView) {
+            const int split = origins_[1].x;
+            const int listWidth = split - left - scale(16);
+            place(weaponSetLabel_, split, scale(142), scale(100), scale(26));
+            place(weaponSet_, split + scale(107), scale(135), scale(114), scale(110));
+            place(equipment_, left, top, listWidth, static_cast<int>(area.bottom) - top - scale(20));
+            ListView_SetColumnWidth(equipment_, 0, scale(117));
+            ListView_SetColumnWidth(equipment_, 1, std::max(scale(100), listWidth - scale(140)));
+            const int labelTop = top + 4 * cell_ + scale(16);
+            place(detailsLabel_, split, labelTop, right - split, scale(22));
+            const int detailsTop = labelTop + scale(24);
+            place(details_, split, detailsTop, right - split, static_cast<int>(area.bottom) - detailsTop - scale(20));
         } else {
             const int side = left + 3 * cell_ + scale(14);
             const int width = 7 * cell_ - scale(14);
@@ -327,6 +397,52 @@ private:
         const auto top = origin.y + static_cast<int>(tile.y) * cell_;
         return {left, top, left + static_cast<int>(tile.width) * cell_,
                 top + static_cast<int>(tile.height) * cell_};
+    }
+
+    RECT beltBounds() const
+    {
+        const auto origin = origins_[1];
+        return {origin.x, origin.y, origin.x + 4 * cell_, origin.y + 4 * cell_};
+    }
+
+    void paintTile(HDC dc, const Tile& tile, bool selected)
+    {
+        auto bounds = tileBounds(tile);
+        InflateRect(&bounds, -1, -1);
+        auto imageBounds = bounds;
+        InflateRect(&imageBounds, -2, -2);
+        const bool drewItem = artwork_.drawItem(dc, tile.code, imageBounds);
+        if (!drewItem) {
+            const auto brush = CreateSolidBrush(qualityFill[tile.quality]);
+            FillRect(dc, &bounds, brush);
+            DeleteObject(brush);
+        }
+        FrameRect(dc, &bounds, GetSysColorBrush(tile.marked || selected ? COLOR_HIGHLIGHT : COLOR_3DSHADOW));
+        InflateRect(&bounds, -2, -2);
+        if (tile.marked) FrameRect(dc, &bounds, GetSysColorBrush(COLOR_HIGHLIGHT));
+        if (drewItem) return;
+        const auto& text = tile.width > 1 ? tile.name : tile.code;
+        SetTextColor(dc, RGB(26, 34, 50));
+        DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+
+    void paintEquipment(HDC dc)
+    {
+        const auto bounds = beltBounds();
+        RECT label{bounds.left, bounds.top - scale(27), bounds.right, bounds.top};
+        DrawTextW(dc, L"Belt contents", -1, &label, DT_LEFT);
+        FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
+        for (int y = 0; y < 4; ++y) {
+            for (int x = 0; x < 4; ++x) {
+                RECT cell{bounds.left + x * cell_, bounds.top + y * cell_,
+                          bounds.left + (x + 1) * cell_, bounds.top + (y + 1) * cell_};
+                FrameRect(dc, &cell, GetSysColorBrush(COLOR_3DSHADOW));
+            }
+        }
+        for (std::size_t index = 0; index < belt_.size(); ++index) {
+            paintTile(dc, belt_[index], selectedBelt_ == index);
+        }
     }
 
     void paint()
@@ -357,28 +473,11 @@ private:
                 }
             }
         }
-        for (std::size_t index = 0; index < tiles_.size(); ++index) {
-            const auto& tile = tiles_[index];
-            auto bounds = tileBounds(tile);
-            InflateRect(&bounds, -1, -1);
-            auto imageBounds = bounds;
-            InflateRect(&imageBounds, -2, -2);
-            const bool drewItem = artwork_.drawItem(dc, tile.code, imageBounds);
-            if (!drewItem) {
-                const auto brush = CreateSolidBrush(qualityFill[tile.quality]);
-                FillRect(dc, &bounds, brush);
-                DeleteObject(brush);
+        if (view_ == View::equipment) paintEquipment(dc);
+        if (gridCount != 0) {
+            for (std::size_t index = 0; index < tiles_.size(); ++index) {
+                paintTile(dc, tiles_[index], index == selected_);
             }
-            FrameRect(dc, &bounds, GetSysColorBrush(tile.marked || index == selected_ ? COLOR_HIGHLIGHT : COLOR_3DSHADOW));
-            InflateRect(&bounds, -2, -2);
-            if (tile.marked) {
-                FrameRect(dc, &bounds, GetSysColorBrush(COLOR_HIGHLIGHT));
-            }
-            if (drewItem) continue;
-            const auto& text = tile.width > 1 ? tile.name : tile.code;
-            SetTextColor(dc, RGB(26, 34, 50));
-            DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
         SelectObject(dc, oldFont);
         EndPaint(window_, &state);
@@ -392,6 +491,7 @@ private:
     void cacheTileArtwork()
     {
         for (const auto& tile : tiles_) artwork_.cacheItem(tile.code, tile.sprite);
+        for (const auto& tile : belt_) artwork_.cacheItem(tile.code, tile.sprite);
     }
 
     void applyArtwork()
@@ -403,12 +503,88 @@ private:
 
     bool canDeposit() const
     {
-        if (snapshot_) return true;
+        if (view_ == View::character && snapshot_) return true;
         if (!shared_ || (view_ != View::sharedGrid && view_ != View::stacks)) return false;
         const auto index = selectedSharedTab();
         if (index >= shared_->tabs.size()) return false;
         const auto& tab = shared_->tabs[index];
         return tab.format == 2 && tab.version == 105 && !tab.withdrawOnly;
+    }
+
+    void loadEquipment(const ItemList& records, const GameTables& tables)
+    {
+        equipmentItems_.clear();
+        belt_.clear();
+        for (std::size_t index = 0; index < records.items.size(); ++index) {
+            const auto& item = records.items[index];
+            if (item.mode == 1) {
+                const auto info = tables.item(item.code);
+                const auto size = info ? info->size : ItemSize{1, 1};
+                equipmentItems_.emplace_back(item.bodySlot, makeTile(item, tables, index + 1, 0, 0, 0, size));
+            } else if (item.mode == 2) {
+                // The raw slot counts across four columns, starting at the bottom row.
+                belt_.push_back(makeTile(item, tables, index + 1, 1, item.x % 4, 3 - item.x / 4, {1, 1}));
+            }
+        }
+    }
+
+    void populateEquipment()
+    {
+        selectedBelt_.reset();
+        ListView_DeleteAllItems(equipment_);
+        const auto append = [this](std::wstring slot, std::wstring name, LPARAM item) {
+            LVITEMW row{};
+            row.mask = LVIF_TEXT | LVIF_PARAM;
+            row.iItem = ListView_GetItemCount(equipment_);
+            row.pszText = slot.data();
+            row.lParam = item;
+            const int index = ListView_InsertItem(equipment_, &row);
+            if (index >= 0) ListView_SetItemText(equipment_, index, 1, name.data());
+        };
+        const bool alternate = SendMessageW(weaponSet_, CB_GETCURSEL, 0, 0) == 1;
+        for (unsigned slot = 1; slot <= 10; ++slot) {
+            const auto stored = alternate && (slot == 4 || slot == 5) ? slot + 7 : slot;
+            bool found = false;
+            for (std::size_t index = 0; index < equipmentItems_.size(); ++index) {
+                const auto& [location, tile] = equipmentItems_[index];
+                if (location != stored) continue;
+                append(equipmentNames[slot], tile.name + L" (" + tile.code + L")", static_cast<LPARAM>(index));
+                found = true;
+            }
+            if (!found) append(equipmentNames[slot], L"Empty", -1);
+        }
+        for (std::size_t index = 0; index < equipmentItems_.size(); ++index) {
+            const auto& [slot, tile] = equipmentItems_[index];
+            if (slot != 0 && slot < equipmentNames.size()) continue;
+            append(L"Slot " + std::to_wstring(slot), tile.name + L" (" + tile.code + L")", static_cast<LPARAM>(index));
+        }
+        SetWindowTextW(details_, L"Select an equipped item or belt slot to view its properties.");
+        InvalidateRect(window_, nullptr, TRUE);
+    }
+
+    void changeCharacterView()
+    {
+        if (!characterLoaded_ || pending_) return;
+        view_ = SendMessageW(characterPage_, CB_GETCURSEL, 0, 0) == 1 ? View::equipment : View::character;
+        if (view_ == View::equipment) populateEquipment();
+        else showTileCount();
+        updateDepositControls();
+        layout();
+    }
+
+    void inspectEquippedRow(const NMLISTVIEW& change)
+    {
+        if (view_ != View::equipment || change.iItem < 0 ||
+            !(change.uNewState & LVIS_SELECTED) || (change.uOldState & LVIS_SELECTED)) return;
+        selectedBelt_.reset();
+        LVITEMW row{};
+        row.mask = LVIF_PARAM;
+        row.iItem = change.iItem;
+        if (!ListView_GetItem(equipment_, &row)) return;
+        const auto index = static_cast<std::size_t>(row.lParam);
+        SetWindowTextW(details_, index < equipmentItems_.size() ? equipmentItems_[index].second.details.c_str() :
+                                                                 L"This equipment slot is empty.");
+        InvalidateRect(window_, nullptr, TRUE);
     }
 
     void load(std::size_t preferredTab = 0, LRESULT preferredStackCategory = 0)
@@ -430,6 +606,9 @@ private:
             auto tabs = readStashTabs(bytes);
             shared_ = SharedPreview{file, tables, std::move(bytes), std::move(tabs), std::move(gameTables)};
             snapshot_.reset();
+            characterLoaded_ = false;
+            equipmentItems_.clear();
+            belt_.clear();
             SendMessageW(stackCategory_, CB_SETCURSEL, preferredStackCategory, 0);
             SendMessageW(tabChoice_, CB_RESETCONTENT, 0, 0);
             for (std::size_t index = 0; index < shared_->tabs.size(); ++index) {
@@ -455,7 +634,9 @@ private:
         } else {
             throw std::runtime_error("Character storage preview supports v99 and v105.");
         }
-        tiles_ = makeTiles(readCharacterItems(bytes, version, &gameTables), gameTables);
+        const auto records = readCharacterItems(bytes, version, &gameTables);
+        tiles_ = makeTiles(records, gameTables);
+        loadEquipment(records, gameTables);
         cacheTileArtwork();
         snapshot_.reset();
         if (version == 105) {
@@ -463,7 +644,10 @@ private:
         }
         stackRecords_.clear();
         shared_.reset();
+        characterLoaded_ = true;
         view_ = View::character;
+        SendMessageW(characterPage_, CB_SETCURSEL, 0, 0);
+        SendMessageW(weaponSet_, CB_SETCURSEL, 0, 0);
         showTileCount();
         updateDepositControls();
         layout();
@@ -574,6 +758,24 @@ private:
 
     void select(POINT point)
     {
+        if (view_ == View::equipment) {
+            const auto belt = beltBounds();
+            if (!PtInRect(&belt, point)) return;
+            const auto found = std::ranges::find_if(belt_, [&](const Tile& tile) {
+                const auto bounds = tileBounds(tile);
+                return PtInRect(&bounds, point) != FALSE;
+            });
+            ListView_SetItemState(equipment_, -1, 0, LVIS_SELECTED);
+            selectedBelt_.reset();
+            if (found != belt_.end()) {
+                selectedBelt_ = static_cast<std::size_t>(found - belt_.begin());
+                SetWindowTextW(details_, found->details.c_str());
+            } else {
+                SetWindowTextW(details_, L"This belt slot is empty.");
+            }
+            InvalidateRect(window_, nullptr, TRUE);
+            return;
+        }
         for (std::size_t index = 0; index < tiles_.size(); ++index) {
             auto& tile = tiles_[index];
             const auto box = tileBounds(tile);
@@ -598,7 +800,7 @@ private:
         SetWindowTextW(deposit_, button.c_str());
         EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
         EnableWindow(quantity_, !pending_ && stack.has_value());
-        for (const auto widget : {file_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_}) {
+        for (const auto widget : {file_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_, characterPage_}) {
             EnableWindow(widget, !pending_);
         }
     }
@@ -681,6 +883,14 @@ private:
         case WM_COMMAND:
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
             if (LOWORD(wParam) == loadArtwork) { applyArtwork(); return 0; }
+            if (LOWORD(wParam) == characterViewChoice && HIWORD(wParam) == CBN_SELCHANGE) {
+                changeCharacterView();
+                return 0;
+            }
+            if (LOWORD(wParam) == weaponSetChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::equipment) {
+                populateEquipment();
+                return 0;
+            }
             if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
             if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             if (LOWORD(wParam) == stackCategoryChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::stacks) {
@@ -703,6 +913,9 @@ private:
         }
         case WM_NOTIFY: {
             const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
+            if (change->hdr.hwndFrom == equipment_ && change->hdr.code == LVN_ITEMCHANGED) {
+                inspectEquippedRow(*change);
+            }
             if (change->hdr.hwndFrom == stacks_ && change->hdr.code == LVN_ITEMCHANGED &&
                 ((change->uNewState ^ change->uOldState) & LVIS_SELECTED) != 0 && !pending_) {
                 if (const auto stack = selectedStack()) {
@@ -726,7 +939,8 @@ private:
 
     HWND window_{}, fileLabel_{}, file_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
-         output_{}, deposit_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{};
+         output_{}, deposit_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
+         characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{};
     HFONT font_{};
     HWND archiveWindow_{};
     const fs::path initialTables_;
@@ -735,6 +949,10 @@ private:
     int cell_ = 1;
     std::array<POINT, heights.size()> origins_{};
     std::vector<Tile> tiles_;
+    bool characterLoaded_ = false;
+    std::vector<std::pair<unsigned, Tile>> equipmentItems_;
+    std::vector<Tile> belt_;
+    std::optional<std::size_t> selectedBelt_;
     std::size_t selected_ = 0;
     std::optional<SharedPreview> shared_;
     std::optional<CharacterSnapshot> snapshot_;

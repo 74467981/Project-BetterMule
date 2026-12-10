@@ -23,6 +23,7 @@ struct ItemStat {
 struct ItemRecord {
     std::string code;
     unsigned mode;
+    unsigned bodySlot;
     unsigned page;
     unsigned x;
     unsigned y;

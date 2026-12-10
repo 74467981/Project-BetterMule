@@ -295,7 +295,7 @@ void readPosition(BitReader& reader, ItemRecord& item, bool hasTables)
         item.y = reader.read(16);
         return;
     }
-    reader.read(4); // Body slot.
+    item.bodySlot = reader.read(4);
     item.x = reader.read(4);
     item.y = reader.read(4);
     item.page = reader.read(3);

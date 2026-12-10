@@ -35,6 +35,8 @@ void printRecord(const bettermule::ItemRecord& item, std::size_t index, unsigned
     std::cout << indent << "item code=" << item.code << " mode=" << item.mode
               << " page_id=" << item.page << " x=" << item.x << " y=" << item.y
               << " index=" << index;
+    if (item.mode == 1) std::cout << " body_slot=" << item.bodySlot;
+    if (item.mode == 2) std::cout << " belt_slot=" << item.x;
     if (item.stackSize) {
         std::cout << " stack=" << *item.stackSize;
     }
