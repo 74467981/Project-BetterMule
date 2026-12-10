@@ -391,7 +391,7 @@ unsigned readExtendedFields(BitReader& reader, ItemRecord& item, unsigned flags,
     item.level = std::max(1u, reader.read(7));
     item.quality = reader.read(4);
     if (reader.read(1) != 0) {
-        reader.read(3); // Alternate appearance.
+        item.graphicVariant = reader.read(3);
     }
     if (reader.read(1) != 0) {
         reader.read(11); // Auto affix ID.

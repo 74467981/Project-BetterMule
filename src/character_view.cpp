@@ -32,6 +32,8 @@ constexpr int characterViewChoice = 213;
 constexpr int weaponSetChoice = 214;
 constexpr int corpseChoice = 216;
 constexpr int browseSave = 217;
+constexpr int clearMarks = 218;
+constexpr UINT_PTR hoverTimer = 1;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
 constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
@@ -45,7 +47,8 @@ constexpr std::array<COLORREF, 10> qualityFill{
 struct Tile {
     std::wstring name;
     std::wstring code;
-    std::wstring sprite;
+    std::wstring sprite, artworkKey;
+    std::optional<unsigned> variant;
     std::wstring details;
     unsigned grid, x, y, width, height, quality;
     std::size_t sourceIndex;
@@ -122,7 +125,9 @@ Tile makeTile(const ItemRecord& item, const GameTables& tables, std::size_t sour
         if (stat.group == 6) detail += L"  ·  Runeword";
         else if (stat.group != 0) detail += L"  ·  Set bonus";
     }
-    return {std::move(name), std::move(code), wide(tables.inventoryImage(item.code)), std::move(detail),
+    auto key = item.graphicVariant ? code + L":" + std::to_wstring(*item.graphicVariant) : code;
+    return {std::move(name), std::move(code), wide(tables.inventoryImage(item.code)), std::move(key),
+            item.graphicVariant, std::move(detail),
             grid, x, y, size.width, size.height, quality, sourceIndex, depositable};
 }
 
@@ -199,7 +204,10 @@ public:
         if (!self) return DefWindowProcW(window, message, wParam, lParam);
         if (message == WM_NCDESTROY) {
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-            if (self->owned_) delete self;
+            if (self->owned_) {
+                SendMessageW(self->archiveWindow_, storageClosed, 0, reinterpret_cast<LPARAM>(window));
+                delete self;
+            }
             return DefWindowProcW(window, message, wParam, lParam);
         }
         try {
@@ -225,7 +233,7 @@ public:
         }
         auto view = std::make_unique<CharacterView>(owner, tables, archive);
         const auto dpi = GetDpiForWindow(owner);
-        const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, windowClass, L"BetterMule · Storage preview",
+        const auto window = CreateWindowExW(WS_EX_CONTROLPARENT | WS_EX_APPWINDOW, windowClass, L"BetterMule · Storage",
                                             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                             CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(940, dpi, 96), MulDiv(740, dpi, 96),
                                             nullptr, nullptr, instance, view.get());
@@ -278,7 +286,7 @@ private:
         corpse_ = control(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, corpseChoice);
         equipment_ = control(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                               LVS_NOSORTHEADER, 215, WS_EX_CLIENTEDGE);
-        ListView_SetExtendedListViewStyle(equipment_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        ListView_SetExtendedListViewStyle(equipment_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
         for (const auto* name : {L"Equipped slot", L"Item"}) {
             LVCOLUMNW column{};
             column.mask = LVCF_TEXT;
@@ -310,6 +318,18 @@ private:
         outputLabel_ = control(L"STATIC", L"New export folder", SS_LEFT);
         output_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 209, WS_EX_CLIENTEDGE);
         deposit_ = control(L"BUTTON", L"Deposit selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, depositItems);
+        clearMarks_ = control(L"BUTTON", L"Clear selection", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearMarks);
+        tooltip_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, TOOLTIPS_CLASSW, nullptr,
+                                   WS_POPUP | TTS_NOPREFIX | TTS_NOANIMATE | TTS_NOFADE, 0, 0, 0, 0, window_, nullptr,
+                                   GetModuleHandleW(nullptr), nullptr);
+        if (tooltip_) {
+            tool_.cbSize = sizeof(tool_);
+            tool_.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+            tool_.hwnd = window_;
+            tool_.uId = 1;
+            tool_.lpszText = const_cast<wchar_t*>(L"");
+            SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool_));
+        }
         quantityLabel_ = control(L"STATIC", L"Quantity", SS_LEFT);
         quantity_ = control(L"EDIT", L"1", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, stackQuantity, WS_EX_CLIENTEDGE);
         SendMessageW(quantity_, EM_SETLIMITTEXT, 3, 0);
@@ -322,7 +342,7 @@ private:
         const auto font = CreateFontW(-scale(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
-                                 stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_,
+                                 stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
                                  quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
                                  detailsLabel_, corpseLabel_, corpse_}) {
@@ -334,6 +354,7 @@ private:
 
     void layout()
     {
+        hideTooltip();
         RECT area{};
         GetClientRect(window_, &area);
         const int right = static_cast<int>(area.right) - scale(20);
@@ -379,6 +400,7 @@ private:
         for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
             ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
         }
+        ShowWindow(clearMarks_, depositing && !stackDeposit ? SW_SHOW : SW_HIDE);
         if (shared_) {
             place(tabLabel_, left, scale(142), scale(144), scale(26));
             place(tabChoice_, fieldLeft, scale(135), std::min(right - fieldLeft, scale(294)), scale(260));
@@ -397,6 +419,7 @@ private:
                 place(outputLabel_, split, fieldsTop + scale(59), right - split, scale(23));
                 place(output_, split, fieldsTop + scale(82), right - split, scale(30));
                 place(deposit_, split, fieldsTop + scale(124), scale(180), scale(32));
+                place(clearMarks_, split + scale(188), fieldsTop + scale(124), scale(120), scale(32));
             }
             place(stacks_, left, top, split - left - scale(12), height);
             ListView_SetColumnWidth(stacks_, 0, std::max(scale(100), split - left - scale(177)));
@@ -428,10 +451,12 @@ private:
                 place(archive_, side, fieldsTop + scale(23), width, scale(30));
                 place(outputLabel_, side, fieldsTop + scale(59), width, scale(23));
                 place(output_, side, fieldsTop + scale(82), width, scale(30));
-                place(deposit_, side, fieldsTop + scale(124), std::min(width, scale(180)), scale(32));
+                const int clearWidth = std::min(scale(120), width / 2);
+                place(deposit_, side, fieldsTop + scale(124), width - clearWidth - scale(6), scale(32));
+                place(clearMarks_, side + width - clearWidth, fieldsTop + scale(124), clearWidth, scale(32));
             }
         }
-        InvalidateRect(window_, nullptr, TRUE);
+        InvalidateRect(window_, nullptr, FALSE);
     }
 
     RECT tileBounds(const Tile& tile) const
@@ -449,19 +474,19 @@ private:
         return {origin.x, origin.y, origin.x + 4 * cell_, origin.y + 4 * cell_};
     }
 
-    void paintTile(HDC dc, const Tile& tile, bool selected)
+    void paintTile(HDC dc, const Tile& tile)
     {
         auto bounds = tileBounds(tile);
         InflateRect(&bounds, -1, -1);
         auto imageBounds = bounds;
         InflateRect(&imageBounds, -2, -2);
-        const bool drewItem = artwork_.drawItem(dc, tile.code, imageBounds);
+        const bool drewItem = artwork_.drawItem(dc, tile.artworkKey, imageBounds);
         if (!drewItem) {
             const auto brush = CreateSolidBrush(qualityFill[tile.quality]);
             FillRect(dc, &bounds, brush);
             DeleteObject(brush);
         }
-        FrameRect(dc, &bounds, GetSysColorBrush(tile.marked || selected ? COLOR_HIGHLIGHT : COLOR_3DSHADOW));
+        FrameRect(dc, &bounds, GetSysColorBrush(tile.marked ? COLOR_HIGHLIGHT : COLOR_3DSHADOW));
         InflateRect(&bounds, -2, -2);
         if (tile.marked) FrameRect(dc, &bounds, GetSysColorBrush(COLOR_HIGHLIGHT));
         if (drewItem) return;
@@ -484,15 +509,22 @@ private:
                 FrameRect(dc, &cell, GetSysColorBrush(COLOR_3DSHADOW));
             }
         }
-        for (std::size_t index = 0; index < belt_.size(); ++index) {
-            paintTile(dc, belt_[index], selectedBelt_ == index);
-        }
+        for (const auto& tile : belt_) paintTile(dc, tile);
     }
 
     void paint()
     {
         PAINTSTRUCT state{};
-        const auto dc = BeginPaint(window_, &state);
+        const auto target = BeginPaint(window_, &state);
+        const auto clip = state.rcPaint;
+        const auto width = clip.right - clip.left;
+        const auto height = clip.bottom - clip.top;
+        const auto buffer = width > 0 && height > 0 ? CreateCompatibleDC(target) : nullptr;
+        const auto bitmap = buffer ? CreateCompatibleBitmap(target, width, height) : nullptr;
+        const auto dc = bitmap ? buffer : target;
+        const auto previousBitmap = bitmap ? SelectObject(dc, bitmap) : nullptr;
+        if (bitmap) SetViewportOrgEx(dc, -clip.left, -clip.top, nullptr);
+        FillRect(dc, &clip, GetSysColorBrush(COLOR_3DFACE));
         const auto oldFont = SelectObject(dc, font_);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
@@ -519,11 +551,15 @@ private:
         }
         if (view_ == View::equipment) paintEquipment(dc);
         if (gridCount != 0) {
-            for (std::size_t index = 0; index < tiles_.size(); ++index) {
-                paintTile(dc, tiles_[index], index == selected_);
-            }
+            for (const auto& tile : tiles_) paintTile(dc, tile);
         }
         SelectObject(dc, oldFont);
+        if (bitmap) {
+            BitBlt(target, clip.left, clip.top, width, height, dc, clip.left, clip.top, SRCCOPY);
+            SelectObject(dc, previousBitmap);
+            DeleteObject(bitmap);
+        }
+        if (buffer) DeleteDC(buffer);
         EndPaint(window_, &state);
     }
 
@@ -534,8 +570,9 @@ private:
 
     void cacheTileArtwork()
     {
-        for (const auto& tile : tiles_) artwork_.cacheItem(tile.code, tile.sprite);
-        for (const auto& tile : belt_) artwork_.cacheItem(tile.code, tile.sprite);
+        for (const auto* group : {&tiles_, &belt_}) {
+            for (const auto& tile : *group) artwork_.cacheItem(tile.artworkKey, tile.code, tile.sprite, tile.variant);
+        }
     }
 
     void applyArtwork()
@@ -544,7 +581,7 @@ private:
         artwork_.load(directory, artworkInstallation_);
         artworkDirectory_ = directory;
         cacheTileArtwork();
-        InvalidateRect(window_, nullptr, TRUE);
+        InvalidateRect(window_, nullptr, FALSE);
     }
 
     void useGameArtwork(const fs::path& installation)
@@ -594,7 +631,6 @@ private:
 
     void populateEquipment()
     {
-        selectedBelt_.reset();
         ListView_DeleteAllItems(equipment_);
         const bool alternate = SendMessageW(weaponSet_, CB_GETCURSEL, 0, 0) == 1;
         for (unsigned slot = 1; slot <= 10; ++slot) {
@@ -615,7 +651,7 @@ private:
                                static_cast<LPARAM>(index));
         }
         SetWindowTextW(details_, L"Select an equipped item or belt slot to view its properties.");
-        InvalidateRect(window_, nullptr, TRUE);
+        InvalidateRect(window_, nullptr, FALSE);
     }
 
     void loadOtherEquipment(SaveBytes bytes, unsigned version, const ItemList& character, const GameTables& tables)
@@ -684,30 +720,30 @@ private:
         layout();
     }
 
-    void inspectEquippedRow(const NMLISTVIEW& change)
+    const Tile* equipmentTile(int rowIndex) const
     {
-        if (change.iItem < 0 ||
-            !(change.uNewState & LVIS_SELECTED) || (change.uOldState & LVIS_SELECTED)) return;
-        selectedBelt_.reset();
         LVITEMW row{};
         row.mask = LVIF_PARAM;
-        row.iItem = change.iItem;
-        if (!ListView_GetItem(equipment_, &row)) return;
+        row.iItem = rowIndex;
+        if (rowIndex < 0 || !ListView_GetItem(equipment_, &row)) return nullptr;
         const auto index = static_cast<std::size_t>(row.lParam);
         if (view_ == View::equipment) {
-            SetWindowTextW(details_, index < equipmentItems_.size() ? equipmentItems_[index].second.details.c_str() :
-                                                                     L"This equipment slot is empty.");
-        } else if (const auto* section = otherEquipment(); section && index < section->rows.size()) {
-            auto detail = section->rows[index].second.details;
-            if (!section->partial.empty()) detail = section->partial + L"\r\n\r\n" + detail;
-            SetWindowTextW(details_, detail.c_str());
+            return index < equipmentItems_.size() ? &equipmentItems_[index].second : nullptr;
         }
-        InvalidateRect(window_, nullptr, TRUE);
+        const auto* section = otherEquipment();
+        return section && index < section->rows.size() ? &section->rows[index].second : nullptr;
+    }
+
+    void setLoadedPath(const fs::path& file)
+    {
+        loadedPath_ = file;
+        SetWindowTextW(window_, (L"BetterMule · " + file.filename().wstring()).c_str());
     }
 
     void load(std::size_t preferredTab = 0, LRESULT preferredStackCategory = 0)
     {
         if (pending_) throw std::runtime_error("Export the pending archive batch before opening another save.");
+        hideTooltip();
         const auto file = readPath(file_);
         const auto tables = readPath(tables_);
         if (file.empty()) throw std::runtime_error("Choose a save file.");
@@ -744,6 +780,7 @@ private:
             }
             SendMessageW(tabChoice_, CB_SETCURSEL, preferredTab, 0);
             showSharedTab();
+            setLoadedPath(file);
             return;
         }
         const auto version = validateCharacterHeader(bytes);
@@ -777,14 +814,14 @@ private:
         showTileCount();
         updateDepositControls();
         layout();
+        setLoadedPath(file);
     }
 
     void showTileCount()
     {
-        selected_ = tiles_.size();
         const auto message = std::to_wstring(tiles_.size()) + (tiles_.size() == 1 ? L" stored item" : L" stored items") +
-            (tiles_.empty() ? std::wstring{} : canDeposit() ? L"\r\nClick items to select them for sorting." :
-                                                            L"\r\nSelect an item to inspect it.");
+            (tiles_.empty() ? std::wstring{} : canDeposit() ? L"\r\nHover to inspect. Click to select for sorting." :
+                                                            L"\r\nHover over an item to inspect it.");
         SetWindowTextW(details_, message.c_str());
     }
 
@@ -882,38 +919,87 @@ private:
         return static_cast<unsigned>(std::stoul(text));
     }
 
+    Tile* tileAt(POINT point)
+    {
+        if (view_ != View::equipment && view_ != View::character && view_ != View::sharedGrid) return nullptr;
+        auto& candidates = view_ == View::equipment ? belt_ : tiles_;
+        const auto found = std::ranges::find_if(candidates, [&](const Tile& tile) {
+            const auto bounds = tileBounds(tile);
+            return PtInRect(&bounds, point) != FALSE;
+        });
+        return found == candidates.end() ? nullptr : &*found;
+    }
+
+    void hideTooltip()
+    {
+        KillTimer(window_, hoverTimer);
+        hoverTile_ = nullptr;
+        if (tooltip_ && IsWindowVisible(tooltip_)) {
+            SendMessageW(tooltip_, TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&tool_));
+            ShowWindow(tooltip_, SW_HIDE);
+        }
+    }
+
+    void hover(POINT point)
+    {
+        const auto* tile = tileAt(point);
+        if (tile == hoverTile_ || !tooltip_ || GetForegroundWindow() != window_) return;
+        hideTooltip();
+        if (!tile) return;
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, window_, 0};
+        TrackMouseEvent(&tracking);
+        hoverTile_ = tile;
+        SetTimer(window_, hoverTimer, 260, nullptr);
+    }
+
+    void showTooltip()
+    {
+        KillTimer(window_, hoverTimer);
+        POINT cursor{};
+        if (GetForegroundWindow() != window_ || !GetCursorPos(&cursor) || WindowFromPoint(cursor) != window_) return;
+        auto point = cursor;
+        ScreenToClient(window_, &point);
+        const auto* tile = tileAt(point);
+        if (!tile || tile != hoverTile_) return;
+        tooltipText_ = tile->details;
+        tool_.lpszText = tooltipText_.data();
+        const int tipWidth = scale(320);
+        SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, tipWidth);
+        SendMessageW(tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool_));
+        const auto size = SendMessageW(tooltip_, TTM_GETBUBBLESIZE, 0, reinterpret_cast<LPARAM>(&tool_));
+        MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
+        if (GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            if (cursor.x + scale(16) + LOWORD(size) > monitor.rcWork.right) {
+                cursor.x = std::max(monitor.rcWork.left, cursor.x - scale(24) - LOWORD(size));
+            }
+            if (cursor.y + scale(22) + HIWORD(size) > monitor.rcWork.bottom) {
+                cursor.y = std::max(monitor.rcWork.top, cursor.y - scale(30) - HIWORD(size));
+            }
+        }
+        SendMessageW(tooltip_, TTM_TRACKPOSITION, 0, MAKELPARAM(cursor.x + scale(16), cursor.y + scale(22)));
+        SendMessageW(tooltip_, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool_));
+    }
+
     void select(POINT point)
     {
-        if (view_ == View::equipment) {
-            const auto belt = beltBounds();
-            if (!PtInRect(&belt, point)) return;
-            const auto found = std::ranges::find_if(belt_, [&](const Tile& tile) {
-                const auto bounds = tileBounds(tile);
-                return PtInRect(&bounds, point) != FALSE;
-            });
-            ListView_SetItemState(equipment_, -1, 0, LVIS_SELECTED);
-            selectedBelt_.reset();
-            if (found != belt_.end()) {
-                selectedBelt_ = static_cast<std::size_t>(found - belt_.begin());
-                SetWindowTextW(details_, found->details.c_str());
-            } else {
-                SetWindowTextW(details_, L"This belt slot is empty.");
-            }
-            InvalidateRect(window_, nullptr, TRUE);
-            return;
+        auto* tile = tileAt(point);
+        if (!tile || !canDeposit() || pending_ || !tile->depositable) return;
+        tile->marked = !tile->marked;
+        const auto dirty = tileBounds(*tile);
+        InvalidateRect(window_, &dirty, FALSE);
+        updateDepositControls();
+    }
+
+    void clearSelection()
+    {
+        if (pending_) return;
+        for (auto& tile : tiles_) {
+            if (!tile.marked) continue;
+            tile.marked = false;
+            const auto dirty = tileBounds(tile);
+            InvalidateRect(window_, &dirty, FALSE);
         }
-        for (std::size_t index = 0; index < tiles_.size(); ++index) {
-            auto& tile = tiles_[index];
-            const auto box = tileBounds(tile);
-            if (PtInRect(&box, point)) {
-                if (canDeposit() && !pending_ && tile.depositable) tile.marked = !tile.marked;
-                selected_ = index;
-                if (!pending_) SetWindowTextW(details_, tile.details.c_str());
-                updateDepositControls();
-                InvalidateRect(window_, nullptr, TRUE);
-                return;
-            }
-        }
+        updateDepositControls();
     }
 
     void updateDepositControls()
@@ -925,6 +1011,7 @@ private:
                         L"Deposit " + std::to_wstring(marked) + (marked == 1 ? L" item" : L" items");
         SetWindowTextW(deposit_, button.c_str());
         EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
+        EnableWindow(clearMarks_, !pending_ && marked > 0);
         EnableWindow(quantity_, !pending_ && stack.has_value());
         for (const auto widget : {file_, browse_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_, characterPage_}) {
             EnableWindow(widget, !pending_);
@@ -996,7 +1083,7 @@ private:
         case WM_CREATE: create(); return 0;
         case WM_SIZE: layout(); return 0;
         case WM_GETMINMAXINFO:
-            reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {scale(740), scale(650)};
+            reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {scale(storageMinWidth), scale(storageMinHeight)};
             return 0;
         case WM_DPICHANGED: {
             updateFont();
@@ -1007,6 +1094,7 @@ private:
             return 0;
         }
         case WM_COMMAND:
+            hideTooltip();
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
             if (LOWORD(wParam) == browseSave) {
                 const auto path = chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
@@ -1027,6 +1115,7 @@ private:
                 return 0;
             }
             if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
+            if (LOWORD(wParam) == clearMarks) { clearSelection(); return 0; }
             if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             if (LOWORD(wParam) == stackCategoryChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::stacks) {
                 showStacks();
@@ -1051,10 +1140,31 @@ private:
             SetWindowTextW(file_, reinterpret_cast<const fs::path*>(lParam)->c_str());
             load();
             return 0;
+        case storageMatches: {
+            std::error_code error;
+            return !loadedPath_.empty() && fs::equivalent(loadedPath_,
+                *reinterpret_cast<const fs::path*>(lParam), error);
+        }
         case WM_NOTIFY: {
             const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
             if (change->hdr.hwndFrom == equipment_ && change->hdr.code == LVN_ITEMCHANGED) {
-                inspectEquippedRow(*change);
+                if ((change->uNewState & LVIS_SELECTED) && !(change->uOldState & LVIS_SELECTED)) {
+                    if (const auto* tile = equipmentTile(change->iItem)) {
+                        auto detail = tile->details;
+                        if (const auto* section = otherEquipment(); section && !section->partial.empty()) {
+                            detail = section->partial + L"\r\n\r\n" + detail;
+                        }
+                        SetWindowTextW(details_, detail.c_str());
+                    } else {
+                        SetWindowTextW(details_, L"This equipment slot is empty.");
+                    }
+                }
+            }
+            if (change->hdr.hwndFrom == equipment_ && change->hdr.code == LVN_GETINFOTIPW) {
+                const auto* tip = reinterpret_cast<const NMLVGETINFOTIPW*>(lParam);
+                if (const auto* tile = equipmentTile(tip->iItem)) {
+                    lstrcpynW(tip->pszText, tile->details.c_str(), tip->cchTextMax);
+                }
             }
             if (change->hdr.hwndFrom == stacks_ && change->hdr.code == LVN_ITEMCHANGED &&
                 ((change->uNewState ^ change->uOldState) & LVIS_SELECTED) != 0 && !pending_) {
@@ -1072,6 +1182,20 @@ private:
         case WM_LBUTTONDOWN:
             select({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
             return 0;
+        case WM_RBUTTONUP:
+            if (const auto* tile = tileAt({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}); tile && !pending_) {
+                SetWindowTextW(details_, tile->details.c_str());
+            }
+            return 0;
+        case WM_MOUSEMOVE: hover({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}); return 0;
+        case WM_MOUSELEAVE: hideTooltip(); return 0;
+        case WM_TIMER:
+            if (wParam == hoverTimer) showTooltip();
+            return 0;
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_INACTIVE) hideTooltip();
+            break;
+        case WM_ERASEBKGND: return 1;
         case WM_PAINT: paint(); return 0;
         }
         return DefWindowProcW(window_, message, wParam, lParam);
@@ -1079,10 +1203,14 @@ private:
 
     HWND window_{}, fileLabel_{}, file_{}, browse_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
-         output_{}, deposit_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
+         output_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
          corpseLabel_{}, corpse_{};
     HFONT font_{};
+    HWND tooltip_{};
+    TOOLINFOW tool_{};
+    std::wstring tooltipText_;
+    const Tile* hoverTile_ = nullptr;
     HWND archiveWindow_{};
     const fs::path initialTables_;
     const fs::path initialArchive_;
@@ -1093,11 +1221,10 @@ private:
     bool characterLoaded_ = false;
     std::vector<std::pair<unsigned, Tile>> equipmentItems_;
     std::vector<Tile> belt_;
-    std::optional<std::size_t> selectedBelt_;
     std::vector<EquipmentSection> corpses_;
     std::optional<EquipmentSection> mercenary_;
     std::wstring otherGearError_;
-    std::size_t selected_ = 0;
+    fs::path loadedPath_;
     std::optional<SharedPreview> shared_;
     std::optional<CharacterSnapshot> snapshot_;
     std::optional<PendingDeposit> pending_;

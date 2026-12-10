@@ -19,7 +19,8 @@ enum class StoragePanel { inventory, stash, cube, shared };
 class StorageArtwork {
 public:
     void load(const std::filesystem::path& directory, const std::filesystem::path& installation);
-    void cacheItem(const std::wstring& code, const std::wstring& sprite);
+    void cacheItem(const std::wstring& key, const std::wstring& code, const std::wstring& sprite,
+                   std::optional<unsigned> variant);
     bool drawBackground(HDC target, StoragePanel panel, RECT bounds) const;
     bool drawItem(HDC target, const std::wstring& code, RECT bounds) const;
 

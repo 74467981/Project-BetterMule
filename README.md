@@ -50,7 +50,9 @@ python tests/check_item_inspector.py build/bettermule-inspect.exe
 
 ## Windows desktop preview
 
-Run `BetterMule.exe` and choose **Open file** to open an offline character (`.d2s`), a shared stash (`.d2i`), or a BetterMule archive. You can also drop the file onto the main window or pass its path as the executable's argument. In **Storage preview**, use **Browse** to switch saves.
+Run `BetterMule.exe` and choose **Open file** to open an offline character (`.d2s`), a shared stash (`.d2i`), or a BetterMule archive. You can also drop the file onto the main window or pass its path as the executable's argument.
+
+Each save opened from the main window has its own movable, resizable window with the save filename in its title. Use **Storage windows** to open another save, restore a minimized window, or arrange the open windows. **Tile side by side** is available when the monitor can fit the windows at their minimum sizes. **Cascade storage windows** works in a smaller space. Use **Browse** in a storage window to replace the save in that window.
 
 Leave **D2R location** blank for automatic detection. BetterMule reads the tables it needs from the installed game archives using CascLib. If detection misses your installation, enter the folder containing `D2R.exe` in **D2R location** and click **Load preview**. Use a Reign of the Warlock installation for v105 or a pre-Warlock installation for v99. For modded saves, enter the folder containing the matching exported tables. BetterMule reads the game installation and previewed saves without changing them.
 
@@ -103,25 +105,25 @@ Character transfers support offline v105 saves. BetterMule uses a conservative w
 .\build\bettermule-inspect.exe --archive-gold-transfer 'test\BetterMule.sqlite3' 'test\Hero.d2s' wallet withdraw 50000
 ```
 
-Choose **Storage preview** and open an offline v99 or v105 `.d2s` or `.d2i` file. A character shows the inventory, personal stash, and 3×4 Horadric Cube grid. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
+Open an offline v99 or v105 `.d2s` or `.d2i` file. A character shows the inventory, personal stash, and 3×4 Horadric Cube grid. The tab selector follows the file, including the five normal Warlock pages when present. The advanced section shows counts and can be filtered by **Runes**, **Gems**, or **Materials and consumables**. These filters correspond to views of the stored advanced section. Withdraw-only tabs are labeled. The Chronicle tab is identified in the selector, with collection details planned separately.
 
-For a character save, switch **Character view** to **Equipment and belt**. Choose **Set I** or **Set II** to see either weapon pair. Click an equipped item or occupied belt cell to inspect it. The belt preview shows all sixteen possible positions, with quick-access slots on the bottom row. This view is read-only.
+For a character save, switch **Character view** to **Equipment and belt**. Choose **Set I** or **Set II** to see either weapon pair. Hover over an equipped item or occupied belt cell to inspect it. The belt preview shows all sixteen possible positions, with quick-access slots on the bottom row. This view is read-only.
 
 Choose **Mercenary** to inspect hireling equipment or **Corpses** to inspect the items recorded on each body. Use the **Body** selector when the save contains multiple bodies. Both views support v99 and v105 and only read the save. You can also list these sections with `--character-gear <character.d2s> --tables <directory>`.
 
-Storage items occupy their actual footprint. The item details show the base name, quality, level, dimensions, defense, durability, and socket contents when present. The scrolling details also show decoded stat names and values from the game tables, with set bonuses and runeword stats labeled.
+Hover over a stored item to see its base name, quality, level, defense, durability, socket contents, and decoded stat values when present. Right-click a grid item to keep those details in the scrolling pane while you look at other items. Storage items occupy their actual footprint.
 
-On a v105 character or a writable normal v105 shared stash tab, click eligible items to toggle their selection. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
+On a v105 character or a writable normal v105 shared stash tab, left-click eligible items to toggle their selection for sorting. **Clear selection** clears the marked items in the current window. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
 On a writable v105 stacked items tab, select a rune or gem stack, enter a **Quantity**, and click **Deposit from stack**. Each unit becomes an individual archive item. The edited copy keeps any remaining units and removes the entry if you deposit the entire stack.
 
 ### Local game artwork
 
-Leave **Artwork folder** blank to use the installed game's HD art automatically when BetterMule reads the tables from D2R. The inventory, Horadric Cube, and both stash grids use their in-game backgrounds. Item tiles use the HD sprite for each base item. Artwork is read into memory from local CASC archives. BetterMule displays the standard grid or colored tiles for missing or unsupported art. Distinct unique and set looks are pending. [SpA1 format reference](https://github.com/dzik87/d2r-sprites/blob/main/d2r-sprites.py)
+Leave **Artwork folder** blank to use the installed game's HD art automatically when BetterMule reads the tables from D2R. The inventory, Horadric Cube, and both stash grids use their in-game backgrounds. BetterMule uses the saved graphic index to select ring variants, including when several variants appear in the same grid. Artwork is read into memory from local CASC archives. BetterMule displays the standard grid or colored tiles for missing or unsupported art. Distinct unique and set looks are pending. [SpA1 format reference](https://github.com/dzik87/d2r-sprites/blob/main/d2r-sprites.py)
 
 To use custom or Classic artwork, enter an **Artwork folder** in **Storage preview** and click **Apply artwork**. Crop each background PNG to the grid rectangle and name it `inventory.png`, `stash.png`, or `cube.png`. Use `shared-stash.png` for a separate shared stash background. Shared stash uses `stash.png` if its own image is missing.
 
-Put transparent item PNGs in the `items` folder. BetterMule first looks for the base code, such as `items/r01.png`, and then the base inventory image name from the game tables, such as `items/invr01.png`. Clear the path and apply again to restore automatic D2R art.
+Put transparent item PNGs in the `items` folder. For a numbered ring variant, use `items/rin1.png` through `items/rin5.png`. BetterMule falls back to the base code, such as `items/r01.png`, and then the base inventory image name from the game tables, such as `items/invr01.png`. Clear the path and apply again to restore automatic D2R art.
 
 ## Experimental transfer
 

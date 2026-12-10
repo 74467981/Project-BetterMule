@@ -230,19 +230,21 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
     items_.clear();
 }
 
-void StorageArtwork::cacheItem(const std::wstring& code, const std::wstring& sprite)
+void StorageArtwork::cacheItem(const std::wstring& key, const std::wstring& code, const std::wstring& sprite,
+                               std::optional<unsigned> variant)
 {
-    if ((!archive_ && directory_.empty()) || items_.contains(code)) return;
+    if ((!archive_ && directory_.empty()) || items_.contains(key)) return;
     if (archive_) {
         Image image;
         if (const auto path = gameSprites_.find(utf8(code)); path != gameSprites_.end()) {
             for (const auto group : {"armor", "weapon", "misc"}) {
-                const auto name = std::string{"hd\\global\\ui\\items\\"} + group + "\\" + path->second + ".sprite";
-                image = fromSprite(archive_->read(name, 2 * 1024 * 1024));
+                const auto name = std::string{"hd\\global\\ui\\items\\"} + group + "\\" + path->second;
+                if (variant) image = fromSprite(archive_->read(name + std::to_string(*variant + 1) + ".sprite", 2 * 1024 * 1024));
+                if (!image.bitmap) image = fromSprite(archive_->read(name + ".sprite", 2 * 1024 * 1024));
                 if (image.bitmap) break;
             }
         }
-        items_.emplace(code, std::move(image));
+        items_.emplace(key, std::move(image));
         return;
     }
     const auto readSprite = [this](const std::wstring& name) -> Image {
@@ -252,9 +254,10 @@ void StorageArtwork::cacheItem(const std::wstring& code, const std::wstring& spr
         })) return {};
         return read(directory_ / L"items" / (name + L".png"), 512);
     };
-    auto image = readSprite(code);
+    auto image = variant ? readSprite(code + std::to_wstring(*variant + 1)) : Image{};
+    if (!image.bitmap) image = readSprite(code);
     if (!image.bitmap && sprite != code) image = readSprite(sprite);
-    items_.emplace(code, std::move(image));
+    items_.emplace(key, std::move(image));
 }
 
 bool StorageArtwork::drawBackground(HDC target, StoragePanel panel, RECT bounds) const

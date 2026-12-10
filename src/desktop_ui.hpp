@@ -54,6 +54,9 @@ inline std::filesystem::path readPath(HWND control)
 
 inline constexpr UINT archiveChanged = WM_APP + 1;
 inline constexpr UINT openStorageFile = WM_APP + 2;
+inline constexpr UINT storageClosed = WM_APP + 3;
+inline constexpr UINT storageMatches = WM_APP + 4;
+inline constexpr int storageMinWidth = 740, storageMinHeight = 650;
 
 inline std::filesystem::path chooseFile(HWND owner, const wchar_t* filter)
 {

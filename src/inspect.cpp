@@ -59,6 +59,7 @@ void printRecord(const bettermule::ItemRecord& item, std::size_t index, unsigned
             std::cout << " size=" << layout->size.width << 'x' << layout->size.height;
         }
     }
+    if (item.graphicVariant) std::cout << " graphic_variant=" << *item.graphicVariant;
     std::cout << '\n';
     for (const auto& stat : item.stats) {
         std::cout << indent << "  stat id=" << stat.id

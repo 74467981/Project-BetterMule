@@ -138,9 +138,16 @@ public:
     void openFile(const fs::path& path)
     {
         if (bettermule::desktop::isStoragePath(path)) {
-            showStorage();
-            SendMessageW(characterWindow_, bettermule::desktop::openStorageFile, 0,
-                         reinterpret_cast<LPARAM>(&path));
+            const auto existing = std::ranges::find_if(storageWindows_, [&](HWND storage) {
+                return SendMessageW(storage, bettermule::desktop::storageMatches, 0,
+                                    reinterpret_cast<LPARAM>(&path)) != FALSE;
+            });
+            if (existing != storageWindows_.end()) {
+                focusStorage(*existing);
+            } else {
+                SendMessageW(newStorage(), bettermule::desktop::openStorageFile, 0,
+                             reinterpret_cast<LPARAM>(&path));
+            }
             return;
         }
         load(path);
@@ -231,7 +238,7 @@ private:
         open_ = makeControl(0, L"BUTTON", L"&Open file", WS_TABSTOP | BS_PUSHBUTTON, openArchive);
         refresh_ = makeControl(0, L"BUTTON", L"&Refresh", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, refreshArchive);
         importButton_ = makeControl(0, L"BUTTON", L"Import GoMule", WS_TABSTOP | BS_PUSHBUTTON, importPane);
-        characterButton_ = makeControl(0, L"BUTTON", L"Storage preview", WS_TABSTOP | BS_PUSHBUTTON, characterPreview);
+        characterButton_ = makeControl(0, L"BUTTON", L"Storage windows", WS_TABSTOP | BS_PUSHBUTTON, characterPreview);
         pathLabel_ = makeControl(0, L"STATIC", L"Archive file", SS_LEFT);
         pathEntry_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, archivePath);
         SendMessageW(pathEntry_, EM_SETLIMITTEXT, 32767, 0);
@@ -515,15 +522,71 @@ private:
         }
     }
 
-    void showStorage()
+    HWND newStorage()
     {
-        if (IsWindow(characterWindow_)) {
-            ShowWindow(characterWindow_, SW_RESTORE);
-            SetForegroundWindow(characterWindow_);
-        } else {
-            const auto archive = readPath(pathEntry_);
-            characterWindow_ = bettermule::desktop::showStorageView(window_, readPath(tables_),
-                bettermule::desktop::isArchivePath(archive) ? archive : path_);
+        const auto archive = readPath(pathEntry_);
+        const auto storage = bettermule::desktop::showStorageView(window_, readPath(tables_),
+            bettermule::desktop::isArchivePath(archive) ? archive : path_);
+        storageWindows_.push_back(storage);
+        return storage;
+    }
+
+    static void focusStorage(HWND storage)
+    {
+        if (IsIconic(storage)) ShowWindow(storage, SW_RESTORE);
+        SetForegroundWindow(storage);
+    }
+
+    void showStorageMenu()
+    {
+        const auto opened = storageWindows_;
+        MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
+        const bool canArrange = opened.size() > 1 &&
+            GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto requiredWidth = scaled(bettermule::desktop::storageMinWidth) * static_cast<int>(opened.size());
+        const bool canTile = canArrange && monitor.rcWork.right - monitor.rcWork.left >= requiredWidth &&
+            monitor.rcWork.bottom - monitor.rcWork.top >= scaled(bettermule::desktop::storageMinHeight);
+        const auto menu = CreatePopupMenu();
+        if (!menu) throw std::runtime_error("Cannot show the storage window menu.");
+        constexpr UINT openSave = 1, newWindow = 2, cascade = 3, tile = 4, firstWindow = 5;
+        AppendMenuW(menu, MF_STRING, openSave, L"Open another save…");
+        AppendMenuW(menu, MF_STRING, newWindow, L"New storage window");
+        if (!opened.empty()) {
+            AppendMenuW(menu, MF_STRING | (canArrange ? MF_ENABLED : MF_GRAYED),
+                        cascade, L"Cascade storage windows");
+            AppendMenuW(menu, MF_STRING | (canTile ? MF_ENABLED : MF_GRAYED), tile, L"Tile side by side");
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            for (std::size_t index = 0; index < opened.size(); ++index) {
+                constexpr std::wstring_view prefix = L"BetterMule · ";
+                auto title = readText(opened[index]);
+                if (title.starts_with(prefix)) title.erase(0, prefix.size());
+                for (auto position = title.find(L'&'); position != title.npos; position = title.find(L'&', position + 2)) {
+                    title.insert(position, 1, L'&');
+                }
+                AppendMenuW(menu, MF_STRING, firstWindow + index, title.c_str());
+            }
+        }
+        RECT anchor{};
+        GetWindowRect(characterButton_, &anchor);
+        const auto choice = static_cast<UINT>(TrackPopupMenu(
+            menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.left, anchor.bottom, 0, window_, nullptr));
+        DestroyMenu(menu);
+        if (choice == openSave) {
+            const auto path = bettermule::desktop::chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
+            if (!path.empty()) openFile(path);
+        } else if (choice == newWindow) {
+            newStorage();
+        } else if ((choice == cascade || choice == tile) && storageWindows_.size() > 1) {
+            for (const auto storage : storageWindows_) {
+                if (IsIconic(storage) || IsZoomed(storage)) ShowWindow(storage, SW_RESTORE);
+            }
+            const auto count = static_cast<UINT>(storageWindows_.size());
+            if (choice == tile) TileWindows(nullptr, MDITILE_VERTICAL, &monitor.rcWork, count, storageWindows_.data());
+            else CascadeWindows(nullptr, 0, &monitor.rcWork, count, storageWindows_.data());
+            focusStorage(storageWindows_.back());
+        } else if (choice >= firstWindow && choice - firstWindow < opened.size()) {
+            const auto storage = opened[choice - firstWindow];
+            if (std::ranges::find(storageWindows_, storage) != storageWindows_.end()) focusStorage(storage);
         }
     }
 
@@ -1220,7 +1283,7 @@ private:
             case focusSearch: if (browsing() && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
-            case characterPreview: showStorage(); return 0;
+            case characterPreview: showStorageMenu(); return 0;
             case startImport: beginImport(); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case clearPicks: picks_.clear(); showPage(firstVisible_); return 0;
@@ -1300,11 +1363,14 @@ private:
         case bettermule::desktop::archiveChanged:
             if (browsing() && lParam) load(*reinterpret_cast<const fs::path*>(lParam));
             return 0;
+        case bettermule::desktop::storageClosed:
+            std::erase(storageWindows_, reinterpret_cast<HWND>(lParam));
+            return 0;
         case WM_CLOSE:
             if (importJob_.valid() || backupJob_.valid()) return 0;
             break;
         case WM_DESTROY:
-            if (IsWindow(characterWindow_)) DestroyWindow(characterWindow_);
+            for (const auto storage : std::exchange(storageWindows_, {})) DestroyWindow(storage);
             PostQuitMessage(0);
             return 0;
         }
@@ -1313,7 +1379,7 @@ private:
 
     HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{},
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, previous_{}, next_{};
-    HWND characterWindow_{}, characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
+    HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, runImport_{}, importReport_{};
     HWND withdraw_{}, clearPicks_{}, withdrawalBack_{}, withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
@@ -1349,6 +1415,7 @@ private:
     UINT dpi_ = 96;
     fs::path path_;
     std::vector<std::wstring> categoryNames_;
+    std::vector<HWND> storageWindows_;
     std::vector<Row> rows_;
     std::vector<std::size_t> visible_;
     std::size_t firstVisible_ = 0;

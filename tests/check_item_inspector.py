@@ -114,7 +114,7 @@ def write_test_tables(path):
         stats.append(f"{name}\t{width}\t{params}\t{bias}\t0")
     (path / "itemstatcost.txt").write_text("\n".join(stats), encoding="utf-8-sig")
     (path / "itemtypes.txt").write_text(
-        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\ngem\t\t\nques\t\t\n",
+        "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\ngem\t\t\nques\t\t\nring\t\t\n",
         encoding="utf-8",
     )
     fields = "name\tname\tcode\ttype\tquest\tquestdiffcheck\tinvwidth\tinvheight\n"
@@ -125,7 +125,7 @@ def write_test_tables(path):
     (path / "weapons.txt").write_text(fields, encoding="utf-8")
     (path / "misc.txt").write_text(
         fields + "test\t\tr01\trune\t\t\t1\t1\n" + "test\t\tgcv\tgem\t\t\t1\t1\n" +
-        "Horadric Cube\t\tbox\tques\t1\t\t2\t2\n",
+        "Horadric Cube\t\tbox\tques\t1\t\t2\t2\nRing\t\trin\tring\t\t\t1\t1\n",
         encoding="utf-8",
     )
 
@@ -147,6 +147,19 @@ def extended_armor(*, page=5, x=0, y=0, mode=0, slot=0, version=105):
         (39, 9), (7, 6), (511, 9),  # set bonus
     )
     fields += ((0, 1),) if version >= 105 else ()
+    bits += "".join(little_bits(value, width) for value, width in fields)
+    return bits_to_bytes(bits)
+
+
+def extended_ring(variant, x, *, version=105):
+    fields = ((0, 32), (3, 3), (0, 3), (0, 4), (x, 4), (0, 4), (1, 3))
+    bits = "".join(little_bits(value, width) for value, width in fields)
+    bits += "11100" "1111110" "001101" "10"  # rin
+    fields = ((0, 3), (0, 32), (30, 7), (4, 4), (variant is not None, 1))
+    if variant is not None:
+        fields += ((variant, 3),)
+    fields += ((0, 1), (0, 22), (0, 1))  # auto affix flag, magic affixes, realm flag
+    fields += ((0, 1), (511, 9), (0, 1)) if version == 105 else ((511, 9),)
     bits += "".join(little_bits(value, width) for value, width in fields)
     return bits_to_bytes(bits)
 
@@ -173,6 +186,15 @@ def check_extended_items(executable, root):
     assert "stat id=56 name=cold_length layer=0 value=20 group=0" in result.stdout
     assert "stat id=107 name=skill_bonus layer=32 value=2 group=0" in result.stdout
     assert "stat id=39 name=resistance layer=0 value=-3 group=3" in result.stdout
+
+    for version in (99, 105):
+        rings = [extended_ring(variant, x, version=version) for x, variant in enumerate((0, 4, None))]
+        result = inspect(executable, root / "rings.d2s", character(version, rings), "--items", tables=tables)
+        assert result.returncode == 0, result.stderr
+        decoded = [line for line in result.stdout.splitlines() if "item code=rin" in line]
+        assert len(decoded) == 3, result.stdout
+        assert decoded[0].endswith("graphic_variant=0") and decoded[1].endswith("graphic_variant=4")
+        assert "graphic_variant=" not in decoded[2]
 
     truncated = stash_tab(0, 105, item_list(extended_armor()[:-1]))
     result = inspect(executable, stash, truncated, "--items", tables=tables)

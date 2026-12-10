@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added separate storage windows with filename titles, a window switcher, cascade, and side-by-side arrangement when space permits.
+- Added hover tooltips for storage tiles and equipment, right-click details for grid items, and a clear-selection button. Item clicks repaint only the affected grid area with buffering.
+- Preserved per-item graphic indices in v99 and v105 and used them to display the five D2R ring variants.
+
 - Enabled local D2R HD artwork by default in Storage preview, with game backgrounds for the inventory, cube, personal stash, and shared stash and base-item sprites for gear, runes, and other items. Custom PNG folders remain available.
 
 - Added direct opening of offline character and shared stash files from the Windows app. BetterMule detects local D2R installations and reads the matching v99 or v105 tables directly from CASC for storage previews, GoMule import, sorting rules, and withdrawals.
