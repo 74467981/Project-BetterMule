@@ -117,11 +117,11 @@ On a writable v105 stacked items tab, select a rune or gem stack, enter a **Quan
 
 ### Local game artwork
 
-Enter an **Artwork folder** in **Storage preview** and click **Apply artwork**. Use PNGs exported from your local D2R or Classic artwork. Crop each background to the grid rectangle and name it `inventory.png`, `stash.png`, or `cube.png`. Use `shared-stash.png` for a separate shared stash background. Shared stash uses `stash.png` if its own image is missing.
+Leave **Artwork folder** blank to use the installed game's HD art automatically when BetterMule reads the tables from D2R. The inventory, Horadric Cube, and both stash grids use their in-game backgrounds. Item tiles use the HD sprite for each base item. Artwork is read into memory from local CASC archives. BetterMule displays the standard grid or colored tiles for missing or unsupported art. Distinct unique and set looks are pending. [SpA1 format reference](https://github.com/dzik87/d2r-sprites/blob/main/d2r-sprites.py)
 
-Put transparent item PNGs in the `items` folder. BetterMule first looks for the base code, such as `items/r01.png`, and then the base inventory image name from the game tables, such as `items/invr01.png`. Missing artwork uses the standard grid and colored tiles. Keep separate folders for Classic and D2R artwork and select the folder for the style you want. Clear the path and apply again to restore the default appearance.
+To use custom or Classic artwork, enter an **Artwork folder** in **Storage preview** and click **Apply artwork**. Crop each background PNG to the grid rectangle and name it `inventory.png`, `stash.png`, or `cube.png`. Use `shared-stash.png` for a separate shared stash background. Shared stash uses `stash.png` if its own image is missing.
 
-This version reads prepared PNG files. Automatic extraction from the game's CASC archives and selection of unique or set sprite variants are pending. BetterMule does not distribute game artwork.
+Put transparent item PNGs in the `items` folder. BetterMule first looks for the base code, such as `items/r01.png`, and then the base inventory image name from the game tables, such as `items/invr01.png`. Clear the path and apply again to restore automatic D2R art.
 
 ## Experimental transfer
 
@@ -220,7 +220,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 2. Build the internal archive and recoverable transfers to and from offline saves.
 3. Add folder-wide GoMule import and rule-based sorting in the internal archive.
 4. Bring the offline workflow into the desktop app. Add character inventory, equipment, cube, personal and shared stash grids, including Warlock tabs. Support multi-select, batch deposit into sorting, preview of item placement, recoverable withdrawals, and visible undo or recovery options. Keep numbered storage files out of the daily workflow and add game-format overflow export.
-5. Add automatic local artwork extraction with Classic and D2R profiles, item variants, and detailed item tooltips. Keep the artwork and any generated cache outside the source repository and releases.
+5. Extend automatic local D2R artwork with a Classic profile, unique and set item variants, and detailed item tooltips. Keep game artwork outside the source repository and releases.
 6. Track the remaining GoMule workflows through release testing. GoMule includes project-based collections, an all-item view, a clipboard and gold bank, backup history, and Flavie reporting. GoMule lists DropCalc as a separate companion tool. [GoMule project overview](https://gomule.sourceforge.io/) · [D2R fork feature list](https://github.com/pairofdocs/gomule-d2r/tree/main/gomule#readme).
 
 | Workflow | BetterMule status |

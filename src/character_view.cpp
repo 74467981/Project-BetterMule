@@ -260,6 +260,7 @@ private:
         load_ = control(L"BUTTON", L"Load preview", WS_TABSTOP | BS_PUSHBUTTON, loadCharacter);
         artworkLabel_ = control(L"STATIC", L"Artwork folder", SS_LEFT);
         artworkPath_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 211, WS_EX_CLIENTEDGE);
+        SendMessageW(artworkPath_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Automatic · D2R artwork"));
         artworkApply_ = control(L"BUTTON", L"Apply artwork", WS_TABSTOP | BS_PUSHBUTTON, loadArtwork);
         characterPageLabel_ = control(L"STATIC", L"Character view", SS_LEFT);
         characterPage_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, characterViewChoice);
@@ -539,9 +540,18 @@ private:
 
     void applyArtwork()
     {
-        artwork_.load(readPath(artworkPath_));
+        const auto directory = readPath(artworkPath_);
+        artwork_.load(directory, artworkInstallation_);
+        artworkDirectory_ = directory;
         cacheTileArtwork();
         InvalidateRect(window_, nullptr, TRUE);
+    }
+
+    void useGameArtwork(const fs::path& installation)
+    {
+        if (artworkInstallation_ == installation) return;
+        if (artworkDirectory_.empty()) artwork_.load({}, installation);
+        artworkInstallation_ = installation;
     }
 
     bool canDeposit() const
@@ -707,12 +717,14 @@ private:
             throw std::runtime_error("Choose a character (.d2s) or shared stash (.d2i) file.");
         }
         auto bytes = readSave(file);
+        fs::path installation;
         if (shared) {
             auto tabs = readStashTabs(bytes);
             if (tabs.empty() || (tabs.front().version != 99 && tabs.front().version != 105)) {
                 throw std::runtime_error("Shared stash preview supports nonempty v99 and v105 files.");
             }
-            auto gameTables = loadGameTables(tables, tabs.front().version);
+            auto gameTables = loadGameTables(tables, tabs.front().version, &installation);
+            useGameArtwork(installation);
             shared_ = SharedPreview{file, tables, std::move(bytes), std::move(tabs), std::move(gameTables)};
             snapshot_.reset();
             characterLoaded_ = false;
@@ -745,11 +757,12 @@ private:
         } else {
             throw std::runtime_error("Character storage preview supports v99 and v105.");
         }
-        auto gameTables = loadGameTables(tables, version);
+        auto gameTables = loadGameTables(tables, version, &installation);
         const auto records = readCharacterItems(bytes, version, &gameTables);
         tiles_ = makeTiles(records, gameTables);
         loadEquipment(records, gameTables);
         loadOtherEquipment(bytes, version, records, gameTables);
+        useGameArtwork(installation);
         cacheTileArtwork();
         snapshot_.reset();
         if (version == 105) {
@@ -1091,6 +1104,7 @@ private:
     std::vector<ItemRecord> stackRecords_;
     View view_ = View::character;
     StorageArtwork artwork_;
+    fs::path artworkDirectory_, artworkInstallation_;
 };
 
 } // namespace

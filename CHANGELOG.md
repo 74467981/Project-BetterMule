@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enabled local D2R HD artwork by default in Storage preview, with game backgrounds for the inventory, cube, personal stash, and shared stash and base-item sprites for gear, runes, and other items. Custom PNG folders remain available.
+
 - Added direct opening of offline character and shared stash files from the Windows app. BetterMule detects local D2R installations and reads the matching v99 or v105 tables directly from CASC for storage previews, GoMule import, sorting rules, and withdrawals.
 
 - Added verified, standalone SQLite archive backups through the Windows app and CLI. Each backup includes the collection, sorting rules, gold balances, and recoverable transfers.

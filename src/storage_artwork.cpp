@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #define NOMINMAX
+#include "desktop_ui.hpp"
 #include "storage_artwork.hpp"
 
+#include <sqlite3.h>
 #include <wincodec.h>
 
 #include <algorithm>
@@ -20,6 +22,39 @@ struct ComScope {
     HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     ~ComScope() { if (SUCCEEDED(result)) CoUninitialize(); }
 };
+
+std::map<std::string, std::string> gameSpriteIndex(const GameArchive& archive)
+{
+    const auto json = archive.read("hd\\items\\items.json", 1024 * 1024);
+    if (json.empty()) return {};
+
+    sqlite3* connection = nullptr;
+    const int opened = sqlite3_open(":memory:", &connection);
+    const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(connection, sqlite3_close);
+    if (opened != SQLITE_OK) return {};
+    constexpr auto sql = R"(
+        SELECT item.key, item.value ->> '$.asset'
+        FROM json_each(?1) AS entry, json_each(entry.value) AS item
+        WHERE item.type = 'object'
+    )";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(connection, sql, -1, &statement, nullptr) != SQLITE_OK) return {};
+    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(statement, sqlite3_finalize);
+    if (sqlite3_bind_text(statement, 1, json.data(), static_cast<int>(json.size()), SQLITE_STATIC) != SQLITE_OK) return {};
+    std::map<std::string, std::string> paths;
+    for (int result = sqlite3_step(statement); result != SQLITE_DONE; result = sqlite3_step(statement)) {
+        if (result != SQLITE_ROW) return {};
+        const auto* code = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
+        const auto* asset = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+        if (!code || !asset) continue;
+        std::string path(asset, sqlite3_column_bytes(statement, 1));
+        constexpr std::string_view valid = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-/";
+        if (path.size() > 128 || path.find_first_not_of(valid) != path.npos) continue;
+        std::ranges::replace(path, '/', '\\');
+        paths.try_emplace(code, std::move(path));
+    }
+    return paths;
+}
 
 } // namespace
 
@@ -71,6 +106,55 @@ StorageArtwork::Image StorageArtwork::read(const std::filesystem::path& file, un
     return image;
 }
 
+StorageArtwork::Image StorageArtwork::fromSprite(std::string_view bytes, RECT crop)
+{
+    // D2R's single-frame uncompressed SpA1 format stores straight RGBA pixels.
+    constexpr unsigned headerSize = 40;
+    if (bytes.size() < headerSize || !bytes.starts_with("SpA1")) return {};
+    const auto word = [&](unsigned offset, unsigned size) {
+        std::uint32_t value = 0;
+        for (unsigned index = 0; index < size; ++index) {
+            value |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + index])) << (8 * index);
+        }
+        return value;
+    };
+    const auto width = word(8, 4);
+    const auto height = word(12, 4);
+    if (word(4, 2) != 31 || word(20, 4) != 1 || word(36, 4) != 4 ||
+        width == 0 || height == 0 || width > 2048 || height > 2048 ||
+        word(6, 2) != width || word(32, 4) != width * height * 4 ||
+        bytes.size() < headerSize + width * height * 4) return {};
+    if (IsRectEmpty(&crop)) crop = {0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+    if (crop.left < 0 || crop.top < 0 || crop.right > static_cast<LONG>(width) ||
+        crop.bottom > static_cast<LONG>(height)) return {};
+
+    Image image;
+    image.width = crop.right - crop.left;
+    image.height = crop.bottom - crop.top;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = image.width;
+    info.bmiHeader.biHeight = -image.height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* buffer = nullptr;
+    image.bitmap.reset(CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &buffer, nullptr, 0));
+    if (!image.bitmap) return {};
+    const auto* source = reinterpret_cast<const unsigned char*>(bytes.data()) + headerSize;
+    auto* out = static_cast<unsigned char*>(buffer);
+    for (LONG y = crop.top; y < crop.bottom; ++y) {
+        const auto* pixel = source + (y * width + crop.left) * 4;
+        for (LONG x = crop.left; x < crop.right; ++x, pixel += 4, out += 4) {
+            const auto alpha = pixel[3];
+            out[0] = static_cast<unsigned char>((pixel[2] * alpha + 127) / 255);
+            out[1] = static_cast<unsigned char>((pixel[1] * alpha + 127) / 255);
+            out[2] = static_cast<unsigned char>((pixel[0] * alpha + 127) / 255);
+            out[3] = alpha;
+        }
+    }
+    return image;
+}
+
 bool StorageArtwork::Image::draw(HDC target, RECT bounds, bool fit) const
 {
     if (!bitmap || bounds.right <= bounds.left || bounds.bottom <= bounds.top) return false;
@@ -96,24 +180,71 @@ bool StorageArtwork::Image::draw(HDC target, RECT bounds, bool fit) const
     return drawn != FALSE;
 }
 
-void StorageArtwork::load(const std::filesystem::path& directory)
+void StorageArtwork::load(const std::filesystem::path& directory, const std::filesystem::path& installation)
 {
     constexpr std::array names{L"inventory.png", L"stash.png", L"cube.png", L"shared-stash.png"};
     std::array<Image, names.size()> panels;
+    std::unique_ptr<GameArchive> archive;
+    std::map<std::string, std::string> sprites;
     if (!directory.empty()) {
         if (!std::filesystem::is_directory(directory)) throw std::runtime_error("Choose an existing artwork folder");
         for (std::size_t index = 0; index < names.size(); ++index) {
             panels[index] = read(directory / names[index], 2048);
         }
+    } else if (!installation.empty()) {
+        if (directory_.empty() && installation_ == installation && archive_) return;
+        try {
+            archive = std::make_unique<GameArchive>(installation);
+        } catch (const std::runtime_error&) {
+            // Artwork is optional. A save is still useful if its game art cannot be opened.
+        }
+        if (archive) {
+            sprites = gameSpriteIndex(*archive);
+            constexpr std::array paths{
+                "hd\\global\\ui\\panel\\inventory\\background.sprite",
+                "hd\\global\\ui\\panel\\stash\\stashpanel_bg_personal.sprite",
+                "hd\\global\\ui\\panel\\horadric_cube\\horadriccube_bg.sprite",
+                "hd\\global\\ui\\panel\\stash\\stashpanel_bg_shared.sprite",
+            };
+            // The PC layouts use 98-pixel cells in these four 1162 × 1507 panels.
+            constexpr std::array<RECT, 4> grids{
+                RECT{93, 897, 1073, 1289}, RECT{89, 219, 1069, 1199},
+                RECT{431, 534, 725, 926}, RECT{89, 219, 1069, 1199},
+            };
+            for (std::size_t index = 0; index < paths.size(); ++index) {
+                const auto bytes = archive->read(paths[index], 8 * 1024 * 1024);
+                panels[index] = fromSprite(bytes, grids[index]);
+            }
+            if (!panels[static_cast<std::size_t>(StoragePanel::stash)].bitmap) {
+                // Pre-Warlock D2R uses one background for both stashes and a different grid origin.
+                const auto bytes = archive->read("hd\\global\\ui\\panel\\stash\\stashpanel_bg.sprite", 8 * 1024 * 1024);
+                panels[static_cast<std::size_t>(StoragePanel::stash)] = fromSprite(bytes, {91, 235, 1071, 1215});
+            }
+        }
     }
     directory_ = directory;
+    installation_ = installation;
+    archive_ = std::move(archive);
+    gameSprites_ = std::move(sprites);
     panels_ = std::move(panels);
     items_.clear();
 }
 
 void StorageArtwork::cacheItem(const std::wstring& code, const std::wstring& sprite)
 {
-    if (directory_.empty() || items_.contains(code)) return;
+    if ((!archive_ && directory_.empty()) || items_.contains(code)) return;
+    if (archive_) {
+        Image image;
+        if (const auto path = gameSprites_.find(utf8(code)); path != gameSprites_.end()) {
+            for (const auto group : {"armor", "weapon", "misc"}) {
+                const auto name = std::string{"hd\\global\\ui\\items\\"} + group + "\\" + path->second + ".sprite";
+                image = fromSprite(archive_->read(name, 2 * 1024 * 1024));
+                if (image.bitmap) break;
+            }
+        }
+        items_.emplace(code, std::move(image));
+        return;
+    }
     const auto readSprite = [this](const std::wstring& name) -> Image {
         if (name.empty() || name.size() > 64 || !std::ranges::all_of(name, [](wchar_t ch) {
             return (ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||

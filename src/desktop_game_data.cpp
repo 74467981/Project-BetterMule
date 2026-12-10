@@ -90,39 +90,12 @@ struct CascFile {
     ~CascFile() { if (handle) CascCloseFile(handle); }
 };
 
-struct CascStorage {
-    HANDLE handle{};
-    ~CascStorage() { if (handle) CascCloseStorage(handle); }
-};
-
 GameTables fromInstallation(const fs::path& root, unsigned version)
 {
-    CascStorage storage;
-    const auto metadata = isFile(root / L".build.info") ? root / L".build.info" :
-                                                         root / L"Data" / L".build.config";
-    CASC_OPEN_STORAGE_ARGS options{};
-    options.Size = sizeof(options);
-    options.szLocalPath = metadata.c_str();
-    if (!CascOpenStorageEx(nullptr, &options, false, &storage.handle)) {
-        throw std::runtime_error("Cannot open the local D2R game archive (Windows error " +
-                                 std::to_string(GetLastError()) + ").");
-    }
+    const GameArchive storage(root);
     auto tables = GameTables::fromStreams([&](const char* filename) {
-        CascFile file;
-        const auto name = std::string{"data:data\\global\\excel\\"} + filename;
-        if (!CascOpenFile(storage.handle, name.c_str(), 0, CASC_OPEN_BY_NAME, &file.handle) &&
-            !CascOpenFile(storage.handle, name.c_str() + 5, 0, CASC_OPEN_BY_NAME, &file.handle)) {
-            throw std::runtime_error(std::string{"Cannot find "} + filename + " in the local D2R game archive.");
-        }
-        ULONGLONG size = 0;
-        if (!CascGetFileSize64(file.handle, &size) || size == 0 || size > 16 * 1024 * 1024) {
-            throw std::runtime_error(std::string{"Invalid size for archived game table "} + filename + ".");
-        }
-        std::string bytes(static_cast<std::size_t>(size), '\0');
-        DWORD read = 0;
-        if (!CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) || read != size) {
-            throw std::runtime_error(std::string{"Cannot read archived game table "} + filename + ".");
-        }
+        auto bytes = storage.read(std::string{"global\\excel\\"} + filename, 16 * 1024 * 1024);
+        if (bytes.empty()) throw std::runtime_error(std::string{"Cannot read archived game table "} + filename + ".");
         return std::make_unique<std::istringstream>(std::move(bytes));
     });
     const bool warlock = tables.codesForType("warl") != nullptr;
@@ -135,24 +108,65 @@ GameTables fromInstallation(const fs::path& root, unsigned version)
 
 } // namespace
 
-GameTables loadGameTables(const fs::path& directory, unsigned version)
+void GameArchive::Close::operator()(void* handle) const { CascCloseStorage(handle); }
+
+GameArchive::GameArchive(const fs::path& directory)
 {
+    const auto metadata = isFile(directory / L".build.info") ? directory / L".build.info" :
+                                                               directory / L"Data" / L".build.config";
+    CASC_OPEN_STORAGE_ARGS options{};
+    options.Size = sizeof(options);
+    options.szLocalPath = metadata.c_str();
+    HANDLE handle{};
+    if (!CascOpenStorageEx(nullptr, &options, false, &handle)) {
+        throw std::runtime_error("Cannot open the local D2R game archive (Windows error " +
+                                 std::to_string(GetLastError()) + ").");
+    }
+    handle_.reset(handle);
+}
+
+std::string GameArchive::read(const std::string& path, unsigned maxBytes) const
+{
+    CascFile file;
+    const auto name = "data:data\\" + path;
+    if (!CascOpenFile(handle_.get(), name.c_str(), 0, CASC_OPEN_BY_NAME, &file.handle) &&
+        !CascOpenFile(handle_.get(), name.c_str() + 5, 0, CASC_OPEN_BY_NAME, &file.handle)) return {};
+
+    ULONGLONG size = 0;
+    if (!CascGetFileSize64(file.handle, &size) || size == 0 || size > maxBytes) return {};
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    DWORD read = 0;
+    if (!CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) || read != size) return {};
+    return bytes;
+}
+
+GameTables loadGameTables(const fs::path& directory, unsigned version, fs::path* sourceInstallation)
+{
+    if (sourceInstallation) sourceInstallation->clear();
     if (!directory.empty()) {
         if (isFile(directory / L"itemstatcost.txt")) return GameTables::fromDirectory(directory);
-        if (isInstallation(directory)) return fromInstallation(directory, version);
+        if (isInstallation(directory)) {
+            auto tables = fromInstallation(directory, version);
+            if (sourceInstallation) *sourceInstallation = directory;
+            return tables;
+        }
         throw std::runtime_error("Enter the folder containing D2R.exe or matching exported game tables.");
     }
 
     // Keep an automatically selected stock table set ready for subsequent operations in this session.
-    static std::unordered_map<unsigned, GameTables> automatic;
+    static std::unordered_map<unsigned, std::pair<fs::path, GameTables>> automatic;
     static std::mutex cacheMutex;
     const std::lock_guard lock(cacheMutex);
-    if (const auto cached = automatic.find(version); cached != automatic.end()) return cached->second;
+    if (const auto cached = automatic.find(version); cached != automatic.end()) {
+        if (sourceInstallation) *sourceInstallation = cached->second.first;
+        return cached->second.second;
+    }
     std::string lastError;
     for (const auto& installation : installations()) {
         try {
             auto tables = fromInstallation(installation, version);
-            return automatic.try_emplace(version, std::move(tables)).first->second;
+            if (sourceInstallation) *sourceInstallation = installation;
+            return automatic.try_emplace(version, installation, std::move(tables)).first->second.second;
         } catch (const std::runtime_error& error) {
             lastError = error.what();
         }

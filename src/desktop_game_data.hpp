@@ -6,7 +6,20 @@
 
 namespace bettermule::desktop {
 
+class GameArchive {
+public:
+    explicit GameArchive(const std::filesystem::path& directory);
+    std::string read(const std::string& path, unsigned maxBytes) const;
+
+private:
+    struct Close {
+        void operator()(void* handle) const;
+    };
+    std::unique_ptr<void, Close> handle_;
+};
+
 // An explicit path may point to a D2R installation or a matching set of exported tables.
-GameTables loadGameTables(const std::filesystem::path& directory, unsigned version = 105);
+GameTables loadGameTables(const std::filesystem::path& directory, unsigned version = 105,
+                          std::filesystem::path* sourceInstallation = nullptr);
 
 } // namespace bettermule::desktop
