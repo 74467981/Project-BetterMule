@@ -955,7 +955,7 @@ private:
             publishCopies(output, copies);
         } catch (const std::exception& error) {
             const auto message = L"Archive batch " + std::to_wstring(pending_->batch) +
-                L" was stored. Choose a new folder and retry export.\r\n" + wide(error.what());
+                L" was stored. Retry export now or export later from Item history.\r\n" + wide(error.what());
             SetWindowTextW(details_, message.c_str());
             return;
         }

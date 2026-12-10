@@ -38,7 +38,8 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                withdrawPane, clearPicks, withdrawTarget, withdrawFile, withdrawTables, withdrawOutput,
                withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules,
                openHistory, closeHistory, historyList, exportHistory,
-               openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover };
+               openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover,
+               historyKind };
 constexpr UINT_PTR importTimer = 1;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
@@ -121,7 +122,7 @@ public:
         }
         if (withdrawVisible_ && pendingWithdrawal_) {
             const auto report = L"Withdrawal " + std::to_wstring(pendingWithdrawal_->batch) +
-                L" was recorded. Retry export now or export later from Withdrawal history.\r\n" + wide(message);
+                L" was recorded. Retry export now or export later from Item history.\r\n" + wide(message);
             SetWindowTextW(withdrawalReport_, report.c_str());
             return;
         }
@@ -277,10 +278,15 @@ private:
             L"Use * for any item. Leave empty to clear rules.", SS_LEFT);
         rulesSave_ = makeControl(0, L"BUTTON", L"Apply rules", WS_TABSTOP | BS_PUSHBUTTON, saveRules);
         rulesStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
-        historyButton_ = makeControl(0, L"BUTTON", L"Withdrawal history", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+        historyButton_ = makeControl(0, L"BUTTON", L"Item history", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
                                      openHistory);
         historyBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, closeHistory);
-        historyListLabel_ = makeControl(0, L"STATIC", L"Recorded withdrawals", SS_LEFT);
+        historyKindLabel_ = makeControl(0, L"STATIC", L"Operation", SS_LEFT);
+        historyKind_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, historyKind);
+        SendMessageW(historyKind_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Withdrawals"));
+        SendMessageW(historyKind_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Deposits"));
+        SendMessageW(historyKind_, CB_SETCURSEL, 0, 0);
+        historyListLabel_ = makeControl(0, L"STATIC", L"Recorded operations", SS_LEFT);
         historyList_ = makeControl(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
                                    WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
                                    historyList);
@@ -353,6 +359,7 @@ private:
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
                                     rulesHelp_, rulesSave_, rulesStatus_, historyButton_, historyBack_, historyListLabel_,
                                     historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_,
+                                    historyKindLabel_, historyKind_,
                                     goldButton_, goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
                                     goldAmountLabel_, goldAmount_, goldDeposit_, goldWithdraw_, goldOutLabel_, goldOut_,
                                     goldHistoryLabel_, goldHistory_, goldRecover_, goldBalanceLabel_, goldBalance_,
@@ -434,8 +441,10 @@ private:
         MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(14), right - scaled(22), scaled(59), TRUE);
 
         MoveWindow(historyBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
-        place(historyListLabel_, 22, 113, scaled(220), scaled(25));
-        place(historyList_, 22, 141, right - scaled(22), tableBottom - scaled(217));
+        place(historyKindLabel_, 22, 114, scaled(95), scaled(25));
+        place(historyKind_, 122, 108, scaled(210), scaled(115));
+        place(historyListLabel_, 22, 150, scaled(220), scaled(25));
+        place(historyList_, 22, 176, right - scaled(22), tableBottom - scaled(252));
         MoveWindow(historyOutLabel_, scaled(22), tableBottom - scaled(60), scaled(168), scaled(25), TRUE);
         MoveWindow(historyOut_, scaled(193), tableBottom - scaled(67), right - scaled(349), scaled(31), TRUE);
         MoveWindow(historyExport_, right - scaled(146), tableBottom - scaled(67), scaled(146), scaled(31), TRUE);
@@ -513,7 +522,7 @@ private:
 
     void showHistoryControls(bool visible)
     {
-        for (const auto control : {historyBack_, historyListLabel_, historyList_, historyOutLabel_, historyOut_,
+        for (const auto control : {historyBack_, historyKindLabel_, historyKind_, historyListLabel_, historyList_, historyOutLabel_, historyOut_,
                                     historyExport_, historyStatus_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
@@ -625,10 +634,7 @@ private:
 
     fs::path exportGold(std::int64_t batch, const fs::path& output)
     {
-        const auto saved = bettermule::readGoldExport(path_, batch);
-        const std::array copies{bettermule::SaveCopy{saved.filename, saved.character}};
-        bettermule::publishCopies(output, copies);
-        return output / "saves" / saved.filename;
+        return publishArchiveCopy(bettermule::readGoldExport(path_, batch), output);
     }
 
     void recoverGoldCopy()
@@ -686,41 +692,69 @@ private:
         SetWindowTextW(goldStatus_, message.c_str());
     }
 
-    void openWithdrawalHistory()
+    bool showingDeposits() const
     {
-        if (path_.empty() || !browsing()) return;
-        withdrawals_ = bettermule::listArchiveWithdrawals(path_);
+        return SendMessageW(historyKind_, CB_GETCURSEL, 0, 0) == 1;
+    }
+
+    void refreshItemHistory()
+    {
+        const bool deposits = showingDeposits();
         ListView_DeleteAllItems(historyList_);
-        for (std::size_t index = 0; index < withdrawals_.size(); ++index) {
-            const auto& withdrawal = withdrawals_[index];
-            const auto destination = withdrawal.shared ? L"Shared tab " + std::to_wstring(withdrawal.destination)
-                : withdrawal.destination == 4 ? L"Horadric Cube"
-                : withdrawal.destination == 1 ? L"Inventory" : L"Personal stash";
-            std::array cells{std::to_wstring(withdrawal.batch), wide(withdrawal.filename), destination,
-                             std::to_wstring(withdrawal.count)};
+        historyBatches_.clear();
+        EnableWindow(historyExport_, FALSE);
+        const auto depositRows = deposits ? bettermule::listArchiveDeposits(path_) : std::vector<bettermule::ArchiveDeposit>{};
+        const auto withdrawalRows = deposits ? std::vector<bettermule::ArchiveWithdrawal>{}
+                                             : bettermule::listArchiveWithdrawals(path_);
+        const auto append = [this](std::int64_t batch, const std::string& filename,
+                                    std::wstring location, std::size_t count) {
+            std::array cells{std::to_wstring(batch), wide(filename), std::move(location), std::to_wstring(count)};
             LVITEMW item{};
             item.mask = LVIF_TEXT | LVIF_PARAM;
-            item.iItem = static_cast<int>(index);
+            item.iItem = ListView_GetItemCount(historyList_);
             item.pszText = cells[0].data();
-            item.lParam = static_cast<LPARAM>(index);
+            item.lParam = static_cast<LPARAM>(historyBatches_.size());
             const int row = ListView_InsertItem(historyList_, &item);
-            if (row < 0) continue;
+            if (row < 0) return;
+            historyBatches_.push_back(batch);
             for (std::size_t column = 1; column < cells.size(); ++column) {
                 ListView_SetItemText(historyList_, row, static_cast<int>(column), cells[column].data());
             }
+        };
+        LVCOLUMNW location{};
+        location.mask = LVCF_TEXT;
+        location.pszText = const_cast<wchar_t*>(deposits ? L"Source" : L"Destination");
+        ListView_SetColumn(historyList_, 2, &location);
+        for (const auto& deposit : depositRows) {
+            const auto source = deposit.sharedTab > 0
+                ? (deposit.stacked ? L"Stacked tab " : L"Shared tab ") + std::to_wstring(deposit.sharedTab)
+                : L"Character";
+            append(deposit.batch, deposit.filename, source, deposit.count);
         }
-        EnableWindow(historyExport_, FALSE);
-        SetWindowTextW(historyOut_, L"");
-        SetWindowTextW(historyStatus_, withdrawals_.empty() ? L"No recorded withdrawals in this archive."
-            : L"Select a withdrawal to export its save again.");
-        historyVisible_ = true;
-        layout();
-        showArchivePanel(true, L"Withdrawal history");
-        showHistoryControls(true);
-        SetFocus(historyList_);
+        for (const auto& withdrawal : withdrawalRows) {
+            const auto destination = withdrawal.shared ? L"Shared tab " + std::to_wstring(withdrawal.destination)
+                : withdrawal.destination == 4 ? L"Horadric Cube"
+                : withdrawal.destination == 1 ? L"Inventory" : L"Personal stash";
+            append(withdrawal.batch, withdrawal.filename, destination, withdrawal.count);
+        }
+        SetWindowTextW(historyStatus_, historyBatches_.empty()
+            ? (deposits ? L"No recorded deposits with a save copy." : L"No recorded withdrawals in this archive.")
+            : L"Select an operation to export its save again.");
     }
 
-    void closeWithdrawalHistory()
+    void openItemHistory()
+    {
+        if (path_.empty() || !browsing()) return;
+        refreshItemHistory();
+        SetWindowTextW(historyOut_, L"");
+        historyVisible_ = true;
+        layout();
+        showArchivePanel(true, L"Item history");
+        showHistoryControls(true);
+        SetFocus(historyKind_);
+    }
+
+    void closeItemHistory()
     {
         showHistoryControls(false);
         historyVisible_ = false;
@@ -739,9 +773,8 @@ private:
         return output;
     }
 
-    fs::path exportWithdrawal(std::int64_t batch, const fs::path& output)
+    static fs::path publishArchiveCopy(const bettermule::ArchiveExport& saved, const fs::path& output)
     {
-        const auto saved = bettermule::readWithdrawalExport(path_, batch);
         const std::array copies{bettermule::SaveCopy{saved.filename, saved.character}};
         bettermule::publishCopies(output, copies);
         return output / "saves" / saved.filename;
@@ -753,9 +786,13 @@ private:
         item.mask = LVIF_PARAM;
         item.iItem = ListView_GetNextItem(historyList_, -1, LVNI_SELECTED);
         if (item.iItem < 0 || !ListView_GetItem(historyList_, &item)) return;
-        const auto& withdrawal = withdrawals_.at(static_cast<std::size_t>(item.lParam));
-        const auto exported = exportWithdrawal(withdrawal.batch, newExportFolder(historyOut_));
-        const auto message = L"Withdrawal " + std::to_wstring(withdrawal.batch) + L" exported.\r\n" + exported.wstring();
+        const auto batch = historyBatches_.at(static_cast<std::size_t>(item.lParam));
+        const bool deposits = showingDeposits();
+        const auto output = newExportFolder(historyOut_);
+        const auto saved = deposits ? bettermule::readArchiveExport(path_, batch) : bettermule::readWithdrawalExport(path_, batch);
+        const auto exported = publishArchiveCopy(saved, output);
+        const auto message = (deposits ? L"Deposit " : L"Withdrawal ") + std::to_wstring(batch) +
+                             L" exported.\r\n" + exported.wstring();
         SetWindowTextW(historyStatus_, message.c_str());
     }
 
@@ -886,7 +923,7 @@ private:
             SetWindowTextW(withdrawalRun_, L"Retry export");
         }
         try {
-            const auto exported = exportWithdrawal(pendingWithdrawal_->batch, output);
+            const auto exported = publishArchiveCopy(bettermule::readWithdrawalExport(path_, pendingWithdrawal_->batch), output);
             const auto count = pendingWithdrawal_->count;
             const auto message = L"Withdrawal " + std::to_wstring(pendingWithdrawal_->batch) + L" exported " +
                 std::to_wstring(count) + (count == 1 ? L" item.\r\n" : L" items.\r\n") + exported.wstring();
@@ -1120,8 +1157,11 @@ private:
                 load(path_);
                 return 0;
             case saveRules: applyRules(); return 0;
-            case openHistory: openWithdrawalHistory(); return 0;
-            case closeHistory: closeWithdrawalHistory(); return 0;
+            case openHistory: openItemHistory(); return 0;
+            case closeHistory: closeItemHistory(); return 0;
+            case historyKind:
+                if (historyVisible_ && HIWORD(wParam) == CBN_SELCHANGE) refreshItemHistory();
+                return 0;
             case exportHistory: exportHistorySelection(); return 0;
             case openGold: openGoldBank(); return 0;
             case closeGold:
@@ -1188,9 +1228,9 @@ private:
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesLabel_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{};
     HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{},
-         historyExport_{}, historyStatus_{};
+         historyExport_{}, historyStatus_{}, historyKindLabel_{}, historyKind_{};
     bool historyVisible_ = false;
-    std::vector<bettermule::ArchiveWithdrawal> withdrawals_;
+    std::vector<std::int64_t> historyBatches_;
     HWND goldButton_{}, goldBack_{}, goldFileLabel_{}, goldFile_{}, goldRead_{}, goldTabLabel_{}, goldTab_{},
          goldAmountLabel_{}, goldAmount_{}, goldDeposit_{}, goldWithdraw_{}, goldOutLabel_{}, goldOut_{},
          goldHistoryLabel_{}, goldHistory_{}, goldRecover_{}, goldBalanceLabel_{}, goldBalance_{}, goldStatus_{};

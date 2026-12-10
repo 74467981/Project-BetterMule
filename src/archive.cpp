@@ -1018,6 +1018,33 @@ std::vector<ArchiveWithdrawal> listArchiveWithdrawals(const std::filesystem::pat
     return result;
 }
 
+std::vector<ArchiveDeposit> listArchiveDeposits(const std::filesystem::path& archive)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    const auto version = checkSchema(db, false);
+    const std::string sql = std::string{"SELECT d.id, d.filename, d.selection, count(i.id)"
+        " FROM deposits d LEFT JOIN items i ON i.deposit_id = d.id"} +
+        (version < 4 ? "" : " WHERE d.gomule = 0") + " GROUP BY d.id ORDER BY d.id DESC";
+    Statement query(db, sql.c_str());
+    std::vector<ArchiveDeposit> result;
+    while (query.next()) {
+        const auto selection = query.string(2);
+        const bool stacked = selection.starts_with("stack:");
+        std::size_t tab = 0;
+        if (stacked || selection.starts_with("shared:")) {
+            const auto start = selection.find(':') + 1;
+            const auto end = selection.find(':', start);
+            if (end != selection.npos) {
+                const auto parsed = std::from_chars(selection.data() + start, selection.data() + end, tab);
+                if (parsed.ec != std::errc{} || parsed.ptr != selection.data() + end) tab = 0;
+            }
+        }
+        result.push_back({query.integer(0), query.string(1), static_cast<std::size_t>(query.integer(3)), tab, stacked});
+    }
+    return result;
+}
+
 namespace {
 
 std::string goldBalance(const Database& db, CharacterProfile profile)

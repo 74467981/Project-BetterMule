@@ -74,6 +74,14 @@ struct ArchiveWithdrawal {
     bool shared;
 };
 
+struct ArchiveDeposit {
+    std::int64_t batch;
+    std::string filename;
+    std::size_t count;
+    std::size_t sharedTab;
+    bool stacked;
+};
+
 enum class GoldDirection { deposit, withdraw };
 
 struct GoldTransfer {
@@ -125,6 +133,7 @@ ArchiveContents readArchiveContents(const std::filesystem::path& archive);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);
 std::vector<ArchiveWithdrawal> listArchiveWithdrawals(const std::filesystem::path& archive);
+std::vector<ArchiveDeposit> listArchiveDeposits(const std::filesystem::path& archive);
 std::string readGoldBalance(const std::filesystem::path& archive, CharacterProfile profile);
 GoldTransfer transferSharedGold(const std::filesystem::path& archive, SaveBytes stash,
                                  const std::filesystem::path& filename, std::size_t tab,

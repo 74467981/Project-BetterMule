@@ -69,7 +69,7 @@ To withdraw items, check rows in the archive and click **Withdraw selected**. Th
 
 **Withdraw items** places the batch into free cells and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
 
-Open **Withdrawal history** to recover a save copy at any time. The list shows the batch number, original filename, destination, and item count. Select a withdrawal, enter a new export folder, then click **Export save copy**. This publishes the saved copy without repeating the withdrawal or changing the archive. The command-line equivalent is `--archive-export-withdrawal`.
+Open **Item history** and choose **Withdrawals** or **Deposits** to recover a save copy. Each list shows its own batch numbers, filenames, destinations or sources, and item counts. Select a row, enter a new export folder, then click **Export save copy**. This publishes the recorded copy with no changes to the archive. Deposits from characters, normal shared tabs, and rune or gem stacks all have recoverable copies. GoMule imports preserve their sources and produce no edited save. The command-line equivalents are `--archive-export-withdrawal` and `--archive-export`.
 
 ### Gold bank
 
@@ -210,7 +210,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 |---|---|
 | Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Read-only equipment, belt, corpse and mercenary views. Direct moves and stack withdrawals remain. |
 | Collection and projects | Rule-sorted internal archive and v105 GoMule import. Project profiles, saved filters, search by item properties, and game-format overflow export remain. |
-| Save history | Copy-only exports and withdrawal recovery. A unified deposit and withdrawal history and backup retention remain. |
+| Save history | Copy-only exports and item history for deposits and withdrawals. Backup retention remains. |
 | Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |
 
 See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp](https://github.com/ResurrectedTrader/D2SSharp) as a reference. BetterMule was developed with AI assistance.
