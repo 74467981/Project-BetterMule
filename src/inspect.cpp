@@ -284,7 +284,7 @@ int archiveDeposit(const fs::path& archive, const fs::path& save, const fs::path
     }
 }
 
-int archiveWithdraw(bool shared, const fs::path& archive, const fs::path& save,
+int archiveWithdraw(bool shared, bool preview, const fs::path& archive, const fs::path& save,
                     const fs::path& container, const fs::path& selection,
                     const fs::path& tableDirectory = {})
 {
@@ -302,6 +302,18 @@ int archiveWithdraw(bool shared, const fs::path& archive, const fs::path& save,
         auto ids = parseIndexes(selection.string());
         const auto bytes = readSave(save);
         const auto* tables = data ? &*data : nullptr;
+        if (preview) {
+            const auto slot = shared ? static_cast<std::int64_t>(parseNumber(container.string())) :
+                                       static_cast<std::int64_t>(destination);
+            const auto plan = bettermule::previewArchiveWithdrawal(archive, bytes, save.filename(), slot,
+                                                                  shared, std::move(ids), tables);
+            std::cout << "grid=" << plan.columns << 'x' << plan.rows << " incoming=" << plan.incoming.size() << '\n';
+            for (const auto& item : plan.incoming) {
+                std::cout << "item=" << item.code << " x=" << item.x << " y=" << item.y
+                          << " size=" << item.width << 'x' << item.height << '\n';
+            }
+            return 0;
+        }
         const auto result = shared
             ? bettermule::withdrawSharedItems(archive, bytes, save.filename(),
                                              parseNumber(container.string()), std::move(ids), tables)
@@ -551,13 +563,15 @@ int main(int argc, char* argv[])
     if (argc == 7 && operation == "--archive-gold-transfer") {
         return archiveGold("transfer", argv[2], argv[3], argv[4], argv[5], argv[6]);
     }
-    if (operation == "--archive-withdraw" || operation == "--archive-withdraw-shared") {
-        const bool shared = operation == "--archive-withdraw-shared";
+    if (operation == "--archive-withdraw" || operation == "--archive-withdraw-shared" ||
+        operation == "--archive-preview-withdrawal" || operation == "--archive-preview-withdrawal-shared") {
+        const bool shared = operation == "--archive-withdraw-shared" || operation == "--archive-preview-withdrawal-shared";
+        const bool preview = operation == "--archive-preview-withdrawal" || operation == "--archive-preview-withdrawal-shared";
         if (argc == 6) {
-            return archiveWithdraw(shared, argv[2], argv[3], argv[4], argv[5]);
+            return archiveWithdraw(shared, preview, argv[2], argv[3], argv[4], argv[5]);
         }
         if (argc == 8 && fs::path{argv[6]} == "--tables") {
-            return archiveWithdraw(shared, argv[2], argv[3], argv[4], argv[5], argv[7]);
+            return archiveWithdraw(shared, preview, argv[2], argv[3], argv[4], argv[5], argv[7]);
         }
     }
     if (argc == 5 && operation == "--archive-export-withdrawal") {
@@ -588,6 +602,10 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-withdraw <archive> <character.d2s> "
                  "<inventory|personal-stash|cube> <item-ids> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-withdraw-shared <archive> <stash.d2i> "
+                 "<tab> <item-ids> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-preview-withdrawal <archive> <character.d2s> "
+                 "<inventory|personal-stash|cube> <item-ids> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-preview-withdrawal-shared <archive> <stash.d2i> "
                  "<tab> <item-ids> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-export-withdrawal "
                  "<archive> <batch> <new-directory>\n";

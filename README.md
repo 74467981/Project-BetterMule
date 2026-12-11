@@ -80,7 +80,9 @@ Open an archive and choose **Sorting rules** to edit its existing rules. Write o
 
 To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable normal tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
 
-**Withdraw items** places the batch into free cells and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
+Choose **Preview placement** to check the whole batch before withdrawing. The grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
+
+**Withdraw items** places the batch into free cells and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If the destination changed after preview, reload it and preview again. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
 
 Open **Item history** and choose **Withdrawals** or **Deposits** to recover a save copy. Each list shows its own batch numbers, filenames, destinations or sources, and item counts. Select a row, enter a new export folder, then click **Export save copy**. This publishes the recorded copy with no changes to the archive. Deposits from characters, normal shared tabs, and rune or gem stacks all have recoverable copies. GoMule imports preserve their sources and produce no edited save. The command-line equivalents are `--archive-export-withdrawal` and `--archive-export`.
 

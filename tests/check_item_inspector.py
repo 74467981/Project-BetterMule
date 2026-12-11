@@ -384,6 +384,15 @@ def check_archive_withdrawal(executable, root):
     output = root / "after-new-deposit"
     assert run("--archive-export", database, "1", output).returncode == 0
     edited = output / "saves" / patient.name
+    before_preview = (database.read_bytes(), edited.read_bytes())
+    preview = run("--archive-preview-withdrawal", database, edited, "inventory", "2,1", "--tables", tables)
+    assert preview.returncode == 0, preview.stderr
+    assert "grid=10x4 incoming=2" in preview.stdout
+    assert "item=cap x=0 y=0 size=2x2" in preview.stdout
+    assert "item=r01 x=3 y=0 size=1x1" in preview.stdout
+    blocked_preview = run("--archive-preview-withdrawal", database, blocked, "inventory", "1,2", "--tables", tables)
+    assert blocked_preview.returncode == 1 and "no contiguous space" in blocked_preview.stderr
+    assert before_preview == (database.read_bytes(), edited.read_bytes())
     received = withdraw(edited, "2,1")
     assert received.returncode == 0 and "withdrawn=2 already_withdrawn=false" in received.stdout
     assert "already_withdrawn=true" in withdraw(edited, "1,2").stdout
@@ -456,6 +465,16 @@ def check_shared_archive_withdrawal(executable, root):
     canonical = "ModernSharedStashSoftCoreV2.d2i"
     stash = root / canonical
     stash.write_bytes(stash_input)
+
+    before_preview = database.read_bytes()
+    preview = run("--archive-preview-withdrawal-shared", database, stash, "2", "2,1", "--tables", tables)
+    assert preview.returncode == 0, preview.stderr
+    assert "grid=10x10 incoming=2" in preview.stdout
+    assert "item=cap x=2 y=0 size=2x2" in preview.stdout
+    assert "item=r01 x=0 y=0 size=1x1" in preview.stdout
+    bad_tab = run("--archive-preview-withdrawal-shared", database, stash, "1", "1,2", "--tables", tables)
+    assert bad_tab.returncode == 1 and "writable normal tab" in bad_tab.stderr
+    assert database.read_bytes() == before_preview and stash.read_bytes() == stash_input
 
     assert "writable normal tab" in withdraw(stash, "1", "1,2").stderr
     assert "writable normal tab" in withdraw(stash, "3", "1,2").stderr
@@ -998,6 +1017,9 @@ def check_cube_archive(executable, root):
     ]))
     refused = run("--archive-withdraw", archive, full, "cube", "1", "--tables", tables)
     assert refused.returncode == 1 and "no contiguous space" in refused.stderr, refused
+    preview = run("--archive-preview-withdrawal", archive, edited, "cube", "1", "--tables", tables)
+    assert preview.returncode == 0 and "grid=3x4 incoming=1" in preview.stdout, preview
+    assert "item=r01 x=0 y=0 size=1x1" in preview.stdout
     received = run("--archive-withdraw", archive, edited, "cube", "1", "--tables", tables)
     assert received.returncode == 0 and "withdrawn=1" in received.stdout, received
     output = root / "cube-withdrawal"

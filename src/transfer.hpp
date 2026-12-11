@@ -3,6 +3,7 @@
 #pragma once
 
 #include "save_format.hpp"
+#include <array>
 
 namespace bettermule {
 
@@ -13,6 +14,17 @@ struct TransferResult {
     SaveBuffer character;
     SaveBuffer stash;
     std::string itemCode;
+};
+
+struct WithdrawalPlacement {
+    std::string code;
+    unsigned x, y, width, height;
+};
+
+struct WithdrawalPreview {
+    unsigned columns = 0, rows = 0;
+    std::array<unsigned, 10> occupied{};
+    std::vector<WithdrawalPlacement> incoming;
 };
 
 struct SharedStashExtraction {
@@ -32,9 +44,11 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
                             TransferDirection direction, std::size_t tabNumber,
                             std::size_t itemNumber, const GameTables* tables = nullptr);
 SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
-                               CharacterDestination destination, const GameTables* tables);
+                               CharacterDestination destination, const GameTables* tables,
+                               WithdrawalPreview* preview = nullptr);
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
-                                            std::size_t tabNumber, const GameTables* tables);
+                                            std::size_t tabNumber, const GameTables* tables,
+                                            WithdrawalPreview* preview = nullptr);
 SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNumber,
                                                std::span<const std::size_t> indices, const GameTables* tables);
 bool canExtractSharedStack(const ItemRecord& item, const GameTables* tables);

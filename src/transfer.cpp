@@ -84,6 +84,8 @@ public:
         return std::nullopt;
     }
 
+    WithdrawalPreview preview() const { return {width_, height_, rows_, {}}; }
+
 private:
     static unsigned mask(unsigned x, unsigned width) { return ((1u << width) - 1) << x; }
 
@@ -330,23 +332,30 @@ namespace {
 
 SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
                            std::span<const SaveBuffer> records, unsigned page,
-                           bool shared, const GameTables* tables)
+                           bool shared, const GameTables* tables, WithdrawalPreview* preview)
 {
     if (records.size() > std::numeric_limits<std::uint16_t>::max() - list.declaredCount) {
         throw std::runtime_error("Destination item count is at the format limit");
     }
     const auto height = page == stashPage ? stashHeight : inventoryHeight;
     Grid grid(list, page, height, shared, tables, page == cubePage ? 3 : gridWidth);
+    auto placement = preview ? grid.preview() : WithdrawalPreview{};
 
-    SaveBuffer edited(destination.begin(), destination.begin() + list.endOffset);
+    SaveBuffer edited;
+    if (!preview) edited.assign(destination.begin(), destination.begin() + list.endOffset);
     for (const auto& record : records) {
         const auto item = readArchivedItem(record, tables);
         if (!canPlaceArchiveItem(item)) {
             throw std::runtime_error("Archived item position or stack is unsupported: " + item.code);
         }
-        const auto cell = grid.reserveFirstFit(readSize(item, tables));
+        const auto size = readSize(item, tables);
+        const auto cell = grid.reserveFirstFit(size);
         if (!cell) {
             throw std::runtime_error("Destination has no contiguous space for all selected items");
+        }
+        if (preview) {
+            placement.incoming.push_back({item.code, cell->x, cell->y, size.width, size.height});
+            continue;
         }
         auto placed = record;
         if (item.mode != storedMode) {
@@ -354,6 +363,10 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
         }
         placeItem(placed, page, *cell);
         edited.insert(edited.end(), placed.begin(), placed.end());
+    }
+    if (preview) {
+        *preview = std::move(placement);
+        return {};
     }
     edited.insert(edited.end(), destination.begin() + list.endOffset, destination.end());
     writeLittleEndian(std::span{edited}.subspan(list.countOffset, 2),
@@ -364,7 +377,7 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
 } // namespace
 
 SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
-                               CharacterDestination destination, const GameTables* tables)
+                               CharacterDestination destination, const GameTables* tables, WithdrawalPreview* preview)
 {
     const auto list = readCharacterItems(character, transferVersion, tables);
     requireComplete(list, "Character");
@@ -376,20 +389,21 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
         })) {
         throw std::runtime_error("The character must have the Horadric Cube in inventory or personal stash");
     }
-    auto edited = fillFromArchive(character, list, records, page, false, tables);
-    updateCharacterHeader(edited);
+    auto edited = fillFromArchive(character, list, records, page, false, tables, preview);
+    if (!preview) updateCharacterHeader(edited);
     return edited;
 }
 
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
-                                            std::size_t tabNumber, const GameTables* tables)
+                                            std::size_t tabNumber, const GameTables* tables, WithdrawalPreview* preview)
 {
     const auto tab = selectedStashTab(stash, tabNumber);
     requireWritableNormalTab(tab, transferVersion);
     const auto body = stashTabContents(stash, tab);
     const auto list = readStashItems(body, transferVersion, tables);
     requireComplete(list, "Shared stash tab");
-    return replaceStashContents(stash, tab, fillFromArchive(body, list, records, stashPage, true, tables));
+    auto edited = fillFromArchive(body, list, records, stashPage, true, tables, preview);
+    return preview ? SaveBuffer{} : replaceStashContents(stash, tab, edited);
 }
 
 SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNumber,

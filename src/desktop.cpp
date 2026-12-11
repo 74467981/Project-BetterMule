@@ -42,7 +42,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules,
                openHistory, closeHistory, historyList, exportHistory,
                openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover,
-               historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality };
+               historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality, previewWithdrawal };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 
@@ -341,6 +341,8 @@ private:
         withdrawalTab_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, withdrawTab);
         withdrawalReadTabs_ = makeControl(0, L"BUTTON", L"Read shared tabs", WS_TABSTOP | BS_PUSHBUTTON, discoverTabs);
         withdrawalRun_ = makeControl(0, L"BUTTON", L"Withdraw items", WS_TABSTOP | BS_PUSHBUTTON, executeWithdrawal);
+        withdrawalPreview_ = makeControl(0, L"BUTTON", L"Preview placement", WS_TABSTOP | BS_PUSHBUTTON, previewWithdrawal);
+        withdrawalGrid_ = makeControl(0, L"STATIC", L"Placement preview", SS_OWNERDRAW);
         withdrawalReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
         rulesButton_ = makeControl(0, L"BUTTON", L"Sorting rules", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, editRules);
@@ -443,7 +445,7 @@ private:
                                     tablesLabel_, tables_, profileLabel_, profile_, runImport_, importReport_, withdraw_,
                                     clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
-                                    withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalReport_,
+                                    withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
                                     rulesHelp_, rulesSave_, rulesStatus_, historyButton_, historyBack_, historyListLabel_,
                                     historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_,
@@ -527,8 +529,14 @@ private:
         place(withdrawalTarget_, 193, 234, scaled(168), scaled(122));
         place(withdrawalReadTabs_, 370, 234, scaled(146), scaled(30));
         place(withdrawalTab_, 524, 234, scaled(105), scaled(210));
-        MoveWindow(withdrawalRun_, right - scaled(146), scaled(234), scaled(146), scaled(32), TRUE);
-        place(withdrawalReport_, 22, 280, right - scaled(22), static_cast<int>(area.bottom) - scaled(303));
+        MoveWindow(withdrawalPreview_, right - scaled(303), scaled(277), scaled(148), scaled(32), TRUE);
+        MoveWindow(withdrawalRun_, right - scaled(146), scaled(277), scaled(146), scaled(32), TRUE);
+        const auto reportHeight = static_cast<int>(area.bottom) - scaled(344);
+        const auto gridWidth = withdrawalPlacement_ ? scaled(320) : 0;
+        place(withdrawalReport_, 22, 321, right - scaled(22) - gridWidth, reportHeight);
+        MoveWindow(withdrawalGrid_, right - gridWidth + scaled(12), scaled(321),
+                   std::max(0, gridWidth - scaled(12)), reportHeight, TRUE);
+        ShowWindow(withdrawalGrid_, withdrawVisible_ && withdrawalPlacement_ ? SW_SHOW : SW_HIDE);
 
         MoveWindow(rulesCancel_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
         place(rulesTablesLabel_, 22, 116, scaled(168), scaled(25));
@@ -1061,12 +1069,13 @@ private:
         const bool deferred = !visible && pendingWithdrawal_.has_value();
         if (deferred) resetWithdrawal();
         withdrawVisible_ = visible;
+        clearWithdrawalPreview();
         showBrowser(!visible);
         ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
         EnableWindow(pathEntry_, !visible);
         for (const auto control : {withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
-                                    withdrawalTarget_, withdrawalRun_, withdrawalReport_}) {
+                                    withdrawalTarget_, withdrawalRun_, withdrawalPreview_, withdrawalReport_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
         showSharedWithdrawalControls();
@@ -1075,6 +1084,7 @@ private:
             const auto report = std::to_wstring(picks_.size()) + L" selected. The edited save goes into a new folder.";
             SetWindowTextW(withdrawalReport_, report.c_str());
             EnableWindow(withdrawalRun_, TRUE);
+            EnableWindow(withdrawalPreview_, TRUE);
             SetFocus(withdrawalFile_);
         } else if (deferred) {
             load(path_);
@@ -1093,6 +1103,7 @@ private:
 
     void readWithdrawalTabs()
     {
+        clearWithdrawalPreview();
         auto bytes = bettermule::readSave(readPath(withdrawalFile_));
         const auto tabs = bettermule::readStashTabs(bytes);
         withdrawalTabs_.clear();
@@ -1110,33 +1121,121 @@ private:
                         L"Choose a shared stash tab.");
     }
 
+    struct WithdrawalTarget {
+        fs::path file;
+        bettermule::SaveBuffer bytes;
+        std::int64_t slot;
+        bool shared;
+    };
+
+    WithdrawalTarget readWithdrawalTarget()
+    {
+        const auto file = readPath(withdrawalFile_);
+        const auto target = SendMessageW(withdrawalTarget_, CB_GETCURSEL, 0, 0);
+        const bool shared = target == 2;
+        if (file.empty() || _wcsicmp(file.extension().c_str(), shared ? L".d2i" : L".d2s")) {
+            throw std::runtime_error("Enter the destination save file.");
+        }
+        auto bytes = bettermule::readSave(file);
+        if (shared) {
+            const auto tab = static_cast<std::size_t>(SendMessageW(withdrawalTab_, CB_GETCURSEL, 0, 0));
+            if (tab >= withdrawalTabs_.size() || bytes != loadedWithdrawalStash_) {
+                clearWithdrawalPreview();
+                throw std::runtime_error("Read the shared tabs for this save and choose a destination tab.");
+            }
+            return {file, std::move(bytes), static_cast<std::int64_t>(withdrawalTabs_[tab]), true};
+        }
+        using bettermule::CharacterDestination;
+        const auto slot = target == 3 ? CharacterDestination::cube : target == 1 ?
+            CharacterDestination::personalStash : CharacterDestination::inventory;
+        return {file, std::move(bytes), static_cast<std::int64_t>(slot), false};
+    }
+
+    void clearWithdrawalPreview()
+    {
+        if (!withdrawalPlacement_) return;
+        withdrawalPlacement_.reset();
+        previewedDestination_.clear();
+        SetWindowTextW(withdrawalReport_, L"Preview placement to check the selected destination.");
+        layout();
+    }
+
+    void showWithdrawalPreview()
+    {
+        if (!withdrawVisible_ || pendingWithdrawal_ || picks_.empty()) return;
+        clearWithdrawalPreview();
+        auto target = readWithdrawalTarget();
+        const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_));
+        auto preview = bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(), target.slot,
+            target.shared, {picks_.begin(), picks_.end()}, &data);
+        const auto count = preview.incoming.size();
+        auto report = std::to_wstring(count) + (count == 1 ? L" item fits." : L" items fit.") +
+            L"\r\nGray cells are occupied. Blue cells show incoming items.\r\n\r\n";
+        for (const auto& item : preview.incoming) {
+            report += wide(data.itemName(item.code)) + L"  ·  Column " + std::to_wstring(item.x + 1) +
+                L", row " + std::to_wstring(item.y + 1) + L"  ·  " + std::to_wstring(item.width) +
+                L" × " + std::to_wstring(item.height) + L"\r\n";
+        }
+        previewedDestination_ = std::move(target.bytes);
+        withdrawalPlacement_ = std::move(preview);
+        SetWindowTextW(withdrawalReport_, report.c_str());
+        layout();
+        InvalidateRect(withdrawalGrid_, nullptr, FALSE);
+    }
+
+    void drawWithdrawalPreview(const DRAWITEMSTRUCT& brushTarget) const
+    {
+        const auto dc = brushTarget.hDC;
+        const auto stock = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        const auto fill = [&](RECT rect, COLORREF color) {
+            SetDCBrushColor(dc, color);
+            FillRect(dc, &rect, stock);
+        };
+        fill(brushTarget.rcItem, RGB(18, 24, 33));
+        if (!withdrawalPlacement_) return;
+        const auto& preview = *withdrawalPlacement_;
+        const auto size = std::max<LONG>(1, std::min({
+            (brushTarget.rcItem.right - 4) / static_cast<LONG>(preview.columns),
+            (brushTarget.rcItem.bottom - 4) / static_cast<LONG>(preview.rows), static_cast<LONG>(scaled(32))}));
+        for (unsigned y = 0; y < preview.rows; ++y) {
+            for (unsigned x = 0; x < preview.columns; ++x) {
+                const LONG left = 2 + size * x, top = 2 + size * y;
+                fill({left, top, left + size - 1, top + size - 1},
+                    preview.occupied[y] & (1u << x) ? RGB(97, 108, 121) : RGB(43, 53, 65));
+            }
+        }
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(242, 247, 254));
+        const auto previous = SelectObject(dc, font_);
+        for (const auto& item : preview.incoming) {
+            RECT rect{2 + size * static_cast<LONG>(item.x), 2 + size * static_cast<LONG>(item.y),
+                1 + size * static_cast<LONG>(item.x + item.width), 1 + size * static_cast<LONG>(item.y + item.height)};
+            fill(rect, RGB(52, 103, 166));
+            const auto code = wide(item.code);
+            DrawTextW(dc, code.c_str(), -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+        SelectObject(dc, previous);
+    }
+
     void runWithdrawal()
     {
         const auto output = newExportFolder(withdrawalOut_);
         if (!pendingWithdrawal_) {
             if (picks_.empty()) return;
-            const auto destination = readPath(withdrawalFile_);
-            const auto tables = readPath(withdrawalTables_);
-            const auto target = SendMessageW(withdrawalTarget_, CB_GETCURSEL, 0, 0);
-            const bool shared = target == 2;
-            if (destination.empty() || _wcsicmp(destination.extension().c_str(), shared ? L".d2i" : L".d2s")) {
-                throw std::runtime_error("Enter the destination save file.");
+            const auto target = readWithdrawalTarget();
+            if (withdrawalPlacement_ && target.bytes != previewedDestination_) {
+                clearWithdrawalPreview();
+                throw std::runtime_error("The destination changed. Preview the placement again.");
             }
-            const auto bytes = bettermule::readSave(destination);
-            const auto tab = static_cast<std::size_t>(SendMessageW(withdrawalTab_, CB_GETCURSEL, 0, 0));
-            if (shared && (tab >= withdrawalTabs_.size() || bytes != loadedWithdrawalStash_)) {
-                throw std::runtime_error("Read the shared tabs for this save and choose a destination tab.");
-            }
-            const auto data = bettermule::desktop::loadGameTables(tables);
+            const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_));
             std::vector<std::size_t> ids(picks_.begin(), picks_.end());
-            pendingWithdrawal_ = shared
-                ? bettermule::withdrawSharedItems(path_, bytes, destination.filename(), withdrawalTabs_[tab],
+            pendingWithdrawal_ = target.shared
+                ? bettermule::withdrawSharedItems(path_, target.bytes, target.file.filename(), target.slot,
                                                   std::move(ids), &data)
-                : bettermule::withdrawCharacterItems(path_, bytes, destination.filename(),
-                    target == 3 ? bettermule::CharacterDestination::cube
-                                : target == 1 ? bettermule::CharacterDestination::personalStash
-                                              : bettermule::CharacterDestination::inventory,
-                    std::move(ids), &data);
+                : bettermule::withdrawCharacterItems(path_, target.bytes, target.file.filename(),
+                    static_cast<bettermule::CharacterDestination>(target.slot), std::move(ids), &data);
+            clearWithdrawalPreview();
+            EnableWindow(withdrawalPreview_, FALSE);
             for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTarget_, withdrawalTab_,
                                         withdrawalReadTabs_}) EnableWindow(control, FALSE);
             SetWindowTextW(withdrawalRun_, L"Retry export");
@@ -1544,16 +1643,29 @@ private:
                 if (listView_) showPage(firstVisible_);
                 else { InvalidateRect(grid_, nullptr, FALSE); updatePicks(); }
                 return 0;
-            case withdrawTarget: if (HIWORD(wParam) == CBN_SELCHANGE) showSharedWithdrawalControls(); return 0;
+            case withdrawTarget:
+                if (HIWORD(wParam) == CBN_SELCHANGE) {
+                    clearWithdrawalPreview();
+                    showSharedWithdrawalControls();
+                }
+                return 0;
+            case withdrawTab:
+                if (HIWORD(wParam) == CBN_SELCHANGE) clearWithdrawalPreview();
+                return 0;
+            case withdrawTables:
+                if (HIWORD(wParam) == EN_CHANGE) clearWithdrawalPreview();
+                return 0;
             case withdrawFile:
                 if (HIWORD(wParam) == EN_CHANGE) {
                     loadedWithdrawalStash_.clear();
                     withdrawalTabs_.clear();
                     SendMessageW(withdrawalTab_, CB_RESETCONTENT, 0, 0);
+                    clearWithdrawalPreview();
                 }
                 return 0;
             case discoverTabs: readWithdrawalTabs(); return 0;
             case executeWithdrawal: runWithdrawal(); return 0;
+            case previewWithdrawal: showWithdrawalPreview(); return 0;
             case editRules: openRuleEditor(); return 0;
             case cancelRules:
                 closeRuleEditor();
@@ -1607,6 +1719,14 @@ private:
                 return 0;
             }
             break;
+        case WM_DRAWITEM: {
+            const auto* draw = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+            if (draw && draw->hwndItem == withdrawalGrid_) {
+                drawWithdrawalPreview(*draw);
+                return TRUE;
+            }
+            break;
+        }
         case WM_NOTIFY: {
             const auto* header = reinterpret_cast<const NMHDR*>(lParam);
             if (header->hwndFrom == items_ && header->code == LVN_ITEMCHANGED) {
@@ -1664,7 +1784,9 @@ private:
     HWND withdraw_{}, clearPicks_{}, withdrawalBack_{}, withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
-         withdrawalRun_{}, withdrawalReport_{};
+         withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{};
+    std::optional<bettermule::WithdrawalPreview> withdrawalPlacement_;
+    bettermule::SaveBuffer previewedDestination_;
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesLabel_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{};
     HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{},

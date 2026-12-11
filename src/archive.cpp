@@ -568,7 +568,8 @@ namespace {
 
 ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
                            const std::filesystem::path& filename, std::int64_t destination,
-                           bool shared, std::vector<std::size_t> ids, const GameTables* tables)
+                           bool shared, std::vector<std::size_t> ids, const GameTables* tables,
+                           WithdrawalPreview* preview = nullptr)
 {
     const auto name = checkedFilename(filename, !shared);
     const auto profile = shared ? sharedStashProfile(name) : offlineCharacterProfile(save);
@@ -584,29 +585,35 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
     for (const auto id : ids) {
         selection += std::to_string(id) + ',';
     }
-    Database db(archive, SQLITE_OPEN_READWRITE);
-    Transaction transaction(db);
-    checkSchema(db, true);
-    {
-        Statement existing(db, "SELECT id, selection, destination, shared FROM withdrawals WHERE original = ?1");
+    Database db(archive, preview ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE);
+    std::optional<Transaction> transaction;
+    if (preview) db.execute("BEGIN");
+    else transaction.emplace(db);
+    const auto version = checkSchema(db, !preview);
+    if (version >= 2) {
+        Statement existing(db, version == 2 ? "SELECT id, selection, destination, 0 FROM withdrawals WHERE original = ?1" :
+                           "SELECT id, selection, destination, shared FROM withdrawals WHERE original = ?1");
         existing.bind(1, snapshot);
         if (existing.next()) {
             if (existing.string(1) != selection || existing.integer(2) != destination ||
                 existing.integer(3) != shared) {
                 throw std::runtime_error("This save snapshot already has a withdrawal. Export it first.");
             }
+            if (preview) throw std::runtime_error("This withdrawal already exists. Recover the save in Item history.");
             return {existing.integer(0), ids.size(), true};
         }
     }
     if (shared) {
-        requireUnusedSnapshot(db, snapshot, "SELECT 1 FROM gold_transfers WHERE original = ?1");
+        if (version >= 6) requireUnusedSnapshot(db, snapshot, "SELECT 1 FROM gold_transfers WHERE original = ?1");
         requireNoSharedDeposit(db, save, profile);
     } else {
-        requireUnusedSnapshot(db, save, "SELECT 1 FROM gold_transfers WHERE original = ?1");
+        if (version >= 6) requireUnusedSnapshot(db, save, "SELECT 1 FROM gold_transfers WHERE original = ?1");
         requireUnusedSnapshot(db, save, "SELECT 1 FROM deposits WHERE original = ?1");
     }
 
-    Statement find(db, "SELECT items.record, deposits.era, deposits.hardcore "
+    Statement find(db, version == 1 ? "SELECT items.record, deposits.era, deposits.hardcore "
+                       "FROM items JOIN deposits ON deposits.id = items.deposit_id WHERE items.id = ?1" :
+                       "SELECT items.record, deposits.era, deposits.hardcore "
                        "FROM items JOIN deposits ON deposits.id = items.deposit_id "
                        "WHERE items.id = ?1 AND NOT EXISTS "
                        "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id)");
@@ -624,8 +631,9 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
         find.reset();
     }
 
-    const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables)
-        : insertArchivedItems(save, records, static_cast<CharacterDestination>(destination), tables);
+    const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables, preview)
+        : insertArchivedItems(save, records, static_cast<CharacterDestination>(destination), tables, preview);
+    if (preview) return {};
     Statement withdrawal(db, "INSERT INTO withdrawals(filename, original, edited, selection, destination, shared) "
                              "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
     withdrawal.bind(1, name);
@@ -643,7 +651,7 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
         mark.next();
         mark.reset();
     }
-    transaction.commit();
+    transaction->commit();
     return {batch, ids.size(), false};
 }
 
@@ -667,6 +675,21 @@ ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes
     }
     return withdrawItems(archive, stash, filename, static_cast<std::int64_t>(tab), true,
                          std::move(ids), tables);
+}
+
+WithdrawalPreview previewArchiveWithdrawal(const std::filesystem::path& archive, SaveBytes save,
+                                           const std::filesystem::path& filename, std::int64_t destination,
+                                           bool shared, std::vector<std::size_t> ids, const GameTables* tables)
+{
+    if (destination <= 0 ||
+        (!shared && destination != static_cast<int>(CharacterDestination::inventory) &&
+         destination != static_cast<int>(CharacterDestination::personalStash) &&
+         destination != static_cast<int>(CharacterDestination::cube))) {
+        throw std::runtime_error("Invalid withdrawal destination");
+    }
+    WithdrawalPreview preview;
+    withdrawItems(archive, save, filename, destination, shared, std::move(ids), tables, &preview);
+    return preview;
 }
 
 namespace {
