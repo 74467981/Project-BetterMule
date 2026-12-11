@@ -6,6 +6,8 @@
 
 namespace bettermule::desktop {
 
+std::unordered_map<std::string, std::string> readJsonPairs(std::string_view json, const char* sql);
+
 class GameArchive {
 public:
     explicit GameArchive(const std::filesystem::path& directory);

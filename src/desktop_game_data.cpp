@@ -3,6 +3,7 @@
 #include "desktop_game_data.hpp"
 
 #include <CascLib.h>
+#include <sqlite3.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -95,7 +96,6 @@ GameTables fromInstallation(const fs::path& root, unsigned version)
     const GameArchive storage(root);
     auto tables = GameTables::fromStreams([&](const char* filename) {
         auto bytes = storage.read(std::string{"global\\excel\\"} + filename, 16 * 1024 * 1024);
-        if (bytes.empty()) throw std::runtime_error(std::string{"Cannot read archived game table "} + filename + ".");
         return std::make_unique<std::istringstream>(std::move(bytes));
     });
     const bool warlock = tables.codesForType("warl") != nullptr;
@@ -103,10 +103,35 @@ GameTables fromInstallation(const fs::path& root, unsigned version)
         throw std::runtime_error(version == 105 ? "This save needs a Reign of the Warlock installation." :
             "This save needs a pre-Warlock D2R installation or matching exported tables.");
     }
+    const auto names = storage.read("local\\lng\\strings\\item-names.json", 8 * 1024 * 1024);
+    tables.localizeNamedItems(readJsonPairs(names,
+        "SELECT value ->> '$.Key', value ->> '$.enUS' FROM json_each(?1)"));
     return tables;
 }
 
 } // namespace
+
+std::unordered_map<std::string, std::string> readJsonPairs(std::string_view json, const char* sql)
+{
+    if (json.starts_with("\xef\xbb\xbf")) json.remove_prefix(3);
+    if (json.empty()) return {};
+    sqlite3* connection = nullptr;
+    const auto opened = sqlite3_open(":memory:", &connection);
+    const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(connection, sqlite3_close);
+    if (opened != SQLITE_OK) return {};
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(connection, sql, -1, &statement, nullptr) != SQLITE_OK) return {};
+    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(statement, sqlite3_finalize);
+    if (sqlite3_bind_text(statement, 1, json.data(), static_cast<int>(json.size()), SQLITE_STATIC) != SQLITE_OK) return {};
+    std::unordered_map<std::string, std::string> result;
+    for (auto status = sqlite3_step(statement); status != SQLITE_DONE; status = sqlite3_step(statement)) {
+        if (status != SQLITE_ROW) return {};
+        const auto* key = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
+        const auto* value = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+        if (key && value && *value) result.try_emplace(key, value);
+    }
+    return result;
+}
 
 void GameArchive::Close::operator()(void* handle) const { CascCloseStorage(handle); }
 

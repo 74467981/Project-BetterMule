@@ -4,7 +4,7 @@
 #include "desktop_ui.hpp"
 #include "storage_artwork.hpp"
 
-#include <sqlite3.h>
+#include "item_view.hpp"
 #include <wincodec.h>
 
 #include <algorithm>
@@ -23,36 +23,27 @@ struct ComScope {
     ~ComScope() { if (SUCCEEDED(result)) CoUninitialize(); }
 };
 
-std::map<std::string, std::string> gameSpriteIndex(const GameArchive& archive)
+std::unordered_map<std::string, std::string> gameSpriteIndex(const GameArchive& archive, const char* file,
+                                                              bool named = false)
 {
-    const auto json = archive.read("hd\\items\\items.json", 1024 * 1024);
-    if (json.empty()) return {};
-
-    sqlite3* connection = nullptr;
-    const int opened = sqlite3_open(":memory:", &connection);
-    const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(connection, sqlite3_close);
-    if (opened != SQLITE_OK) return {};
-    constexpr auto sql = R"(
+    constexpr auto base = R"(
         SELECT item.key, item.value ->> '$.asset'
         FROM json_each(?1) AS entry, json_each(entry.value) AS item
         WHERE item.type = 'object'
     )";
-    sqlite3_stmt* statement = nullptr;
-    if (sqlite3_prepare_v2(connection, sql, -1, &statement, nullptr) != SQLITE_OK) return {};
-    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(statement, sqlite3_finalize);
-    if (sqlite3_bind_text(statement, 1, json.data(), static_cast<int>(json.size()), SQLITE_STATIC) != SQLITE_OK) return {};
-    std::map<std::string, std::string> paths;
-    for (int result = sqlite3_step(statement); result != SQLITE_DONE; result = sqlite3_step(statement)) {
-        if (result != SQLITE_ROW) return {};
-        const auto* code = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
-        const auto* asset = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
-        if (!code || !asset) continue;
-        std::string path(asset, sqlite3_column_bytes(statement, 1));
-        constexpr std::string_view valid = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-/";
-        if (path.size() > 128 || path.find_first_not_of(valid) != path.npos) continue;
-        std::ranges::replace(path, '/', '\\');
-        paths.try_emplace(code, std::move(path));
-    }
+    constexpr auto special = R"(
+        SELECT item.key, item.value ->> '$.normal'
+        FROM json_each(?1) AS entry, json_each(entry.value) AS item
+        WHERE item.type = 'object'
+          AND item.value ->> '$.normal' = item.value ->> '$.uber'
+          AND item.value ->> '$.normal' = item.value ->> '$.ultra'
+    )";
+    auto paths = readJsonPairs(archive.read(file, 1024 * 1024), named ? special : base);
+    constexpr std::string_view valid = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-/";
+    std::erase_if(paths, [&](const auto& entry) {
+        return entry.second.size() > 128 || entry.second.find_first_not_of(valid) != std::string::npos;
+    });
+    for (auto& [key, path] : paths) std::ranges::replace(path, '/', '\\');
     return paths;
 }
 
@@ -185,7 +176,7 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
     constexpr std::array names{L"inventory.png", L"stash.png", L"cube.png", L"shared-stash.png"};
     std::array<Image, names.size()> panels;
     std::unique_ptr<GameArchive> archive;
-    std::map<std::string, std::string> sprites;
+    std::unordered_map<std::string, std::string> sprites, uniques, sets;
     if (!directory.empty()) {
         if (!std::filesystem::is_directory(directory)) throw std::runtime_error("Choose an existing artwork folder");
         for (std::size_t index = 0; loadPanels && index < names.size(); ++index) {
@@ -198,7 +189,11 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
         } catch (const std::runtime_error&) {
             // Artwork is optional. A save is still useful if its game art cannot be opened.
         }
-        if (archive) sprites = gameSpriteIndex(*archive);
+        if (archive) {
+            sprites = gameSpriteIndex(*archive, "hd\\items\\items.json");
+            uniques = gameSpriteIndex(*archive, "hd\\items\\uniques.json", true);
+            sets = gameSpriteIndex(*archive, "hd\\items\\sets.json", true);
+        }
         if (archive && loadPanels) {
             constexpr std::array paths{
                 "hd\\global\\ui\\panel\\inventory\\background.sprite",
@@ -226,24 +221,40 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
     installation_ = installation;
     archive_ = std::move(archive);
     gameSprites_ = std::move(sprites);
+    uniqueSprites_ = std::move(uniques);
+    setSprites_ = std::move(sets);
     panels_ = std::move(panels);
     items_.clear();
 }
 
-void StorageArtwork::cacheItem(const std::wstring& key, const std::wstring& code, const std::wstring& sprite,
-                               std::optional<unsigned> variant)
+void StorageArtwork::cacheItem(const ItemVisual& item)
 {
+    const auto& key = item.artworkKey;
+    const auto& code = item.code;
+    const auto& sprite = item.sprite;
+    const auto variant = item.variant;
     if ((!archive_ && directory_.empty()) || items_.contains(key)) return;
     if (archive_) {
-        Image image;
-        if (const auto path = gameSprites_.find(utf8(code)); path != gameSprites_.end()) {
+        const auto readAsset = [&](const std::string& path, std::optional<unsigned> variation) {
             for (const auto group : {"armor", "weapon", "misc"}) {
-                const auto name = std::string{"hd\\global\\ui\\items\\"} + group + "\\" + path->second;
-                if (variant) image = fromSprite(archive_->read(name + std::to_string(*variant + 1) + ".sprite", 2 * 1024 * 1024));
-                if (!image.bitmap) image = fromSprite(archive_->read(name + ".sprite", 2 * 1024 * 1024));
-                if (image.bitmap) break;
+                const auto name = std::string{"hd\\global\\ui\\items\\"} + group + "\\" + path;
+                if (variation) {
+                    auto image = fromSprite(archive_->read(name + std::to_string(*variation + 1) + ".sprite", 2 * 1024 * 1024));
+                    if (image.bitmap) return image;
+                }
+                auto image = fromSprite(archive_->read(name + ".sprite", 2 * 1024 * 1024));
+                if (image.bitmap) return image;
             }
+            return Image{};
+        };
+        const auto base = gameSprites_.find(utf8(code));
+        const auto& named = item.quality == 5 ? setSprites_ : uniqueSprites_;
+        const auto special = named.find(item.namedArtKey);
+        Image image;
+        if (special != named.end() && (base == gameSprites_.end() || special->second != base->second)) {
+            image = readAsset(special->second, std::nullopt);
         }
+        if (!image.bitmap && base != gameSprites_.end()) image = readAsset(base->second, variant);
         items_.emplace(key, std::move(image));
         return;
     }

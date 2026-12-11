@@ -180,6 +180,7 @@ def check_extended_items(executable, root):
     assert result.returncode == 0, result.stderr
     assert "declared=2 decoded=2" in result.stdout
     assert "quality=5 level=24 sockets_filled=1 quantity=7 defense=25 durability=22/24" in result.stdout
+    assert "named_item_id=7" in result.stdout
     assert "    item code=r01 mode=6" in result.stdout
     assert "  item code=r01 mode=0" in result.stdout
     assert "stat id=55 name=cold_max layer=0 value=7 group=0" in result.stdout

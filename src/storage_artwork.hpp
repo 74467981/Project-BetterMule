@@ -15,13 +15,13 @@
 namespace bettermule::desktop {
 
 enum class StoragePanel { inventory, stash, cube, shared };
+struct ItemVisual;
 
 class StorageArtwork {
 public:
     void load(const std::filesystem::path& directory, const std::filesystem::path& installation, bool loadPanels = true);
     void clearItems() { items_.clear(); }
-    void cacheItem(const std::wstring& key, const std::wstring& code, const std::wstring& sprite,
-                   std::optional<unsigned> variant);
+    void cacheItem(const ItemVisual& item);
     bool drawBackground(HDC target, StoragePanel panel, RECT bounds) const;
     bool drawItem(HDC target, const std::wstring& code, RECT bounds) const;
 
@@ -43,7 +43,7 @@ private:
     std::unique_ptr<GameArchive> archive_;
     std::array<Image, 4> panels_;
     std::map<std::wstring, Image> items_;
-    std::map<std::string, std::string> gameSprites_;
+    std::unordered_map<std::string, std::string> gameSprites_, uniqueSprites_, setSprites_;
 };
 
 } // namespace bettermule::desktop

@@ -185,11 +185,34 @@ public:
         }
         std::vector<Row> rows;
         rows.reserve(contents.items.size());
+        std::vector<std::size_t> namedIds;
+        if (archiveTables_) {
+            for (const auto& item : contents.items) {
+                if (item.quality == 5 || item.quality == 7) namedIds.push_back(static_cast<std::size_t>(item.id));
+            }
+        }
+        const auto namedRecords = namedIds.empty() ? std::vector<std::optional<bettermule::SaveBuffer>>{} :
+                                                    bettermule::readArchiveRecords(path, namedIds);
+        std::size_t namedIndex = 0;
         for (const auto& item : contents.items) {
             const auto quality = item.quality < qualityNames.size() ? item.quality : 0;
             const auto category = categoryIndices.at(item.category);
             auto name = wide(archiveTables_ ? archiveTables_->itemName(item.code) : item.code);
             auto searchName = name;
+            if (namedIndex < namedIds.size() && namedIds[namedIndex] == static_cast<std::size_t>(item.id)) {
+                const auto& bytes = namedRecords[namedIndex++];
+                if (bytes) {
+                    try {
+                        const auto record = bettermule::readArchivedItem(*bytes, &*archiveTables_);
+                        if (const auto* named = bettermule::desktop::resolveNamedItem(record, *archiveTables_)) {
+                            name = wide(named->name);
+                            searchName += L"\n" + name + L"\n" + wide(named->set);
+                        }
+                    } catch (const std::runtime_error&) {
+                        // The stored base name still supports browsing this record.
+                    }
+                }
+            }
             std::ranges::transform(searchName, searchName.begin(), [](wchar_t ch) {
                 return static_cast<wchar_t>(std::towlower(ch));
             });
@@ -1331,7 +1354,7 @@ private:
                 try {
                     visual = bettermule::desktop::describeItem(
                         bettermule::readArchivedItem(*records[offset], &*archiveTables_), *archiveTables_);
-                    artwork_.cacheItem(visual.artworkKey, visual.code, visual.sprite, visual.variant);
+                    artwork_.cacheItem(visual);
                 } catch (const std::runtime_error&) {
                     visual.properties = L"Full properties could not be decoded.";
                 }

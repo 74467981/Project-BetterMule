@@ -206,9 +206,9 @@ void readStatList(BitReader& reader, ItemRecord& item, const GameTables& tables,
     }
 }
 
-void readQualityFields(BitReader& reader, unsigned quality, NormalQualityFields normal)
+void readQualityFields(BitReader& reader, ItemRecord& item, NormalQualityFields normal)
 {
-    switch (quality) {
+    switch (item.quality) {
     case 1: // Inferior.
     case 3: // Superior.
         reader.read(3);
@@ -226,7 +226,7 @@ void readQualityFields(BitReader& reader, unsigned quality, NormalQualityFields 
         break;
     case 5: // Set.
     case 7: // Unique.
-        reader.read(12);
+        item.namedItemId = reader.read(12);
         break;
     case 6: // Rare.
     case 8: // Crafted.
@@ -396,7 +396,7 @@ unsigned readExtendedFields(BitReader& reader, ItemRecord& item, unsigned flags,
     if (reader.read(1) != 0) {
         reader.read(11); // Auto affix ID.
     }
-    readQualityFields(reader, item.quality, layout->normalQuality);
+    readQualityFields(reader, item, layout->normalQuality);
     const bool runeword = (flags & runewordFlag) != 0;
     if (runeword) {
         reader.read(16);

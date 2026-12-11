@@ -20,11 +20,13 @@ struct ItemVisual {
     std::wstring name, code, sprite, artworkKey;
     std::optional<unsigned> variant;
     unsigned quality = 0;
+    std::string namedArtKey;
     std::wstring summary, properties;
     std::wstring detailText() const;
 };
 
 ItemVisual describeItem(const ItemRecord& item, const GameTables& tables);
+const NamedItem* resolveNamedItem(const ItemRecord& item, const GameTables& tables);
 
 class ItemPopup {
 public:

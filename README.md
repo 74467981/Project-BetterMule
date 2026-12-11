@@ -70,7 +70,7 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static -DUNICODE -D
 .\build\BetterMule.exe
 ```
 
-Paste an archive path into **Archive file** and choose **Open file**. The archive opens as a grid with game sprites and quality colors. Choose a sorting category or quality, then search by base name, item code, or exact archive ID. Hover over a card for its properties. Click a card to add or remove it from the withdrawal selection. Each item occupies its own card, and selections follow you between pages and filters. **List view** switches to the table and keeps the filters and selection. Use **Previous** and **Next** to browse. Press **Ctrl+F** to focus search or **F5** to refresh after a command-line change.
+Paste an archive path into **Archive file** and choose **Open file**. The archive opens as a grid with game sprites and quality colors. Choose a sorting category or quality, then search by base name, unique or set item name, set name, item code, or exact archive ID. Hover over a card for its properties. Click a card to add or remove it from the withdrawal selection. Each item occupies its own card, and selections follow you between pages and filters. **List view** switches to the table and keeps the filters and selection. Use **Previous** and **Next** to browse. Press **Ctrl+F** to focus search or **F5** to refresh after a command-line change.
 
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 
@@ -121,7 +121,7 @@ On a writable v105 stacked items tab, select a rune or gem stack, enter a **Quan
 
 ### Local game artwork
 
-Leave **Artwork folder** blank to use the installed game's HD art automatically when BetterMule reads the tables from D2R. The inventory, Horadric Cube, and both stash grids use their in-game backgrounds. BetterMule uses the saved graphic index to select ring variants, including when several variants appear in the same grid. Artwork is read into memory from local CASC archives. BetterMule displays the standard grid or colored tiles for missing or unsupported art. Distinct unique and set looks are pending. [SpA1 format reference](https://github.com/dzik87/d2r-sprites/blob/main/d2r-sprites.py)
+Leave **Artwork folder** blank to use the installed game's HD art automatically when BetterMule reads the tables from D2R. The inventory, Horadric Cube, and both stash grids use their in-game backgrounds. BetterMule uses the saved graphic index to select ring variants. Unique and set items show their English game names and named sprites where the game uses the same asset across base tiers. Upgraded items with tier-specific artwork use the sprite of their current base item. Artwork is read into memory from local CASC archives. BetterMule displays the standard grid or colored tiles for missing or unsupported art. [SpA1 format reference](https://github.com/dzik87/d2r-sprites/blob/main/d2r-sprites.py)
 
 To use custom or Classic artwork, enter an **Artwork folder** in **Storage preview** and click **Apply artwork**. Crop each background PNG to the grid rectangle and name it `inventory.png`, `stash.png`, or `cube.png`. Use `shared-stash.png` for a separate shared stash background. Shared stash uses `stash.png` if its own image is missing.
 

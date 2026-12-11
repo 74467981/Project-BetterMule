@@ -60,6 +60,19 @@ ItemVisual describeItem(const ItemRecord& item, const GameTables& tables)
     view.artworkKey = view.variant ? view.code + L":" + std::to_wstring(*view.variant) : view.code;
     view.quality = item.quality < qualityNames.size() ? item.quality : 0;
     view.summary = qualityNames[view.quality] + std::wstring{L"  ·  Item level "} + std::to_wstring(item.level);
+    if (const auto* named = resolveNamedItem(item, tables)) {
+        const auto base = view.name;
+        view.name = wide(named->name);
+        view.summary = base + L"\r\n" + view.summary;
+        if (!named->set.empty()) appendLine(view.summary, wide(named->set));
+        if (named->requiredLevel) appendLine(view.summary, L"Required level  " + std::to_wstring(named->requiredLevel));
+        for (const unsigned char ch : named->key) {
+            if (ch >= 'A' && ch <= 'Z') view.namedArtKey += static_cast<char>(ch - 'A' + 'a');
+            else if (ch == ' ') view.namedArtKey += '_';
+            else if (ch != '\'') view.namedArtKey += static_cast<char>(ch);
+        }
+        view.artworkKey += L":" + std::to_wstring(view.quality) + L":" + std::to_wstring(*item.namedItemId);
+    }
     if (item.defense) appendLine(view.properties, L"Defense  " + std::to_wstring(*item.defense));
     if (item.maxDurability) appendLine(view.properties, L"Durability  " + std::to_wstring(item.durability.value_or(0)) +
                                                        L" / " + std::to_wstring(*item.maxDurability));
@@ -79,6 +92,11 @@ ItemVisual describeItem(const ItemRecord& item, const GameTables& tables)
         appendLine(view.properties, line);
     }
     return view;
+}
+
+const NamedItem* resolveNamedItem(const ItemRecord& item, const GameTables& tables)
+{
+    return item.namedItemId ? tables.namedItem(item.quality, *item.namedItemId, item.code) : nullptr;
 }
 
 std::wstring ItemVisual::detailText() const

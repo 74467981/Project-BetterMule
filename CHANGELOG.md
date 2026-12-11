@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added unique and set item names, required levels from their definitions, and set names to item previews. The archive can search those names in existing collections. Added shared-tier unique and set sprites from the installed D2R archives.
+
 - Added a graphical archive browser with D2R item sprites, quality colors, name search, and a quality filter. Grid and list views share selection and sorting categories.
 - Replaced system item tooltips with a shared, buffered popup that displays quality, item information, and properties without fade animations.
 

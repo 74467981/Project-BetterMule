@@ -39,6 +39,11 @@ struct StatLayout {
     unsigned shift;
 };
 
+struct NamedItem {
+    std::string code, key, name, set;
+    unsigned requiredLevel;
+};
+
 class GameTables {
 public:
     static GameTables fromDirectory(const std::filesystem::path& directory);
@@ -48,6 +53,8 @@ public:
     std::string_view inventoryImage(const std::string& code) const;
     const std::vector<std::string>* codesForType(const std::string& type) const;
     const StatLayout* stat(unsigned id) const;
+    const NamedItem* namedItem(unsigned quality, unsigned id, std::string_view code) const;
+    void localizeNamedItems(const std::unordered_map<std::string, std::string>& names);
 
 private:
     std::unordered_map<std::string, ItemLayout> items_;
@@ -55,6 +62,7 @@ private:
     std::unordered_map<std::string, std::string> inventoryImages_;
     std::unordered_map<std::string, std::vector<std::string>> codesByType_;
     std::vector<StatLayout> stats_;
+    std::vector<NamedItem> setItems_, uniqueItems_;
 };
 
 } // namespace bettermule

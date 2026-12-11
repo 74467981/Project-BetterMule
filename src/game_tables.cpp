@@ -246,7 +246,44 @@ GameTables GameTables::fromStreams(const std::function<std::unique_ptr<std::istr
     if (result.items_.empty()) {
         throw std::runtime_error("Game tables have no recognized item rows");
     }
+
+    for (const bool unique : {false, true}) {
+        const auto* filename = unique ? "uniqueitems.txt" : "setitems.txt";
+        auto stream = open(filename);
+        if (!stream || stream->peek() == std::istream::traits_type::eof()) continue;
+        Table table(std::move(stream), filename);
+        const auto index = table.findColumn("index");
+        const auto base = table.findColumn(unique ? "code" : "item");
+        if (!index || !base) continue;
+        const auto level = table.findColumn("lvl req");
+        const auto set = table.findColumn("set");
+        auto& entries = unique ? result.uniqueItems_ : result.setItems_;
+        while (table.next()) {
+            const auto key = table.value(*index);
+            if (key == "Expansion" && table.value(*base).empty()) continue;
+            entries.push_back({std::string{table.value(*base)}, std::string{key}, std::string{key},
+                set ? std::string{table.value(*set)} : std::string{},
+                level ? static_cast<unsigned>(std::max(0, table.number(*level))) : 0u});
+        }
+    }
     return result;
+}
+
+const NamedItem* GameTables::namedItem(unsigned quality, unsigned id, std::string_view code) const
+{
+    if (quality != 5 && quality != 7) return nullptr;
+    const auto& entries = quality == 5 ? setItems_ : uniqueItems_;
+    return id < entries.size() && entries[id].code == code && !entries[id].key.empty() ? &entries[id] : nullptr;
+}
+
+void GameTables::localizeNamedItems(const std::unordered_map<std::string, std::string>& names)
+{
+    for (auto* entries : {&uniqueItems_, &setItems_}) {
+        for (auto& item : *entries) {
+            if (const auto name = names.find(item.key); name != names.end()) item.name = name->second;
+            if (const auto set = names.find(item.set); set != names.end()) item.set = set->second;
+        }
+    }
 }
 
 std::optional<ItemLayout> GameTables::item(const std::string& code) const

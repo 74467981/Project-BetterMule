@@ -514,7 +514,7 @@ private:
     void cacheTileArtwork()
     {
         for (const auto* group : {&tiles_, &belt_}) {
-            for (const auto& tile : *group) artwork_.cacheItem(tile.artworkKey, tile.code, tile.sprite, tile.variant);
+            for (const auto& tile : *group) artwork_.cacheItem(tile);
         }
     }
 
