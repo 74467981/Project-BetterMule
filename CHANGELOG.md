@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added a graphical archive browser with D2R item sprites, quality colors, name search, and a quality filter. Grid and list views share selection and sorting categories.
+- Replaced system item tooltips with a shared, buffered popup that displays quality, item information, and properties without fade animations.
+
 - Added separate storage windows with filename titles, a window switcher, cascade, and side-by-side arrangement when space permits.
 - Added hover tooltips for storage tiles and equipment, right-click details for grid items, and a clear-selection button. Item clicks repaint only the affected grid area with buffering.
 - Preserved per-item graphic indices in v99 and v105 and used them to display the five D2R ring variants.

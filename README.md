@@ -66,11 +66,13 @@ git -C build/CascLib apply ../../patches/casclib-read-only.patch
 cmake -S build/CascLib -B build/casc-native -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release -DCASC_UNICODE=ON -DCASC_BUILD_SHARED_LIB=OFF -DCASC_BUILD_STATIC_LIB=ON '-DCMAKE_POLICY_VERSION_MINIMUM=3.5' -DZLIB_USE_STATIC_LIBS=ON
 cmake --build build/casc-native --parallel
 windres -I src src/desktop.rc -O coff -o build/desktop-res.o
-g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static -DUNICODE -D_UNICODE -DCASCLIB_NO_AUTO_LINK_LIBRARY -isystem build/CascLib/src src/desktop.cpp src/desktop_game_data.cpp src/character_view.cpp src/storage_artwork.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o build/casc-native/libcasc.a -lz -lwininet -lws2_32 -lsqlite3 -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lwindowscodecs -lole32 -lmsimg32 -o build/BetterMule.exe
+g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static -DUNICODE -D_UNICODE -DCASCLIB_NO_AUTO_LINK_LIBRARY -isystem build/CascLib/src src/desktop.cpp src/desktop_game_data.cpp src/character_view.cpp src/item_view.cpp src/storage_artwork.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o build/casc-native/libcasc.a -lz -lwininet -lws2_32 -lsqlite3 -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lwindowscodecs -lole32 -lmsimg32 -o build/BetterMule.exe
 .\build\BetterMule.exe
 ```
 
-Paste an archive path into **Archive file** and choose **Open file**. Select a category to narrow the item list and search for a base item code such as `r01` or an exact archive item ID. Use **Previous** and **Next** to browse the results. Press **Ctrl+O** to focus the archive path, **Ctrl+F** to focus search, or **F5** to refresh after a command-line change.
+Paste an archive path into **Archive file** and choose **Open file**. The archive opens as a grid with game sprites and quality colors. Choose a sorting category or quality, then search by base name, item code, or exact archive ID. Hover over a card for its properties. Click a card to add or remove it from the withdrawal selection. Each item occupies its own card, and selections follow you between pages and filters. **List view** switches to the table and keeps the filters and selection. Use **Previous** and **Next** to browse. Press **Ctrl+F** to focus search or **F5** to refresh after a command-line change.
+
+The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 
 Choose **Import GoMule**. Enter the destination archive and a `.d2x` file or folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection.
 

@@ -14,6 +14,9 @@
 #include "archive.hpp"
 #include "desktop_game_data.hpp"
 #include "desktop_ui.hpp"
+#include "item_view.hpp"
+#include "storage_artwork.hpp"
+#include <windowsx.h>
 
 #include <algorithm>
 #include <array>
@@ -39,16 +42,15 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules,
                openHistory, closeHistory, historyList, exportHistory,
                openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover,
-               historyKind, openBackup, closeBackup, startBackup };
+               historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
 constexpr std::array columnNames{L"Code", L"Quality", L"Level", L"Category", L"Item ID", L"Batch"};
-constexpr std::array qualityNames{L"Unknown", L"Low", L"Normal", L"Superior", L"Magic",
-                                  L"Set", L"Rare", L"Unique", L"Crafted", L"Tempered"};
 constexpr std::size_t pageSize = 100;
 
+using bettermule::desktop::qualityNames;
 using bettermule::desktop::readPath;
 using bettermule::desktop::readText;
 using bettermule::desktop::wide;
@@ -57,6 +59,8 @@ struct Row {
     std::array<std::wstring, columnNames.size()> cells;
     std::size_t category;
     std::size_t id;
+    std::wstring name, searchName;
+    unsigned quality;
 };
 
 struct GoldTarget {
@@ -156,6 +160,17 @@ public:
     void load(const fs::path& path)
     {
         const auto contents = bettermule::readArchiveContents(path);
+        const auto directory = readPath(tables_);
+        if (!archiveTables_ || artworkDirectory_ != directory) {
+            std::filesystem::path installation;
+            try {
+                archiveTables_ = bettermule::desktop::loadGameTables(directory, 105, &installation);
+            } catch (const std::runtime_error&) {
+                archiveTables_.reset();
+            }
+            artwork_.load({}, installation, false);
+            artworkDirectory_ = directory;
+        }
         std::unordered_map<std::string_view, std::size_t> categoryIndices;
         std::vector<std::wstring> categories;
         std::vector<std::wstring> labels;
@@ -171,11 +186,16 @@ public:
         std::vector<Row> rows;
         rows.reserve(contents.items.size());
         for (const auto& item : contents.items) {
-            const auto quality = item.quality < qualityNames.size() ? qualityNames[item.quality] : qualityNames[0];
+            const auto quality = item.quality < qualityNames.size() ? item.quality : 0;
             const auto category = categoryIndices.at(item.category);
-            rows.push_back({{wide(item.code), quality, std::to_wstring(item.level), categories[category],
+            auto name = wide(archiveTables_ ? archiveTables_->itemName(item.code) : item.code);
+            auto searchName = name;
+            std::ranges::transform(searchName, searchName.begin(), [](wchar_t ch) {
+                return static_cast<wchar_t>(std::towlower(ch));
+            });
+            rows.push_back({{wide(item.code), qualityNames[quality], std::to_wstring(item.level), categories[category],
                              std::to_wstring(item.id), std::to_wstring(item.batch)}, category,
-                            static_cast<std::size_t>(item.id)});
+                            static_cast<std::size_t>(item.id), std::move(name), std::move(searchName), quality});
         }
 
         const bool sameArchive = path_ == path;
@@ -205,6 +225,7 @@ public:
         EnableWindow(search_, TRUE);
         SetWindowTextW(pathEntry_, path_.c_str());
         if (!sameArchive) {
+            SendMessageW(qualityFilter_, CB_SETCURSEL, 0, 0);
             SetWindowTextW(search_, L"");
         }
         EnableWindow(rulesButton_, TRUE);
@@ -245,12 +266,23 @@ private:
         categoryLabel_ = makeControl(0, L"STATIC", L"Categories", SS_LEFT);
         categories_ = makeControl(WS_EX_CLIENTEDGE, L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | WS_DISABLED |
                                   LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, categoryList);
-        searchLabel_ = makeControl(0, L"STATIC", L"Search code or ID", SS_LEFT);
+        searchLabel_ = makeControl(0, L"STATIC", L"Search items", SS_LEFT);
         search_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | WS_DISABLED | ES_AUTOHSCROLL, searchBox);
+        SendMessageW(search_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Name, item code, or ID"));
+        qualityFilter_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, archiveQuality);
+        SendMessageW(qualityFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Any quality"));
+        for (const auto label : qualityNames) SendMessageW(qualityFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        SendMessageW(qualityFilter_, CB_SETCURSEL, 0, 0);
+        viewChoice_ = makeControl(0, L"BUTTON", L"List view", WS_TABSTOP | BS_PUSHBUTTON, archiveView);
+        grid_ = makeControl(WS_EX_CLIENTEDGE, L"STATIC", L"Archive item grid", 0);
+        if (!SetWindowSubclass(grid_, gridDispatch, 1, reinterpret_cast<DWORD_PTR>(this))) {
+            throw std::runtime_error("Cannot initialize the archive grid.");
+        }
         status_ = makeControl(0, L"STATIC", L"Open or drop an offline save or archive.",
                               SS_LEFT | SS_NOPREFIX);
         items_ = makeControl(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT |
                              LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, itemList);
+        ShowWindow(items_, SW_HIDE);
         previous_ = makeControl(0, L"BUTTON", L"Previous", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, previousPage);
         next_ = makeControl(0, L"BUTTON", L"Next", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, nextPage);
         withdraw_ = makeControl(0, L"BUTTON", L"Withdraw selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, withdrawPane);
@@ -384,7 +416,7 @@ private:
         const auto nextFont = makeFont(16, FW_NORMAL);
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
         for (const auto control : {open_, refresh_, importButton_, characterButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
-                                    searchLabel_, search_, items_, status_, previous_, next_, sourceLabel_, source_,
+                                    searchLabel_, search_, items_, grid_, viewChoice_, qualityFilter_, status_, previous_, next_, sourceLabel_, source_,
                                     tablesLabel_, tables_, profileLabel_, profile_, runImport_, importReport_, withdraw_,
                                     clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
@@ -412,6 +444,7 @@ private:
     void layout()
     {
         if (!items_) return;
+        resetGridHover();
         RECT area{};
         GetClientRect(window_, &area);
         const int right = area.right - scaled(22);
@@ -444,9 +477,17 @@ private:
         MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
         MoveWindow(clearPicks_, scaled(22), tableBottom - scaled(31), scaled(206), scaled(31), TRUE);
-        place(searchLabel_, 248, 116, scaled(129), scaled(25));
-        place(search_, 382, 107, right - scaled(382), scaled(31));
+        place(searchLabel_, 248, 116, scaled(100), scaled(25));
+        place(search_, 350, 107, right - scaled(572), scaled(31));
+        MoveWindow(qualityFilter_, right - scaled(214), scaled(107), scaled(112), scaled(260), TRUE);
+        MoveWindow(viewChoice_, right - scaled(94), scaled(107), scaled(94), scaled(31), TRUE);
         MoveWindow(items_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop, TRUE);
+        MoveWindow(grid_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop, TRUE);
+        const auto capacity = gridColumns() * gridRows();
+        if (gridCapacity_ != capacity) {
+            gridCapacity_ = capacity;
+            if (!listView_ && browsing() && !path_.empty()) showPage(firstVisible_);
+        }
         MoveWindow(status_, tableLeft, tableBottom + scaled(13), std::max(0, right - tableLeft - scaled(170)),
                    scaled(24), TRUE);
         MoveWindow(previous_, right - scaled(168), tableBottom + scaled(10), scaled(84), scaled(30), TRUE);
@@ -615,10 +656,13 @@ private:
     void showBrowser(bool visible)
     {
         for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
-                                    items_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_, historyButton_,
+                                    qualityFilter_, viewChoice_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_, historyButton_,
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
+        gridPopup_.hide();
+        ShowWindow(grid_, visible && !listView_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(items_, visible && listView_ ? SW_SHOW : SW_HIDE);
     }
 
     void showRuleControls(bool visible)
@@ -1187,11 +1231,14 @@ private:
             return static_cast<wchar_t>(std::towlower(ch));
         });
         const auto selection = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
+        const auto quality = SendMessageW(qualityFilter_, CB_GETCURSEL, 0, 0);
         visible_.clear();
         for (std::size_t index = 0; index < rows_.size(); ++index) {
             const auto& row = rows_[index];
             const bool inCategory = selection <= 0 || static_cast<std::size_t>(selection) == row.category;
-            if (inCategory && (row.cells[0].find(query) != std::wstring::npos || row.cells[4] == query)) {
+            if (inCategory && (quality <= 0 || static_cast<unsigned>(quality - 1) == row.quality) &&
+                (row.searchName.find(query) != std::wstring::npos ||
+                 row.cells[0].find(query) != std::wstring::npos || row.cells[4] == query)) {
                 visible_.push_back(index);
             }
         }
@@ -1200,8 +1247,24 @@ private:
 
     void showPage(std::size_t first)
     {
-        firstVisible_ = first;
-        const auto end = first + std::min(pageSize, visible_.size() - first);
+        const auto size = activePageSize();
+        firstVisible_ = visible_.empty() ? 0 : std::min(first, visible_.size() - 1) / size * size;
+        const auto end = firstVisible_ + std::min(size, visible_.size() - firstVisible_);
+        resetGridHover();
+        if (listView_) renderList(firstVisible_, end);
+        else renderGrid(firstVisible_, end);
+        EnableWindow(previous_, firstVisible_ > 0);
+        EnableWindow(next_, end < visible_.size());
+        const auto status = visible_.size() > size
+            ? L"Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end) +
+              L" of " + std::to_wstring(visible_.size()) + L" matching"
+            : std::to_wstring(visible_.size()) + L" of " + std::to_wstring(rows_.size()) + L" items";
+        SetWindowTextW(status_, status.c_str());
+        updatePicks();
+    }
+
+    void renderList(std::size_t first, std::size_t end)
+    {
         renderingPage_ = true;
         SendMessageW(items_, WM_SETREDRAW, FALSE, 0);
         ListView_DeleteAllItems(items_);
@@ -1222,14 +1285,181 @@ private:
         renderingPage_ = false;
         SendMessageW(items_, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(items_, nullptr, TRUE);
-        EnableWindow(previous_, first > 0);
-        EnableWindow(next_, end < visible_.size());
-        const auto status = visible_.size() > pageSize
-            ? L"Items " + std::to_wstring(first + 1) + L"–" + std::to_wstring(end) +
-              L" of " + std::to_wstring(visible_.size()) + L" matching"
-            : std::to_wstring(visible_.size()) + L" of " + std::to_wstring(rows_.size()) + L" items";
-        SetWindowTextW(status_, status.c_str());
-        updatePicks();
+    }
+
+    std::size_t activePageSize() const { return listView_ ? pageSize : gridCapacity_; }
+
+    std::size_t gridColumns() const
+    {
+        RECT area{};
+        GetClientRect(grid_, &area);
+        return std::max<LONG>(1, (area.right - scaled(12)) / scaled(104));
+    }
+
+    std::size_t gridRows() const
+    {
+        RECT area{};
+        GetClientRect(grid_, &area);
+        return std::max<LONG>(1, (area.bottom - scaled(12)) / scaled(95));
+    }
+
+    RECT gridCard(std::size_t index) const
+    {
+        const auto columns = gridColumns();
+        const int x = scaled(8 + 104 * static_cast<int>(index % columns));
+        const int y = scaled(8 + 95 * static_cast<int>(index / columns));
+        return {x, y, x + scaled(96), y + scaled(87)};
+    }
+
+    void renderGrid(std::size_t first, std::size_t end)
+    {
+        gridItems_.clear();
+        artwork_.clearItems();
+        std::vector<std::size_t> ids;
+        for (auto index = first; index < end; ++index) ids.push_back(rows_[visible_[index]].id);
+        std::vector<std::optional<bettermule::SaveBuffer>> records;
+        if (archiveTables_ && !ids.empty()) records = bettermule::readArchiveRecords(path_, ids);
+        for (auto index = first; index < end; ++index) {
+            const auto& row = rows_[visible_[index]];
+            bettermule::desktop::ItemVisual visual;
+            visual.name = row.name;
+            visual.code = row.cells[0];
+            visual.quality = row.quality;
+            visual.summary = row.cells[1] + L"  ·  Item level " + row.cells[2];
+            const auto offset = index - first;
+            if (offset < records.size() && records[offset]) {
+                try {
+                    visual = bettermule::desktop::describeItem(
+                        bettermule::readArchivedItem(*records[offset], &*archiveTables_), *archiveTables_);
+                    artwork_.cacheItem(visual.artworkKey, visual.code, visual.sprite, visual.variant);
+                } catch (const std::runtime_error&) {
+                    visual.properties = L"Full properties could not be decoded.";
+                }
+            }
+            if (!archiveTables_) visual.properties = L"Game data is unavailable for this preview.";
+            visual.summary += L"\r\n" + row.cells[3] + L"  ·  Archive #" + row.cells[4];
+            gridItems_.push_back(std::move(visual));
+        }
+        InvalidateRect(grid_, nullptr, FALSE);
+    }
+
+    void paintGrid()
+    {
+        using bettermule::desktop::qualityColors;
+        const bettermule::desktop::BufferedPaint paint(grid_);
+        const auto dc = paint.dc();
+        const auto clip = paint.clip();
+        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        const auto fill = [&](RECT area, COLORREF color) {
+            SetDCBrushColor(dc, color);
+            FillRect(dc, &area, brush);
+        };
+        fill(clip, RGB(18, 24, 33));
+        const auto oldFont = SelectObject(dc, font_);
+        SetBkMode(dc, TRANSPARENT);
+        for (std::size_t index = 0; index < gridItems_.size(); ++index) {
+            const auto& item = gridItems_[index];
+            const auto card = gridCard(index);
+            RECT intersection{};
+            if (!IntersectRect(&intersection, &clip, &card)) continue;
+            const bool picked = picks_.contains(rows_[visible_[firstVisible_ + index]].id);
+            const auto accent = qualityColors[item.quality];
+            fill(card, picked ? RGB(37, 61, 93) : RGB(29, 38, 51));
+            SetDCBrushColor(dc, picked ? RGB(139, 195, 255) : RGB(49, 63, 81));
+            FrameRect(dc, &card, brush);
+            fill({card.left + scaled(4), card.top + scaled(8), card.left + scaled(7), card.bottom - scaled(8)}, accent);
+            RECT icon{card.left + scaled(12), card.top + scaled(7), card.right - scaled(8), card.bottom - scaled(26)};
+            if (!artwork_.drawItem(dc, item.artworkKey, icon)) {
+                SetTextColor(dc, accent);
+                DrawTextW(dc, item.code.c_str(), -1, &icon, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
+            RECT title{card.left + scaled(10), icon.bottom, card.right - scaled(5), card.bottom - scaled(3)};
+            SetTextColor(dc, accent);
+            DrawTextW(dc, item.name.c_str(), -1, &title, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (picked) {
+                RECT check{card.right - scaled(22), card.top + scaled(4), card.right - scaled(3), card.top + scaled(24)};
+                fill(check, RGB(139, 195, 255));
+                SetTextColor(dc, RGB(18, 24, 33));
+                DrawTextW(dc, L"✓", -1, &check, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        }
+        if (gridItems_.empty()) {
+            RECT viewport{};
+            GetClientRect(grid_, &viewport);
+            SetTextColor(dc, RGB(178, 191, 212));
+            const auto* message = path_.empty() ? L"Open an archive or import a GoMule collection." :
+                                  rows_.empty() ? L"This archive is empty." : L"No items match these filters.";
+            DrawTextW(dc, message, -1, &viewport, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        SelectObject(dc, oldFont);
+    }
+
+    std::optional<std::size_t> gridHit(POINT point) const
+    {
+        if (point.x < scaled(8) || point.y < scaled(8)) return std::nullopt;
+        const auto column = (point.x - scaled(8)) / scaled(104);
+        const auto columns = gridColumns();
+        if (static_cast<std::size_t>(column) >= columns) return std::nullopt;
+        const auto index = ((point.y - scaled(8)) / scaled(95)) * columns + column;
+        if (index >= gridItems_.size()) return std::nullopt;
+        const auto bounds = gridCard(index);
+        return PtInRect(&bounds, point) ? std::optional{index} : std::nullopt;
+    }
+
+    void resetGridHover()
+    {
+        KillTimer(grid_, 1);
+        hoveredCard_.reset();
+        gridPopup_.hide();
+    }
+
+    static LRESULT CALLBACK gridDispatch(HWND grid, UINT message, WPARAM wParam, LPARAM lParam,
+                                         UINT_PTR subclass, DWORD_PTR data)
+    {
+        auto& self = *reinterpret_cast<ArchiveWindow*>(data);
+        try {
+            switch (message) {
+            case WM_PAINT: self.paintGrid(); return 0;
+            case WM_ERASEBKGND: return 1;
+            case WM_NCHITTEST: return HTCLIENT;
+            case WM_MOUSEMOVE: {
+                const auto hit = self.gridHit({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+                if (hit == self.hoveredCard_) return 0;
+                self.resetGridHover();
+                if (hit && GetForegroundWindow() == self.window_) {
+                    TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, grid, 0};
+                    TrackMouseEvent(&tracking);
+                    self.hoveredCard_ = hit;
+                    SetTimer(grid, 1, 90, nullptr);
+                }
+                return 0;
+            }
+            case WM_MOUSELEAVE: self.resetGridHover(); return 0;
+            case WM_TIMER: {
+                KillTimer(grid, 1);
+                POINT pointer{};
+                if (self.hoveredCard_ && GetForegroundWindow() == self.window_ &&
+                    GetCursorPos(&pointer) && WindowFromPoint(pointer) == grid) {
+                    self.gridPopup_.show(self.window_, pointer, self.gridItems_[*self.hoveredCard_]);
+                }
+                return 0;
+            }
+            case WM_LBUTTONDOWN:
+                if (const auto hit = self.gridHit({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)})) {
+                    const auto id = self.rows_[self.visible_[self.firstVisible_ + *hit]].id;
+                    if (!self.picks_.erase(id)) self.picks_.insert(id);
+                    const auto bounds = self.gridCard(*hit);
+                    InvalidateRect(grid, &bounds, FALSE);
+                    self.updatePicks();
+                }
+                return 0;
+            case WM_NCDESTROY: RemoveWindowSubclass(grid, gridDispatch, subclass); break;
+            }
+        } catch (const std::exception& error) {
+            self.showError(error.what());
+            return 0;
+        }
+        return DefSubclassProc(grid, message, wParam, lParam);
     }
 
     void updatePicks()
@@ -1286,7 +1516,11 @@ private:
             case characterPreview: showStorageMenu(); return 0;
             case startImport: beginImport(); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
-            case clearPicks: picks_.clear(); showPage(firstVisible_); return 0;
+            case clearPicks:
+                picks_.clear();
+                if (listView_) showPage(firstVisible_);
+                else { InvalidateRect(grid_, nullptr, FALSE); updatePicks(); }
+                return 0;
             case withdrawTarget: if (HIWORD(wParam) == CBN_SELCHANGE) showSharedWithdrawalControls(); return 0;
             case withdrawFile:
                 if (HIWORD(wParam) == EN_CHANGE) {
@@ -1335,8 +1569,19 @@ private:
             case startBackup: beginBackup(); return 0;
             case categoryList: if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
             case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
-            case previousPage: if (firstVisible_ >= pageSize) showPage(firstVisible_ - pageSize); return 0;
-            case nextPage: if (visible_.size() - firstVisible_ > pageSize) showPage(firstVisible_ + pageSize); return 0;
+            case archiveQuality: if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) filter(); return 0;
+            case archiveView:
+                listView_ = !listView_;
+                SetWindowTextW(viewChoice_, listView_ ? L"Grid view" : L"List view");
+                showBrowser(true);
+                if (!path_.empty()) showPage(firstVisible_);
+                return 0;
+            case previousPage:
+                if (firstVisible_ >= activePageSize()) showPage(firstVisible_ - activePageSize());
+                return 0;
+            case nextPage:
+                if (visible_.size() - firstVisible_ > activePageSize()) showPage(firstVisible_ + activePageSize());
+                return 0;
             }
             break;
         case WM_NOTIFY: {
@@ -1366,6 +1611,9 @@ private:
         case bettermule::desktop::storageClosed:
             std::erase(storageWindows_, reinterpret_cast<HWND>(lParam));
             return 0;
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_INACTIVE) resetGridHover();
+            break;
         case WM_CLOSE:
             if (importJob_.valid() || backupJob_.valid()) return 0;
             break;
@@ -1379,6 +1627,15 @@ private:
 
     HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{},
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, previous_{}, next_{};
+    HWND grid_{}, viewChoice_{}, qualityFilter_{};
+    bool listView_ = false;
+    std::size_t gridCapacity_ = 1;
+    std::optional<std::size_t> hoveredCard_;
+    std::optional<bettermule::GameTables> archiveTables_;
+    std::filesystem::path artworkDirectory_;
+    bettermule::desktop::StorageArtwork artwork_;
+    bettermule::desktop::ItemPopup gridPopup_;
+    std::vector<bettermule::desktop::ItemVisual> gridItems_;
     HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, runImport_{}, importReport_{};
     HWND withdraw_{}, clearPicks_{}, withdrawalBack_{}, withdrawalFileLabel_{}, withdrawalFile_{},

@@ -180,7 +180,7 @@ bool StorageArtwork::Image::draw(HDC target, RECT bounds, bool fit) const
     return drawn != FALSE;
 }
 
-void StorageArtwork::load(const std::filesystem::path& directory, const std::filesystem::path& installation)
+void StorageArtwork::load(const std::filesystem::path& directory, const std::filesystem::path& installation, bool loadPanels)
 {
     constexpr std::array names{L"inventory.png", L"stash.png", L"cube.png", L"shared-stash.png"};
     std::array<Image, names.size()> panels;
@@ -188,7 +188,7 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
     std::map<std::string, std::string> sprites;
     if (!directory.empty()) {
         if (!std::filesystem::is_directory(directory)) throw std::runtime_error("Choose an existing artwork folder");
-        for (std::size_t index = 0; index < names.size(); ++index) {
+        for (std::size_t index = 0; loadPanels && index < names.size(); ++index) {
             panels[index] = read(directory / names[index], 2048);
         }
     } else if (!installation.empty()) {
@@ -198,8 +198,8 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
         } catch (const std::runtime_error&) {
             // Artwork is optional. A save is still useful if its game art cannot be opened.
         }
-        if (archive) {
-            sprites = gameSpriteIndex(*archive);
+        if (archive) sprites = gameSpriteIndex(*archive);
+        if (archive && loadPanels) {
             constexpr std::array paths{
                 "hd\\global\\ui\\panel\\inventory\\background.sprite",
                 "hd\\global\\ui\\panel\\stash\\stashpanel_bg_personal.sprite",

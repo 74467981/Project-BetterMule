@@ -944,6 +944,26 @@ ArchiveContents readArchiveContents(const std::filesystem::path& archive)
     return {listCategories(db, version), listItems(db, version, {})};
 }
 
+std::vector<std::optional<SaveBuffer>> readArchiveRecords(const std::filesystem::path& archive,
+                                                          std::span<const std::size_t> ids)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    const auto version = checkSchema(db, false);
+    Statement query(db, version == 1 ? "SELECT record FROM items WHERE id = ?1" :
+        "SELECT record FROM items WHERE id = ?1 AND NOT EXISTS "
+        "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id)");
+    std::vector<std::optional<SaveBuffer>> result;
+    result.reserve(ids.size());
+    for (const auto id : ids) {
+        query.bind(1, static_cast<std::int64_t>(id));
+        if (query.next()) result.emplace_back(query.bytes(0));
+        else result.emplace_back(std::nullopt);
+        query.reset();
+    }
+    return result;
+}
+
 std::filesystem::path backupArchive(const std::filesystem::path& archive, const std::filesystem::path& outputDirectory)
 {
     namespace fs = std::filesystem;
