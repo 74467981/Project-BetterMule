@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#define NOMINMAX
+#include "move_dialog.hpp"
+#include <cassert>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+
+using namespace bettermule;
+using namespace bettermule::desktop;
+namespace fs = std::filesystem;
+
+int main()
+{
+    const auto root = fs::temp_directory_path() /
+        ("BetterMule-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(root)) return 1;
+    const auto input = root / "source.d2s";
+    std::ofstream(input, std::ios::binary) << "original";
+    DirectMove plan;
+    plan.files.push_back({input, readSave(input), {1, 2, 3}});
+    plan.preview.columns = 10;
+    plan.preview.rows = 4;
+    plan.preview.occupied[0] = 1;
+    plan.preview.incoming.push_back({"rin", 1, 0, 1, 1});
+    const std::wstring report = L"Ring · Column 2, row 1";
+    const std::array keys{std::wstring(L"rin:1")};
+    StorageArtwork artwork;
+    MoveDialog state{artwork, plan, report, root / "export", keys};
+    const auto dialog = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(300), nullptr,
+                                            MoveDialog::procedure, reinterpret_cast<LPARAM>(&state));
+    assert(dialog && !IsWindowVisible(dialog));
+    assert(readText(GetDlgItem(dialog, 302)) == report);
+    assert(readPath(GetDlgItem(dialog, 303)) == state.output);
+    assert(GetDlgItem(dialog, IDOK) && GetDlgItem(dialog, IDCANCEL));
+    DRAWITEMSTRUCT draw{};
+    draw.hwndItem = GetDlgItem(dialog, 301);
+    assert(draw.hwndItem);
+    draw.rcItem = {0, 0, 324, 324};
+    draw.hDC = CreateCompatibleDC(nullptr);
+    const auto image = CreateBitmap(324, 324, 1, 32, nullptr);
+    const auto previous = SelectObject(draw.hDC, image);
+    SendMessageW(dialog, WM_DRAWITEM, 301, reinterpret_cast<LPARAM>(&draw));
+    assert(GetPixel(draw.hDC, 4, 4) == RGB(97, 108, 121));
+    assert(GetPixel(draw.hDC, 36, 4) == RGB(52, 103, 166));
+    assert(GetPixel(draw.hDC, 68, 4) == RGB(43, 53, 65));
+    plan.preview = {};
+    plan.preview.stacks.push_back({"r22", 2, 2});
+    SendMessageW(dialog, WM_DRAWITEM, 301, reinterpret_cast<LPARAM>(&draw));
+    assert(GetPixel(draw.hDC, 4, 4) == RGB(37, 55, 75));
+    SelectObject(draw.hDC, previous);
+    DeleteObject(image);
+    DeleteDC(draw.hDC);
+    DestroyWindow(dialog);
+    assert(!fs::exists(state.output));
+
+    std::ofstream(input, std::ios::binary) << "changed";
+    bool rejected = false;
+    try { plan.publish(state.output); }
+    catch (const std::runtime_error&) { rejected = true; }
+    assert(rejected && !fs::exists(state.output));
+    fs::remove(input);
+    fs::remove(root);
+    std::cout << "Move dialog, grid, stacks and changed input checks passed\n";
+}

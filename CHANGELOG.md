@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Move to...** and `--move-batch` for direct v105 transfers between characters, between a character and shared storage, and across tabs of a single shared stash. Supports partial rune and gem stacks, a graphical placement preview and copy-only export with a final input check. Direct moves leave the archive untouched.
+
 - Added batch withdrawals from the archive to Warlock rune and gem stacks in the desktop app and CLI. Preview shows current, incoming and final quantities. An incompatible item, ambiguous destination stack or total above 99 blocks the entire batch before any archive items are withdrawn.
 
 - Added pinned property conditions and named searches in the desktop archive. All conditions must match. Searches travel with archive backups, and conflicting edits are detected before replacement or deletion.

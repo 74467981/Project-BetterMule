@@ -295,4 +295,69 @@ bool StorageArtwork::drawItem(HDC target, const std::wstring& code, RECT bounds)
     return image != items_.end() && image->second.draw(target, bounds, true);
 }
 
+void StorageArtwork::drawPlacement(const DRAWITEMSTRUCT& brushTarget, const WithdrawalPreview& preview,
+                                   HFONT font, int dpi, std::span<const std::wstring> artworkKeys) const
+{
+    const auto dc = brushTarget.hDC;
+    const auto stock = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    const auto fill = [&](RECT rect, COLORREF color) {
+        SetDCBrushColor(dc, color);
+        FillRect(dc, &rect, stock);
+    };
+    fill(brushTarget.rcItem, RGB(18, 24, 33));
+    const auto scaled = [dpi](int value) { return MulDiv(value, dpi, 96); };
+    if (!preview.stacks.empty()) {
+        const int width = brushTarget.rcItem.right, height = brushTarget.rcItem.bottom;
+        int side = scaled(80);
+        const int count = static_cast<int>(preview.stacks.size());
+        while (side > 1 && (width / side) * (height / side) < count) --side;
+        const int columns = std::max(1, width / side);
+        SetBkMode(dc, TRANSPARENT);
+        const auto old = SelectObject(dc, font);
+        for (int i = 0; i < count; ++i) {
+            const auto& stack = preview.stacks[i];
+            const int x = (i % columns) * side, y = (i / columns) * side;
+            fill({x + 1, y + 1, x + side - 1, y + side - 1}, RGB(37, 55, 75));
+            const auto code = wide(stack.code);
+            RECT icon{x + 3, y + 3, x + side - 3, y + side - scaled(23)};
+            if (side >= scaled(46) && !drawItem(dc, code, icon)) {
+                SetTextColor(dc, RGB(225, 233, 244));
+                DrawTextW(dc, code.c_str(), -1, &icon, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            RECT value{x, side >= scaled(46) ? icon.bottom : y, x + side, y + side};
+            SetTextColor(dc, RGB(149, 225, 219));
+            const auto total = std::to_wstring(stack.before + stack.added);
+            DrawTextW(dc, total.c_str(), -1, &value, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        SelectObject(dc, old);
+        return;
+    }
+    if (!preview.columns || !preview.rows) return;
+    const auto size = std::max<LONG>(1, std::min({
+        (brushTarget.rcItem.right - 4) / static_cast<LONG>(preview.columns),
+        (brushTarget.rcItem.bottom - 4) / static_cast<LONG>(preview.rows), static_cast<LONG>(scaled(32))}));
+    for (unsigned y = 0; y < preview.rows; ++y) {
+        for (unsigned x = 0; x < preview.columns; ++x) {
+            const LONG left = 2 + size * x, top = 2 + size * y;
+            fill({left, top, left + size - 1, top + size - 1},
+                preview.occupied[y] & (1u << x) ? RGB(97, 108, 121) : RGB(43, 53, 65));
+        }
+    }
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(242, 247, 254));
+    const auto previous = SelectObject(dc, font);
+    for (std::size_t index = 0; index < preview.incoming.size(); ++index) {
+        const auto& item = preview.incoming[index];
+        RECT rect{2 + size * static_cast<LONG>(item.x), 2 + size * static_cast<LONG>(item.y),
+            1 + size * static_cast<LONG>(item.x + item.width), 1 + size * static_cast<LONG>(item.y + item.height)};
+        fill(rect, RGB(52, 103, 166));
+        const auto code = wide(item.code);
+        const auto& key = index < artworkKeys.size() ? artworkKeys[index] : code;
+        if (!drawItem(dc, key, rect)) {
+            DrawTextW(dc, code.c_str(), -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+    }
+    SelectObject(dc, previous);
+}
+
 } // namespace bettermule::desktop

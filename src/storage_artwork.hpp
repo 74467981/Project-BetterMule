@@ -12,6 +12,7 @@
 #include <string>
 #include <type_traits>
 #include "desktop_game_data.hpp"
+#include "transfer.hpp"
 
 namespace bettermule::desktop {
 
@@ -25,6 +26,8 @@ public:
     void cacheItem(const ItemVisual& item);
     bool drawBackground(HDC target, StoragePanel panel, RECT bounds) const;
     bool drawItem(HDC target, const std::wstring& code, RECT bounds) const;
+    void drawPlacement(const DRAWITEMSTRUCT& brushTarget, const WithdrawalPreview& preview, HFONT font, int dpi,
+                       std::span<const std::wstring> artworkKeys = {}) const;
 
 private:
     struct BitmapDeleter {

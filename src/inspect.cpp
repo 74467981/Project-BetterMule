@@ -585,6 +585,29 @@ int main(int argc, char* argv[])
 #endif
 {
     const fs::path operation = argc > 1 ? fs::path{argv[1]} : fs::path{};
+    if (argc == 11 && operation == "--move-batch" && fs::path(argv[9]) == "--tables") {
+        try {
+            using bettermule::CharacterDestination;
+            const auto source = fs::path(argv[3]).string(), dest = fs::path(argv[7]).string();
+            auto page = CharacterDestination::inventory;
+            std::size_t tab = 0;
+            if (dest == "cube") page = CharacterDestination::cube;
+            else if (dest == "personal-stash") page = CharacterDestination::personalStash;
+            else if (dest != "inventory") tab = parseNumber(dest);
+            const auto plan = bettermule::planDirectMove(argv[2], source == "character" ? 0 : parseNumber(source),
+                parseIndexes(fs::path(argv[4]).string()), parseNumber(fs::path(argv[5]).string()), argv[6], tab,
+                page, bettermule::GameTables::fromDirectory(argv[10]));
+            for (const auto& p : plan.preview.incoming)
+                std::cout << p.code << " x=" << p.x << " y=" << p.y << '\n';
+            for (const auto& s : plan.preview.stacks)
+                std::cout << s.code << " before=" << s.before << " after=" << s.before + s.added << '\n';
+            if (fs::path(argv[8]) != "--preview") plan.publish(argv[8]);
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << "Move failed: " << error.what() << '\n';
+            return 1;
+        }
+    }
     if (argc == 2 && !operation.native().starts_with(fs::path{"--"}.native())) {
         return inspect(argv[1], false);
     }
@@ -686,6 +709,8 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-categories <archive>\n"
                  "       bettermule-inspect --archive-list <archive> [--category <name>] "
                  "[--property <key> [--min <integer>] [--max <integer>] --tables <directory>]\n"
+                 "       bettermule-inspect --move-batch <source> <character|tab> <indexes> <quantity> "
+                 "<target> <inventory|personal-stash|cube|tab> <--preview|new-directory> --tables <directory>\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
                  "       bettermule-inspect --archive-backup <archive> <new-directory>\n"
                  "       bettermule-inspect --archive-gold-balance <archive> <stash-filename.d2i|character.d2s>\n"

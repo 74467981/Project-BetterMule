@@ -392,13 +392,10 @@ ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::st
 
 } // namespace
 
-ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
-                                     const std::filesystem::path& filename,
-                                     std::vector<std::size_t> indices, const GameTables* tables)
+static SharedStashExtraction extractCharacterBatch(SaveBytes character, std::vector<std::size_t>& indices,
+                                                   const GameTables* tables)
 {
-    const auto name = checkedFilename(filename);
-    const auto profile = offlineCharacterProfile(character);
-    const auto list = readCharacterItems(character, 105, tables);
+    auto list = readCharacterItems(character, 105, tables);
     if (!list.stoppedAt.empty()) {
         throw std::runtime_error("Character item list is incomplete (" + std::string{list.stoppedAt} + ")");
     }
@@ -408,14 +405,12 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
         throw std::runtime_error("Select distinct, existing character item indexes");
     }
 
-    std::string selection;
     SaveBuffer edited;
     edited.reserve(character.size());
     auto keptFrom = character.begin();
     for (const auto index : indices) {
         const auto& item = list.items[index - 1];
         checkItem(item, tables);
-        selection += std::to_string(index) + ',';
         edited.insert(edited.end(), keptFrom, character.begin() + item.offset);
         keptFrom = character.begin() + item.offset + item.size;
     }
@@ -424,7 +419,91 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
                      list.declaredCount - static_cast<unsigned>(indices.size()));
     updateCharacterHeader(edited);
 
-    return depositSnapshot(archive, name, character, character, edited, selection, profile, list, indices);
+    return {character, std::move(list), std::move(edited)};
+}
+
+DirectMove planDirectMove(const std::filesystem::path& source, std::size_t sourceTab,
+                          std::vector<std::size_t> indices, std::size_t quantity,
+                          const std::filesystem::path& target, std::size_t targetTab,
+                          CharacterDestination page, const GameTables& tables)
+{
+    const bool same = std::filesystem::equivalent(source, target);
+    if (same && (!sourceTab || !targetTab || sourceTab == targetTab || source.filename() != target.filename())) {
+        throw std::runtime_error("Choose a different character or another shared tab");
+    }
+    if (!same && sourceTab && targetTab) throw std::runtime_error("Move between tabs of the same shared save");
+    DirectMove move;
+    move.files.push_back({source, readSave(source), {}});
+    if (!same) move.files.push_back({target, readSave(target), {}});
+    auto& from = move.files.front();
+    auto& to = move.files.back();
+    const auto profile = [](const MoveFile& file, std::size_t tab) {
+        const auto name = checkedFilename(file.path.filename(), !tab);
+        if (!tab) return offlineCharacterProfile(file.original);
+        const auto mode = sharedStashProfile(name);
+        const auto tabs = readStashTabs(file.original);
+        if (tab > tabs.size() || (tabs[tab - 1].type == 1 && mode.era != 3)) {
+            throw std::runtime_error("Invalid shared tab for this era");
+        }
+        return mode;
+    };
+    const auto a = profile(from, sourceTab), b = profile(to, targetTab);
+    if (a.era != b.era || a.hardcore != b.hardcore) throw std::runtime_error("Era and mode must match");
+    if (!sourceTab && !targetTab && source.filename() == target.filename()) {
+        throw std::runtime_error("Choose characters with different filenames");
+    }
+    if (!targetTab && page != CharacterDestination::inventory && page != CharacterDestination::personalStash &&
+        page != CharacterDestination::cube) throw std::runtime_error("Invalid character storage");
+
+    std::vector<SaveBuffer> records;
+    if (sourceTab && readStashTabs(from.original)[sourceTab - 1].type == 1) {
+        if (indices.size() != 1) throw std::runtime_error("Select one source stack");
+        auto stack = extractSharedStack(from.original, sourceTab, indices.front(), quantity, &tables);
+        records.assign(quantity, stack.unit);
+        from.edited = std::move(stack.edited);
+    } else {
+        if (quantity != 1) throw std::runtime_error("Quantity applies only to stacks");
+        std::ranges::sort(indices);
+        auto batch = sourceTab ? extractSharedStashItems(from.original, sourceTab, indices, &tables)
+                               : extractCharacterBatch(from.original, indices, &tables);
+        for (auto index : indices) {
+            const auto& item = batch.items.items[index - 1];
+            checkItem(item, &tables);
+            const auto bytes = batch.originalTab.subspan(item.offset, item.size);
+            records.emplace_back(bytes.begin(), bytes.end());
+        }
+        from.edited = std::move(batch.edited);
+    }
+    const auto place = [&](WithdrawalPreview* preview) {
+        if (targetTab) return insertArchivedItemsInSharedStash(same ? from.edited : to.original,
+                                                               records, targetTab, &tables, preview);
+        return insertArchivedItems(to.original, records, page, &tables, preview);
+    };
+    place(&move.preview);
+    to.edited = place(nullptr);
+    return move;
+}
+
+void DirectMove::publish(const std::filesystem::path& output) const
+{
+    std::vector<SaveCopy> copies;
+    for (const auto& file : files) {
+        if (readSave(file.path) != file.original) throw std::runtime_error("Save changed. Reload and preview again.");
+        copies.push_back({file.path.filename(), file.edited});
+    }
+    publishCopies(output, copies);
+}
+
+ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveBytes character,
+                                     const std::filesystem::path& filename,
+                                     std::vector<std::size_t> indices, const GameTables* tables)
+{
+    const auto name = checkedFilename(filename);
+    const auto profile = offlineCharacterProfile(character);
+    const auto batch = extractCharacterBatch(character, indices, tables);
+    std::string selection;
+    for (auto index : indices) selection += std::to_string(index) + ',';
+    return depositSnapshot(archive, name, character, character, batch.edited, selection, profile, batch.items, indices);
 }
 
 ArchiveBatch depositSharedItems(const std::filesystem::path& archive, SaveBytes stash,

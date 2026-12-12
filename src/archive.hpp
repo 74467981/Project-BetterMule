@@ -10,6 +10,23 @@
 
 namespace bettermule {
 
+struct MoveFile {
+    std::filesystem::path path;
+    SaveBuffer original, edited;
+};
+
+struct DirectMove {
+    std::vector<MoveFile> files;
+    WithdrawalPreview preview;
+    void publish(const std::filesystem::path& output) const;
+};
+
+// Tab zero denotes a character. Item and shared tab numbers start at one.
+DirectMove planDirectMove(const std::filesystem::path& source, std::size_t sourceTab,
+                          std::vector<std::size_t> indices, std::size_t quantity,
+                          const std::filesystem::path& target, std::size_t targetTab,
+                          CharacterDestination page, const GameTables& tables);
+
 struct PropertyRange {
     std::string key;
     std::optional<std::int64_t> minimum, maximum;

@@ -1,3 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <windows.h>
 1 24 "desktop.manifest"
+
+300 DIALOGEX 0, 0, 444, 272
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "BetterMule - Move preview"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "", 301, "STATIC", SS_OWNERDRAW, 10, 10, 190, 185
+    EDITTEXT 302, 209, 10, 225, 185, ES_MULTILINE | ES_READONLY | WS_VSCROLL
+    LTEXT "New export folder", -1, 10, 202, 180, 11
+    EDITTEXT 303, 10, 214, 424, 16, ES_AUTOHSCROLL
+    LTEXT "Original files stay unchanged.", -1, 10, 244, 170, 12
+    PUSHBUTTON "Export copies", IDOK, 268, 239, 88, 21
+    DEFPUSHBUTTON "Cancel", IDCANCEL, 362, 239, 72, 21
+END

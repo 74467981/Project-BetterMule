@@ -154,7 +154,34 @@ To use custom or Classic artwork, enter an **Artwork folder** in **Storage previ
 
 Put transparent item PNGs in the `items` folder. For a numbered ring variant, use `items/rin1.png` through `items/rin5.png`. BetterMule falls back to the base code, such as `items/r01.png`, and then the base inventory image name from the game tables, such as `items/invr01.png`. Clear the path and apply again to restore automatic D2R art.
 
-## Experimental transfer
+## Move items between storage windows
+
+1. Open two different offline v105 characters or one character and its matching shared stash. For a transfer between tabs of the same stash, open it once. Keep the original shared stash filename and use the same game tables in both windows.
+2. Select items in the source grid, or select one rune or gem stack and specify **Quantity**. Clear any selection in the receiving window.
+3. Click **Move to...** and choose a character's inventory, personal stash, Horadric Cube or a writable shared tab. Cube placement requires an existing cube. A Warlock stack tab accepts loose runes and gems together.
+4. Review the destination. Blue cells show incoming items, gray cells are occupied, and the report lists each placement. For stacks, the preview shows the existing count, addition and final total.
+5. Enter a new folder under an existing directory and choose **Export copies**. Both windows reload their edited files from the same `saves` folder. A move between tabs produces one file. **Cancel** leaves the selection and originals intact.
+
+Use the exported files together for subsequent moves. Mixing the old source with the new destination can duplicate items. Direct moves bypass SQLite and its history. The entire batch must fit, both saves must match in era and hardcore mode, and both inputs must still match the preview at export time. Transfers between separate shared stash files are unsupported.
+
+The CLI accepts one-based item indexes and tab numbers. Use `character` as the source location for a hero, and `inventory`, `personal-stash` or `cube` as a hero destination. Quantity is 1 for a selection of loose items. This example previews moving two units from stack 12 on tab 10 to tab 2 of the same test stash, then exports the result.
+
+```powershell
+$stash = 'test\ModernSharedStashSoftCoreV2.d2i'
+.\build\bettermule-inspect.exe --move-batch $stash 10 12 2 $stash 2 --preview --tables 'C:\path\to\excel'
+.\build\bettermule-inspect.exe --move-batch $stash 10 12 2 $stash 2 'test\moved' --tables 'C:\path\to\excel'
+```
+
+Each CLI invocation reads the files anew. Moving two runes out and back on the public D2SSharp v105 fixture reproduced the original file byte for byte. In-game verification of direct batches is pending.
+
+After building the desktop resources and CascLib, run the Windows preview test with a hidden dialog and an in-memory bitmap.
+
+```powershell
+g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Isrc -static -DUNICODE -D_UNICODE -DCASCLIB_NO_AUTO_LINK_LIBRARY -isystem build/CascLib/src tests/check_move_preview.cpp src/desktop_game_data.cpp src/item_view.cpp src/storage_artwork.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o build/casc-native/libcasc.a -lz -lwininet -lws2_32 -lsqlite3 -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lwindowscodecs -lole32 -lmsimg32 -o build/check-move-preview.exe
+.\build\check-move-preview.exe
+```
+
+## Experimental single-item transfer
 
 Use offline test copies and keep the shared stash's original filename. Use `--items` to find the one-based tab and source item indexes. BetterMule chooses the first space that fits the entire item. The input pair stays intact and both new saves appear under `<new-directory>/saves`.
 
@@ -267,7 +294,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 
 | Workflow | BetterMule status |
 |---|---|
-| Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits and withdrawals. Read-only equipment, belt, corpse and mercenary views. Direct character-to-stack transfers remain pending. |
+| Character and stash management | Direct v105 batch moves between characters, between a character and shared storage, and between tabs of one stash, including rune and gem stacks. Equipment, belt, corpse and mercenary views are read-only. |
 | Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles and game-format overflow export remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |

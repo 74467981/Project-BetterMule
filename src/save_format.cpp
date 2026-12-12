@@ -47,6 +47,7 @@ void publishCopies(const std::filesystem::path& output, std::span<const SaveCopy
     try {
         fs::create_directory(staging);
         for (const auto& copy : copies) {
+            if (fs::exists(staging / copy.filename)) throw std::runtime_error("Duplicate export filename");
             std::ofstream file(staging / copy.filename, std::ios::binary);
             file.write(reinterpret_cast<const char*>(copy.bytes.data()),
                        static_cast<std::streamsize>(copy.bytes.size()));

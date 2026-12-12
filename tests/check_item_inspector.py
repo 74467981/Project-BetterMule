@@ -1109,6 +1109,54 @@ def check_stacked_archive_deposit(executable, root):
     assert target.read_bytes() == before[1] and stash.read_bytes() == original
 
 
+def check_direct_moves(executable, root):
+    hero, recipient = root / "Mover.d2s", root / "Recipient.d2s"
+    stash = root / "ModernSharedStashSoftCoreV2.d2i"
+    slots = [compact_rune(105, page=1, x=x, y=0, stack=None) for x in range(2)]
+    hero.write_bytes(character(105, slots))
+    recipient.write_bytes(character(105, []))
+    empty = stash_tab(0, 105, item_list())
+    stacks = stash_tab(1, 105, item_list(compact_rune(105, stack=97)))
+    stash.write_bytes(empty + stacks)
+    original = [path.read_bytes() for path in (hero, recipient, stash)]
+
+    def move(source, tab, items, count, target, dest, output):
+        return subprocess.run([executable, "--move-batch", source, tab, items, count, target, dest, output,
+                               "--tables", root / "tables"], capture_output=True, text=True, timeout=10)
+
+    preview = move(hero, "character", "2,1", "1", stash, "2", "--preview")
+    assert preview.returncode == 0 and "before=97 after=99" in preview.stdout, preview
+    pair = root / "direct-pair"
+    moved = move(hero, "character", "2,1", "1", stash, "2", pair)
+    assert moved.returncode == 0, moved.stderr
+    assert (pair / "saves" / hero.name).read_bytes() == character(105, [])
+    assert (pair / "saves" / stash.name).read_bytes() == empty + stash_tab(1, 105, item_list(compact_rune(105, stack=99)))
+    assert move(hero, "character", "1", "1", stash, "2", pair).returncode == 1
+
+    between = root / "direct-tabs"
+    moved = move(stash, "2", "1", "2", stash, "1", between)
+    assert moved.returncode == 0, moved.stderr
+    loose = [compact_rune(105, x=x, y=0, stack=None) for x in range(2)]
+    copy = between / "saves" / stash.name
+    assert copy.read_bytes() == stash_tab(0, 105, item_list(*loose)) + stash_tab(1, 105, item_list(compact_rune(105, stack=95)))
+    restored = root / "direct-restored"
+    assert move(copy, "1", "1,2", "1", copy, "2", restored).returncode == 0
+    assert (restored / "saves" / stash.name).read_bytes() == original[2]
+    for source, tab in [(hero, "character"), (stash, "2")]:
+        output = root / ("direct-" + tab)
+        moved = move(source, tab, "1", "1", recipient, "inventory", output)
+        assert moved.returncode == 0, moved.stderr
+        assert (output / "saves" / recipient.name).read_bytes() == character(105, slots[:1])
+    assert original == [path.read_bytes() for path in (hero, recipient, stash)]
+    blocked = root / "direct-blocked"
+    for target, dest in [(hero, "inventory"), (recipient, "cube"), (stash, "3")]:
+        assert move(hero, "character", "1", "1", target, dest, blocked).returncode == 1
+    assert move(stash, "2", "1", "98", recipient, "inventory", blocked).returncode == 1
+    recipient.write_bytes(character(105, [], hardcore=True))
+    assert move(hero, "character", "1", "1", recipient, "inventory", blocked).returncode == 1
+    assert not blocked.exists()
+
+
 def check_cube_archive(executable, root):
     tables = root / "tables"
     archive = root / "cube.sqlite3"
@@ -1423,6 +1471,7 @@ def main():
         check_archive(executable, root)
         check_shared_archive_deposit(executable, root)
         check_stacked_archive_deposit(executable, root)
+        check_direct_moves(executable, root)
         check_cube_archive(executable, root)
         check_gold_bank(executable, root)
         check_character_gold_bank(executable, root)

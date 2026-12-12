@@ -7,6 +7,7 @@
 #include "save_format.hpp"
 #include "storage_artwork.hpp"
 #include "item_view.hpp"
+#include "move_dialog.hpp"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -34,6 +35,7 @@ constexpr int weaponSetChoice = 214;
 constexpr int corpseChoice = 216;
 constexpr int browseSave = 217;
 constexpr int clearMarks = 218;
+constexpr int moveItems = 219;
 constexpr UINT_PTR hoverTimer = 1;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
@@ -155,6 +157,7 @@ std::vector<Tile> makeTiles(const ItemList& records, const GameTables& tables, b
 }
 
 class CharacterView {
+    inline static std::vector<CharacterView*> openViews_;
 public:
     CharacterView(HWND archiveWindow, fs::path tables, fs::path archive)
         : archiveWindow_(archiveWindow), initialTables_(std::move(tables)), initialArchive_(std::move(archive)) {}
@@ -171,6 +174,7 @@ public:
         if (message == WM_NCDESTROY) {
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);
             if (self->owned_) {
+                std::erase(openViews_, self);
                 SendMessageW(self->archiveWindow_, storageClosed, 0, reinterpret_cast<LPARAM>(window));
                 delete self;
             }
@@ -204,6 +208,7 @@ public:
                                             CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(940, dpi, 96), MulDiv(740, dpi, 96),
                                             nullptr, nullptr, instance, view.get());
         if (!window) throw std::runtime_error("Cannot open the character view");
+        openViews_.push_back(view.get());
         view.release()->owned_ = true;
         ShowWindow(window, SW_SHOWNORMAL);
         return window;
@@ -285,6 +290,7 @@ private:
         outputLabel_ = control(L"STATIC", L"New export folder", SS_LEFT);
         output_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 209, WS_EX_CLIENTEDGE);
         deposit_ = control(L"BUTTON", L"Deposit selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, depositItems);
+        move_ = control(L"BUTTON", L"Move to...", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, moveItems);
         clearMarks_ = control(L"BUTTON", L"Clear selection", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearMarks);
         quantityLabel_ = control(L"STATIC", L"Quantity", SS_LEFT);
         quantity_ = control(L"EDIT", L"1", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, stackQuantity, WS_EX_CLIENTEDGE);
@@ -299,7 +305,7 @@ private:
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
-                                 quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
+                                 move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
                                  detailsLabel_, corpseLabel_, corpse_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
@@ -350,6 +356,8 @@ private:
         ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         ShowWindow(stackCategory_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         const bool depositing = canDeposit();
+        ShowWindow(move_, depositing ? SW_SHOW : SW_HIDE);
+        place(move_, right - scale(175), scale(135), scale(175), scale(31));
         const bool stackDeposit = depositing && view_ == View::stacks;
         ShowWindow(quantityLabel_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(quantity_, stackDeposit ? SW_SHOW : SW_HIDE);
@@ -955,10 +963,138 @@ private:
                         L"Deposit " + std::to_wstring(marked) + (marked == 1 ? L" item" : L" items");
         SetWindowTextW(deposit_, button.c_str());
         EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
+        EnableWindow(move_, !pending_ && (marked > 0 || stack.has_value()));
         EnableWindow(clearMarks_, !pending_ && marked > 0);
         EnableWindow(quantity_, !pending_ && stack.has_value());
         for (const auto widget : {file_, browse_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_, characterPage_}) {
             EnableWindow(widget, !pending_);
+        }
+    }
+
+    bool matchesMove(const MoveFile& file) const
+    {
+        if (pending_ || (!shared_ && !snapshot_)) return false;
+        return readPath(file_) == file.path && loadedPath_ == file.path &&
+               readPath(tables_) == (shared_ ? shared_->tableDirectory : snapshot_->tableDirectory) &&
+               file.original == (shared_ ? shared_->bytes : snapshot_->bytes);
+    }
+
+    void moveSelected()
+    {
+        using Page = CharacterDestination;
+        struct Target {
+            CharacterView* view;
+            fs::path file;
+            std::size_t tab;
+            Page page;
+            std::wstring label;
+        };
+        std::vector<Target> targets;
+        const auto sourceTab = shared_ ? selectedSharedTab() + 1 : 0;
+        for (auto* view : openViews_) {
+            if (view->pending_ || view->archiveWindow_ != archiveWindow_) continue;
+            const auto& file = view->loadedPath_;
+            const auto prefix = file.filename().wstring() + L"   ·   ";
+            if (view->snapshot_ && view != this) {
+                targets.push_back({view, file, 0, Page::inventory, prefix + L"Inventory"});
+                targets.push_back({view, file, 0, Page::personalStash, prefix + L"Personal stash"});
+                targets.push_back({view, file, 0, Page::cube, prefix + L"Horadric Cube"});
+            } else if (view->shared_ && (!shared_ || view == this)) {
+                for (std::size_t i = 0; i < view->shared_->tabs.size(); ++i) {
+                    const auto& tab = view->shared_->tabs[i];
+                    if (tab.version != 105 || tab.format != 2 || tab.type > 1 || tab.withdrawOnly ||
+                        i + 1 == sourceTab) continue;
+                    targets.push_back({view, file, i + 1, Page::inventory, prefix + L"Tab " +
+                        std::to_wstring(i + 1) + (tab.type ? L" · Rune and gem stacks" : L"")});
+                }
+            }
+        }
+        if (targets.empty()) throw std::runtime_error("Open another v105 character or shared stash in a storage window.");
+        const auto menu = CreatePopupMenu();
+        if (!menu) throw std::runtime_error("Could not open the destination menu");
+        for (std::size_t i = 0; i < targets.size(); ++i)
+            AppendMenuW(menu, MF_STRING, i + 1, targets[i].label.c_str());
+        RECT rect{};
+        GetWindowRect(move_, &rect);
+        const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, rect.right, rect.bottom,
+                                           0, window_, nullptr);
+        DestroyMenu(menu);
+        if (!choice) return;
+        const auto& target = targets.at(choice - 1);
+        auto* other = target.view;
+        if (std::ranges::find(openViews_, other) == openViews_.end()) return;
+        if (other != this && (other->selectedStack() ||
+            std::ranges::any_of(other->tiles_, [](const Tile& tile) { return tile.marked; }))) {
+            throw std::runtime_error("Clear the selection in the destination window before moving items.");
+        }
+        if (readPath(tables_) != readPath(other->tables_))
+            throw std::runtime_error("Use the same game tables in both windows.");
+        std::vector<std::size_t> indices;
+        std::vector<const Tile*> selected;
+        const auto stack = selectedStack();
+        if (stack) indices.push_back(*stack + 1);
+        else for (const auto& tile : tiles_) {
+            if (!tile.marked) continue;
+            indices.push_back(tile.sourceIndex);
+            selected.push_back(&tile);
+        }
+        const auto& data = shared_ ? shared_->tables : snapshot_->tables;
+        const auto plan = planDirectMove(loadedPath_, sourceTab, indices, stack ? readStackQuantity() : 1,
+                                         target.file, target.tab, target.page, data);
+        if (!matchesMove(plan.files.front()) || !other->matchesMove(plan.files.back()))
+            throw std::runtime_error("Reload both windows. A save or its tables have changed.");
+        auto report = loadedPath_.wstring() + L"\r\n→ " + target.label + L"\r\n" + target.file.wstring() + L"\r\n";
+        report += plan.preview.stacks.empty() ? L"\r\nGray: occupied. Blue: incoming.\r\n" :
+                                               L"\r\nCurrent + incoming → final count\r\n";
+        const auto cache = [&](const std::string& code) {
+            ItemVisual icon;
+            icon.artworkKey = icon.code = wide(code);
+            icon.sprite = wide(data.inventoryImage(code));
+            artwork_.cacheItem(icon);
+        };
+        std::vector<std::wstring> keys;
+        for (const auto& p : plan.preview.incoming) {
+            std::wstring name;
+            if (stack) {
+                cache(p.code);
+                keys.push_back(wide(p.code));
+                name = wide(data.itemName(p.code));
+            } else {
+                // Grid items retain source order, including distinct visuals for the same base code.
+                const auto& item = *selected.at(keys.size());
+                name = item.name;
+                keys.push_back(item.artworkKey);
+            }
+            report += L"\r\n" + name + L"   ·   Column " +
+                std::to_wstring(p.x + 1) + L", row " + std::to_wstring(p.y + 1);
+        }
+        for (const auto& s : plan.preview.stacks) {
+            cache(s.code);
+            report += L"\r\n" + wide(data.itemName(s.code)) + L"   ·   " +
+                std::to_wstring(s.before) + L" + " + std::to_wstring(s.added) + L" → " +
+                std::to_wstring(s.before + s.added);
+        }
+        MoveDialog state{artwork_, plan, report, readPath(output_), keys};
+        EnableWindow(archiveWindow_, FALSE);
+        if (other != this) EnableWindow(other->window_, FALSE);
+        const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(300), window_,
+                                            MoveDialog::procedure, reinterpret_cast<LPARAM>(&state));
+        if (other != this) EnableWindow(other->window_, TRUE);
+        EnableWindow(archiveWindow_, TRUE);
+        if (result == -1) throw std::runtime_error("Could not open the move preview");
+        if (result != IDOK) return;
+        const auto& output = state.output;
+        const auto reopen = [&](CharacterView* view, const MoveFile& file, std::size_t tab) {
+            SetWindowTextW(view->file_, (output / "saves" / file.path.filename()).c_str());
+            SetWindowTextW(view->output_, L"");
+            view->load(tab ? tab - 1 : 0);
+            SetWindowTextW(view->details_, L"Move complete. Viewing the exported copy.");
+        };
+        try {
+            if (other != this) reopen(this, plan.files.front(), sourceTab);
+            reopen(other, plan.files.back(), target.tab);
+        } catch (const std::exception&) {
+            throw std::runtime_error("Export completed. Open the edited copies from the new saves folder.");
         }
     }
 
@@ -1059,6 +1195,7 @@ private:
                 return 0;
             }
             if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
+            if (LOWORD(wParam) == moveItems) { moveSelected(); return 0; }
             if (LOWORD(wParam) == clearMarks) { clearSelection(); return 0; }
             if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             if (LOWORD(wParam) == stackCategoryChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::stacks) {
@@ -1144,6 +1281,7 @@ private:
          output_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
          corpseLabel_{}, corpse_{};
+    HWND move_{};
     HFONT font_{};
     ItemPopup tooltip_;
     HWND hoverControl_{};
