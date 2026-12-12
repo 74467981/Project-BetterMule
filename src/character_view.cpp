@@ -8,6 +8,7 @@
 #include "storage_artwork.hpp"
 #include "item_view.hpp"
 #include "move_dialog.hpp"
+#include "storage_interaction.hpp"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -36,6 +37,7 @@ constexpr int corpseChoice = 216;
 constexpr int browseSave = 217;
 constexpr int clearMarks = 218;
 constexpr int moveItems = 219;
+constexpr int previousStacks = 220, nextStacks = 221, fullStack = 222;
 constexpr UINT_PTR hoverTimer = 1;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
@@ -272,16 +274,10 @@ private:
             SendMessageW(stackCategory_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         }
         SendMessageW(stackCategory_, CB_SETCURSEL, 0, 0);
-        stacks_ = control(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
-                          LVS_NOSORTHEADER, 205, WS_EX_CLIENTEDGE);
-        ListView_SetExtendedListViewStyle(stacks_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-        const std::array columns{L"Item", L"Code", L"Count"};
-        for (std::size_t index = 0; index < columns.size(); ++index) {
-            LVCOLUMNW column{};
-            column.mask = LVCF_TEXT;
-            column.pszText = const_cast<wchar_t*>(columns[index]);
-            ListView_InsertColumn(stacks_, static_cast<int>(index), &column);
-        }
+        stackBack_ = control(L"BUTTON", L"‹", WS_TABSTOP | BS_PUSHBUTTON, previousStacks);
+        stackNext_ = control(L"BUTTON", L"›", WS_TABSTOP | BS_PUSHBUTTON, nextStacks);
+        stackPageLabel_ = control(L"STATIC", L"", SS_CENTER | SS_CENTERIMAGE);
+        stackAll_ = control(L"BUTTON", L"All", WS_TABSTOP | BS_PUSHBUTTON, fullStack);
         detailsLabel_ = control(L"STATIC", L"Item details", SS_LEFT);
         details_ = control(L"EDIT", L"Open an offline v99 or v105 character (.d2s) or shared stash (.d2i).",
                            WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL);
@@ -304,7 +300,8 @@ private:
         const auto font = CreateFontW(-scale(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
-                                 stackCategory_, stacks_, details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
+                                 stackCategory_, stackBack_, stackNext_, stackPageLabel_, stackAll_,
+                                 details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
                                  move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
                                  detailsLabel_, corpseLabel_, corpse_}) {
@@ -353,14 +350,15 @@ private:
         ShowWindow(corpse_, view_ == View::corpses && !corpses_.empty() ? SW_SHOW : SW_HIDE);
         place(characterPageLabel_, left, scale(142), scale(144), scale(26));
         place(characterPage_, fieldLeft, scale(135), scale(210), scale(170));
-        ShowWindow(stacks_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
-        ShowWindow(stackCategory_, view_ == View::stacks ? SW_SHOW : SW_HIDE);
+        for (auto control : {stackCategory_, stackBack_, stackNext_, stackPageLabel_})
+            ShowWindow(control, view_ == View::stacks ? SW_SHOW : SW_HIDE);
         const bool depositing = canDeposit();
         ShowWindow(move_, depositing ? SW_SHOW : SW_HIDE);
         place(move_, right - scale(175), scale(135), scale(175), scale(31));
         const bool stackDeposit = depositing && view_ == View::stacks;
         ShowWindow(quantityLabel_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(quantity_, stackDeposit ? SW_SHOW : SW_HIDE);
+        ShowWindow(stackAll_, stackDeposit ? SW_SHOW : SW_HIDE);
         for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
             ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
         }
@@ -370,7 +368,12 @@ private:
             place(tabChoice_, fieldLeft, scale(135), std::min(right - fieldLeft, scale(294)), scale(260));
             const int split = origins_[1].x;
             const int height = static_cast<int>(area.bottom) - top - scale(22);
-            place(stackCategory_, left, top - scale(36), std::min(split - left, scale(255)), scale(130));
+            stackGrid_.bounds = {left, top, split - scale(12), top + height};
+            const int nav = stackGrid_.bounds.right - scale(132);
+            place(stackCategory_, left, top - scale(36), nav - left - scale(6), scale(150));
+            place(stackBack_, nav, top - scale(36), scale(34), scale(29));
+            place(stackPageLabel_, nav + scale(34), top - scale(36), scale(64), scale(29));
+            place(stackNext_, nav + scale(98), top - scale(36), scale(34), scale(29));
             place(details_, view_ == View::note ? left : split, top,
                   view_ == View::note ? right - left : right - split,
                   height - scale(stackDeposit ? 210 : depositing ? 166 : 0));
@@ -378,6 +381,7 @@ private:
                 const int fieldsTop = top + height - scale(158);
                 place(quantityLabel_, split, fieldsTop - scale(40), scale(88), scale(24));
                 place(quantity_, split + scale(90), fieldsTop - scale(44), scale(70), scale(30));
+                place(stackAll_, split + scale(166), fieldsTop - scale(44), scale(64), scale(30));
                 place(archiveLabel_, split, fieldsTop, right - split, scale(23));
                 place(archive_, split, fieldsTop + scale(23), right - split, scale(30));
                 place(outputLabel_, split, fieldsTop + scale(59), right - split, scale(23));
@@ -385,10 +389,6 @@ private:
                 place(deposit_, split, fieldsTop + scale(124), scale(180), scale(32));
                 place(clearMarks_, split + scale(188), fieldsTop + scale(124), scale(120), scale(32));
             }
-            place(stacks_, left, top, split - left - scale(12), height);
-            ListView_SetColumnWidth(stacks_, 0, std::max(scale(100), split - left - scale(177)));
-            ListView_SetColumnWidth(stacks_, 1, scale(68));
-            ListView_SetColumnWidth(stacks_, 2, scale(64));
         } else if (gearView) {
             const int split = origins_[1].x;
             const int listWidth = split - left - scale(16);
@@ -425,6 +425,7 @@ private:
 
     RECT tileBounds(const Tile& tile) const
     {
+        if (view_ == View::stacks) return stackGrid_.cell(tile.x);
         const auto origin = origins_[tile.grid];
         const auto left = origin.x + static_cast<int>(tile.x) * cell_;
         const auto top = origin.y + static_cast<int>(tile.y) * cell_;
@@ -458,6 +459,40 @@ private:
         SetTextColor(dc, RGB(26, 34, 50));
         DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+
+    void paintStacks(HDC dc)
+    {
+        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, RGB(15, 19, 26));
+        FillRect(dc, &stackGrid_.bounds, brush);
+        for (unsigned slot = 0; slot < StackGrid::capacity; ++slot) {
+            auto bounds = stackGrid_.cell(slot);
+            InflateRect(&bounds, -1, -1);
+            const auto* tile = slot < tiles_.size() ? &tiles_[slot] : nullptr;
+            SetDCBrushColor(dc, !tile ? RGB(26, 31, 40) : tile->marked ? RGB(48, 80, 107) : RGB(37, 45, 56));
+            FillRect(dc, &bounds, brush);
+            if (!tile) continue;
+            auto icon = bounds;
+            InflateRect(&icon, -scale(5), -scale(5));
+            icon.bottom -= scale(19);
+            if (!artwork_.drawItem(dc, tile->artworkKey, icon)) {
+                SetTextColor(dc, RGB(227, 233, 245));
+                DrawTextW(dc, tile->code.c_str(), -1, &icon, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
+            const auto count = stackRecords_[tile->sourceIndex - 1].stackSize.value_or(1);
+            RECT label{bounds.left, icon.bottom, bounds.right, bounds.bottom};
+            SetTextColor(dc, !tile->depositable ? RGB(175, 183, 199) :
+                count >= advancedStackLimit ? RGB(255, 207, 102) : RGB(155, 232, 214));
+            const auto text = std::to_wstring(count);
+            DrawTextW(dc, text.c_str(), -1, &label, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (tile->marked) {
+                SetDCBrushColor(dc, RGB(255, 209, 113));
+                FrameRect(dc, &bounds, brush);
+                InflateRect(&bounds, -1, -1);
+                FrameRect(dc, &bounds, brush);
+            }
+        }
     }
 
     void paintEquipment(HDC dc)
@@ -507,8 +542,18 @@ private:
             }
         }
         if (view_ == View::equipment) paintEquipment(dc);
+        if (view_ == View::stacks) paintStacks(dc);
         if (gridCount != 0) {
             for (const auto& tile : tiles_) paintTile(dc, tile);
+        }
+        if (dropGrid_) {
+            auto bounds = gridBounds(*dropGrid_);
+            const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+            SetDCBrushColor(dc, RGB(68, 232, 183));
+            for (int i = 0; i < scale(3); ++i) {
+                FrameRect(dc, &bounds, brush);
+                InflateRect(&bounds, -1, -1);
+            }
         }
         SelectObject(dc, oldFont);
 
@@ -778,6 +823,8 @@ private:
 
     void showSharedTab()
     {
+        cancelPress();
+        hideTooltip();
         const auto index = selectedSharedTab();
         if (!shared_ || index >= shared_->tabs.size()) return;
         const auto& tab = shared_->tabs[index];
@@ -808,56 +855,63 @@ private:
         layout();
     }
 
-    void showStacks()
+    void showStacks(std::size_t page = 0)
     {
-        ListView_DeleteAllItems(stacks_);
+        hideTooltip();
+        tiles_.clear();
         std::size_t total = 0;
-        std::size_t entries = 0;
+        std::vector<std::size_t> filtered;
         const auto selection = SendMessageW(stackCategory_, CB_GETCURSEL, 0, 0);
         const auto* runes = shared_->tables.codesForType("rune");
         const auto* gems = shared_->tables.codesForType("gem");
-        for (std::size_t sourceIndex = 0; sourceIndex < stackRecords_.size(); ++sourceIndex) {
-            const auto& record = stackRecords_[sourceIndex];
+        for (std::size_t index = 0; index < stackRecords_.size(); ++index) {
+            const auto& record = stackRecords_[index];
             const bool rune = runes && std::ranges::find(*runes, record.code) != runes->end();
             const bool gem = gems && std::ranges::find(*gems, record.code) != gems->end();
             if ((selection == 1 && !rune) || (selection == 2 && !gem) || (selection == 3 && (rune || gem))) continue;
-            auto name = wide(shared_->tables.itemName(record.code));
-            auto code = wide(record.code);
-            const auto value = record.stackSize.value_or(1);
-            auto count = std::to_wstring(value);
-            total += value;
-            ++entries;
-            LVITEMW row{};
-            row.mask = LVIF_TEXT | LVIF_PARAM;
-            row.iItem = ListView_GetItemCount(stacks_);
-            row.pszText = name.data();
-            row.lParam = static_cast<LPARAM>(sourceIndex);
-            const int index = ListView_InsertItem(stacks_, &row);
-            if (index >= 0) {
-                ListView_SetItemText(stacks_, index, 1, code.data());
-                ListView_SetItemText(stacks_, index, 2, count.data());
-            }
+            total += record.stackSize.value_or(1);
+            filtered.push_back(index);
         }
-        const auto summary = std::to_wstring(entries) + (entries == 1 ? L" stored entry\r\n" : L" stored entries\r\n") +
-            std::to_wstring(total) + (total == 1 ? L" item in total" : L" items in total") +
-            (canDeposit() && entries > 0 ? L"\r\nSelect a rune or gem stack to deposit." : L"");
-        SetWindowTextW(details_, summary.c_str());
+        stackPages_ = StackGrid::pages(filtered.size());
+        stackPage_ = std::min(page, stackPages_ - 1);
+        const auto start = stackPage_ * StackGrid::capacity;
+        for (auto i = start; i < std::min(filtered.size(), start + StackGrid::capacity); ++i) {
+            const auto index = filtered[i];
+            const auto& record = stackRecords_[index];
+            auto visual = describeItem(record, shared_->tables);
+            const bool movable = canDeposit() && canExtractSharedStack(record, &shared_->tables);
+            visual.summary = visual.code + L"   ·   " + std::to_wstring(record.stackSize.value_or(1)) +
+                (movable ? L" in stack" : L"   ·   Read only");
+            tiles_.push_back({std::move(visual), 0, static_cast<unsigned>(i - start), 0, 1, 1, index + 1, movable});
+        }
+        cacheTileArtwork();
+        const auto label = std::to_wstring(stackPage_ + 1) + L" / " + std::to_wstring(stackPages_);
+        SetWindowTextW(stackPageLabel_, label.c_str());
+        stackSummary_ = std::to_wstring(filtered.size()) + L" stacks   ·   " + std::to_wstring(total) + L" items";
+        if (!filtered.empty()) {
+            stackSummary_ += L"\r\nHover for details.";
+            if (canDeposit()) stackSummary_ += L" Select a rune or gem to move it.";
+        }
+        SetWindowTextW(details_, stackSummary_.c_str());
         SetWindowTextW(quantity_, L"1");
         updateDepositControls();
+        InvalidateRect(window_, &stackGrid_.bounds, FALSE);
     }
 
     std::optional<std::size_t> selectedStack() const
     {
         if (view_ != View::stacks || !canDeposit()) return std::nullopt;
-        LVITEMW row{};
-        row.mask = LVIF_PARAM;
-        row.iItem = ListView_GetNextItem(stacks_, -1, LVNI_SELECTED);
-        if (row.iItem < 0 || !ListView_GetItem(stacks_, &row)) return std::nullopt;
-        const auto index = static_cast<std::size_t>(row.lParam);
-        if (index >= stackRecords_.size() || !canExtractSharedStack(stackRecords_[index], &shared_->tables)) {
-            return std::nullopt;
+        for (const auto& tile : tiles_) {
+            if (tile.marked && tile.depositable) return tile.sourceIndex - 1;
         }
-        return index;
+        return std::nullopt;
+    }
+
+    void turnStackPage(bool forward)
+    {
+        if (pending_ || view_ != View::stacks || press_) return;
+        if (forward && stackPage_ + 1 < stackPages_) showStacks(stackPage_ + 1);
+        if (!forward && stackPage_) showStacks(stackPage_ - 1);
     }
 
     unsigned readStackQuantity() const
@@ -872,7 +926,8 @@ private:
 
     Tile* tileAt(POINT point)
     {
-        if (view_ != View::equipment && view_ != View::character && view_ != View::sharedGrid) return nullptr;
+        if (view_ != View::equipment && view_ != View::character && view_ != View::sharedGrid &&
+            view_ != View::stacks) return nullptr;
         auto& candidates = view_ == View::equipment ? belt_ : tiles_;
         const auto found = std::ranges::find_if(candidates, [&](const Tile& tile) {
             const auto bounds = tileBounds(tile);
@@ -936,7 +991,13 @@ private:
     {
         auto* tile = tileAt(point);
         if (!tile || !canDeposit() || pending_ || !tile->depositable) return;
-        tile->marked = !tile->marked;
+        if (view_ == View::stacks) {
+            const bool enable = !tile->marked;
+            clearSelection();
+            SetWindowTextW(quantity_, L"1");
+            SetWindowTextW(details_, enable ? tile->detailText().c_str() : stackSummary_.c_str());
+            tile->marked = enable;
+        } else tile->marked = !tile->marked;
         const auto dirty = tileBounds(*tile);
         InvalidateRect(window_, &dirty, FALSE);
         updateDepositControls();
@@ -966,7 +1027,10 @@ private:
         EnableWindow(move_, !pending_ && (marked > 0 || stack.has_value()));
         EnableWindow(clearMarks_, !pending_ && marked > 0);
         EnableWindow(quantity_, !pending_ && stack.has_value());
-        for (const auto widget : {file_, browse_, tables_, load_, archive_, tabChoice_, stackCategory_, stacks_, characterPage_}) {
+        EnableWindow(stackAll_, !pending_ && stack.has_value());
+        EnableWindow(stackBack_, !pending_ && stackPage_ > 0);
+        EnableWindow(stackNext_, !pending_ && stackPage_ + 1 < stackPages_);
+        for (const auto widget : {file_, browse_, tables_, load_, archive_, tabChoice_, stackCategory_, characterPage_}) {
             EnableWindow(widget, !pending_);
         }
     }
@@ -979,7 +1043,79 @@ private:
                file.original == (shared_ ? shared_->bytes : snapshot_->bytes);
     }
 
-    void moveSelected()
+    RECT gridBounds(unsigned grid) const
+    {
+        if (view_ == View::stacks) return stackGrid_.bounds;
+        const auto origin = origins_[grid];
+        const auto rows = view_ == View::sharedGrid ? 10 : heights[grid];
+        return {origin.x, origin.y, origin.x + widths[grid] * cell_, origin.y + rows * cell_};
+    }
+
+    struct Drop {
+        CharacterView* view;
+        unsigned grid;
+    };
+
+    std::optional<Drop> dropAt(POINT point) const
+    {
+        ClientToScreen(window_, &point);
+        const auto hit = WindowFromPoint(point);
+        for (auto* view : openViews_) {
+            if (view->window_ != hit || view == this || view->archiveWindow_ != archiveWindow_ ||
+                view->pending_ || !view->canDeposit() || (shared_ && view->shared_) ||
+                !IsWindowEnabled(hit)) continue;
+            ScreenToClient(hit, &point);
+            for (unsigned grid = 0; grid < (view->shared_ ? 1u : 3u); ++grid) {
+                const auto bounds = view->gridBounds(grid);
+                if (PtInRect(&bounds, point)) return Drop{view, grid};
+            }
+            break;
+        }
+        return std::nullopt;
+    }
+
+    void highlightDrop(std::optional<Drop> drop)
+    {
+        for (auto* view : openViews_) {
+            std::optional<unsigned> grid;
+            if (drop && drop->view == view) grid = drop->grid;
+            if (view->dropGrid_ == grid) continue;
+            view->dropGrid_ = grid;
+            InvalidateRect(view->window_, nullptr, FALSE);
+        }
+    }
+
+    void cancelPress()
+    {
+        if (!press_) return;
+        press_.reset();
+        highlightDrop(std::nullopt);
+        if (GetCapture() == window_) ReleaseCapture();
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    }
+
+    bool dragging(POINT point)
+    {
+        return press_ && press_->moved(point, GetSystemMetricsForDpi(SM_CXDRAG, GetDpiForWindow(window_)),
+                                     GetSystemMetricsForDpi(SM_CYDRAG, GetDpiForWindow(window_)));
+    }
+
+    void releasePress(POINT point)
+    {
+        if (!press_) return;
+        const auto wasDrag = dragging(point);
+        const auto press = *press_;
+        cancelPress();
+        const auto* tile = tileAt(press.start);
+        if (!tile || tile->sourceIndex != press.sourceIndex || !tile->depositable || !canDeposit() || pending_) return;
+        if (!wasDrag) {
+            if (tileAt(point) == tile) select(point);
+        } else if (const auto drop = dropAt(point)) {
+            moveSelected(drop, tile->marked ? nullptr : tile);
+        }
+    }
+
+    void moveSelected(std::optional<Drop> drop = {}, const Tile* single = nullptr)
     {
         using Page = CharacterDestination;
         struct Target {
@@ -1010,17 +1146,28 @@ private:
             }
         }
         if (targets.empty()) throw std::runtime_error("Open another v105 character or shared stash in a storage window.");
-        const auto menu = CreatePopupMenu();
-        if (!menu) throw std::runtime_error("Could not open the destination menu");
-        for (std::size_t i = 0; i < targets.size(); ++i)
-            AppendMenuW(menu, MF_STRING, i + 1, targets[i].label.c_str());
-        RECT rect{};
-        GetWindowRect(move_, &rect);
-        const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, rect.right, rect.bottom,
-                                           0, window_, nullptr);
-        DestroyMenu(menu);
-        if (!choice) return;
-        const auto& target = targets.at(choice - 1);
+        if (drop) {
+            constexpr std::array pages{Page::inventory, Page::personalStash, Page::cube};
+            std::erase_if(targets, [&](const Target& candidate) {
+                return candidate.view != drop->view || (candidate.tab
+                    ? candidate.tab != candidate.view->selectedSharedTab() + 1
+                    : candidate.page != pages[drop->grid]);
+            });
+            if (targets.size() != 1) return;
+        } else {
+            const auto menu = CreatePopupMenu();
+            if (!menu) throw std::runtime_error("Could not open the destination menu");
+            for (std::size_t i = 0; i < targets.size(); ++i)
+                AppendMenuW(menu, MF_STRING, i + 1, targets[i].label.c_str());
+            RECT rect{};
+            GetWindowRect(move_, &rect);
+            const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, rect.right, rect.bottom,
+                                               0, window_, nullptr);
+            DestroyMenu(menu);
+            if (!choice) return;
+            std::swap(targets.front(), targets.at(choice - 1));
+        }
+        const auto& target = targets.front();
         auto* other = target.view;
         if (std::ranges::find(openViews_, other) == openViews_.end()) return;
         if (other != this && (other->selectedStack() ||
@@ -1031,15 +1178,16 @@ private:
             throw std::runtime_error("Use the same game tables in both windows.");
         std::vector<std::size_t> indices;
         std::vector<const Tile*> selected;
-        const auto stack = selectedStack();
+        const auto stack = single && view_ == View::stacks
+            ? std::optional<std::size_t>{single->sourceIndex - 1} : selectedStack();
         if (stack) indices.push_back(*stack + 1);
         else for (const auto& tile : tiles_) {
-            if (!tile.marked) continue;
+            if (single ? &tile != single : !tile.marked) continue;
             indices.push_back(tile.sourceIndex);
             selected.push_back(&tile);
         }
         const auto& data = shared_ ? shared_->tables : snapshot_->tables;
-        const auto plan = planDirectMove(loadedPath_, sourceTab, indices, stack ? readStackQuantity() : 1,
+        const auto plan = planDirectMove(loadedPath_, sourceTab, indices, stack && !single ? readStackQuantity() : 1,
                                          target.file, target.tab, target.page, data);
         if (!matchesMove(plan.files.front()) || !other->matchesMove(plan.files.back()))
             throw std::runtime_error("Reload both windows. A save or its tables have changed.");
@@ -1196,6 +1344,15 @@ private:
             }
             if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
             if (LOWORD(wParam) == moveItems) { moveSelected(); return 0; }
+            if (LOWORD(wParam) == previousStacks || LOWORD(wParam) == nextStacks) {
+                turnStackPage(LOWORD(wParam) == nextStacks);
+                return 0;
+            }
+            if (LOWORD(wParam) == fullStack) {
+                if (const auto stack = selectedStack())
+                    SetWindowTextW(quantity_, std::to_wstring(*stackRecords_[*stack].stackSize).c_str());
+                return 0;
+            }
             if (LOWORD(wParam) == clearMarks) { clearSelection(); return 0; }
             if (LOWORD(wParam) == stashTabChoice && HIWORD(wParam) == CBN_SELCHANGE) { showSharedTab(); return 0; }
             if (LOWORD(wParam) == stackCategoryChoice && HIWORD(wParam) == CBN_SELCHANGE && view_ == View::stacks) {
@@ -1241,34 +1398,55 @@ private:
                     }
                 }
             }
-            if (change->hdr.hwndFrom == stacks_ && change->hdr.code == LVN_ITEMCHANGED &&
-                ((change->uNewState ^ change->uOldState) & LVIS_SELECTED) != 0 && !pending_) {
-                if (const auto stack = selectedStack()) {
-                    SetWindowTextW(quantity_, L"1");
-                    const auto& item = stackRecords_[*stack];
-                    const auto details = wide(shared_->tables.itemName(item.code)) + L" (" + wide(item.code) +
-                                         L")\r\nAvailable to deposit  " + std::to_wstring(*item.stackSize);
-                    SetWindowTextW(details_, details.c_str());
-                }
-                updateDepositControls();
+            return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            hideTooltip();
+            const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const auto* tile = tileAt(point);
+            if (tile && tile->depositable && canDeposit() && !pending_) {
+                SetFocus(window_);
+                SetCapture(window_);
+                if (GetCapture() == window_) press_ = ItemPress{point, tile->sourceIndex};
             }
             return 0;
         }
-        case WM_LBUTTONDOWN:
-            select({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
-            return 0;
+        case WM_LBUTTONUP: releasePress({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}); return 0;
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE: cancelPress(); break;
+        case WM_KEYDOWN:
+            if (wParam == VK_ESCAPE) cancelPress();
+            if (wParam == VK_NEXT || wParam == VK_PRIOR) turnStackPage(wParam == VK_NEXT);
+            break;
+        case WM_MOUSEWHEEL: {
+            POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(window_, &point);
+            if (view_ == View::stacks && PtInRect(&stackGrid_.bounds, point)) {
+                turnStackPage(GET_WHEEL_DELTA_WPARAM(wParam) < 0);
+                return 0;
+            }
+            break;
+        }
         case WM_RBUTTONUP:
             if (const auto* tile = tileAt({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}); tile && !pending_) {
                 SetWindowTextW(details_, tile->detailText().c_str());
             }
             return 0;
-        case WM_MOUSEMOVE: hover(window_, {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}); return 0;
+        case WM_MOUSEMOVE: {
+            const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (dragging(point)) {
+                const auto drop = dropAt(point);
+                highlightDrop(drop);
+                SetCursor(LoadCursorW(nullptr, drop ? IDC_HAND : IDC_NO));
+            } else if (!press_) hover(window_, point);
+            return 0;
+        }
         case WM_MOUSELEAVE: hideTooltip(); return 0;
         case WM_TIMER:
             if (wParam == hoverTimer) showTooltip();
             return 0;
         case WM_ACTIVATE:
-            if (LOWORD(wParam) == WA_INACTIVE) hideTooltip();
+            if (LOWORD(wParam) == WA_INACTIVE) { cancelPress(); hideTooltip(); }
             break;
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: paint(); return 0;
@@ -1277,7 +1455,7 @@ private:
     }
 
     HWND window_{}, fileLabel_{}, file_{}, browse_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
-         tabLabel_{}, tabChoice_{}, stackCategory_{}, stacks_{}, archiveLabel_{}, archive_{}, outputLabel_{},
+         tabLabel_{}, tabChoice_{}, stackCategory_{}, archiveLabel_{}, archive_{}, outputLabel_{},
          output_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
          corpseLabel_{}, corpse_{};
@@ -1304,6 +1482,12 @@ private:
     std::optional<CharacterSnapshot> snapshot_;
     std::optional<PendingDeposit> pending_;
     std::vector<ItemRecord> stackRecords_;
+    HWND stackBack_{}, stackNext_{}, stackPageLabel_{}, stackAll_{};
+    StackGrid stackGrid_;
+    std::size_t stackPage_ = 0, stackPages_ = 1;
+    std::wstring stackSummary_;
+    std::optional<ItemPress> press_;
+    std::optional<unsigned> dropGrid_;
     View view_ = View::character;
     StorageArtwork artwork_;
     fs::path artworkDirectory_, artworkInstallation_;

@@ -144,7 +144,7 @@ Hover over a stored item to see its base name, quality, level, defense, durabili
 
 On a v105 character or a writable normal v105 shared stash tab, left-click eligible items to toggle their selection for sorting. **Clear selection** clears the marked items in the current window. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
-On a writable v105 stacked items tab, select a rune or gem stack, enter a **Quantity**, and click **Deposit from stack**. Each unit becomes an individual archive item. The edited copy keeps any remaining units and removes the entry if you deposit the entire stack.
+The stacked items tab displays a grid with item art and counts. Hover over a cell for the item name and details. Filter by runes, gems, or materials and consumables. Use the arrow buttons or scroll over the grid to change pages. To deposit from a writable v105 tab, select a rune or gem, enter a **Quantity** or click **All**, then click **Deposit from stack**. Each unit becomes an individual archive item. The exported copy keeps any remaining units and removes the entry if the entire stack was deposited.
 
 ### Local game artwork
 
@@ -158,8 +158,8 @@ Put transparent item PNGs in the `items` folder. For a numbered ring variant, us
 
 1. Open two different offline v105 characters or one character and its matching shared stash. For a transfer between tabs of the same stash, open it once. Keep the original shared stash filename and use the same game tables in both windows.
 2. Select items in the source grid, or select one rune or gem stack and specify **Quantity**. Clear any selection in the receiving window.
-3. Click **Move to...** and choose a character's inventory, personal stash, Horadric Cube or a writable shared tab. Cube placement requires an existing cube. A Warlock stack tab accepts loose runes and gems together.
-4. Review the destination. Blue cells show incoming items, gray cells are occupied, and the report lists each placement. For stacks, the preview shows the existing count, addition and final total.
+3. Drag an item onto a visible storage grid in another window, or click **Move to...** to choose a destination. Drag a marked item to move the entire selection. Drag an unmarked item to move just that item, or one unit from an unmarked stack. Press **Esc** during a drag to cancel. Use **Move to...** when moving between tabs of the same stash. Cube placement requires an existing cube. A Warlock stack tab accepts loose runes and gems together.
+4. Review the destination. For a drag, the drop point picks the container and BetterMule chooses available cells. Blue cells show incoming items, gray cells are occupied, and the report lists each placement. For stacks, the preview shows the existing count, addition and final total.
 5. Enter a new folder under an existing directory and choose **Export copies**. Both windows reload their edited files from the same `saves` folder. A move between tabs produces one file. **Cancel** leaves the selection and originals intact.
 
 Use the exported files together for subsequent moves. Mixing the old source with the new destination can duplicate items. Direct moves bypass SQLite and its history. The entire batch must fit, both saves must match in era and hardcore mode, and both inputs must still match the preview at export time. Transfers between separate shared stash files are unsupported.

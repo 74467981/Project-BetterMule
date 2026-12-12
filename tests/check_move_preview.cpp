@@ -2,6 +2,7 @@
 
 #define NOMINMAX
 #include "move_dialog.hpp"
+#include "storage_interaction.hpp"
 #include <cassert>
 #include <chrono>
 #include <fstream>
@@ -13,6 +14,15 @@ namespace fs = std::filesystem;
 
 int main()
 {
+    const StackGrid grid{{10, 20, 343, 259}};
+    const auto first = grid.cell(0), last = grid.cell(StackGrid::capacity - 1);
+    assert(first.left == 10 && first.top == 20 && last.right == 343 && last.bottom == 259);
+    assert(first.right == grid.cell(1).left && first.bottom == grid.cell(StackGrid::columns).top);
+    assert(StackGrid::pages(0) == 1 && StackGrid::pages(30) == 1 && StackGrid::pages(31) == 2);
+    ItemPress press{{25, 30}, 42};
+    assert(!press.moved({25, 30}, 0, 0) && !press.moved({28, 33}, 4, 4));
+    assert(press.moved({21, 30}, 4, 4) && press.moved({25, 30}, 4, 4));
+
     const auto root = fs::temp_directory_path() /
         ("BetterMule-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(root)) return 1;
