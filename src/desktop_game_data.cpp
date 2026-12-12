@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <fstream>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -26,6 +27,58 @@ bool isInstallation(const fs::path& path)
 {
     return isFile(path / L"D2R.exe") &&
         (isFile(path / L".build.info") || isFile(path / L"Data" / L".build.config"));
+}
+
+fs::path executableFolder()
+{
+    std::wstring module(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    if (!length || length >= module.size()) return {};
+    module.resize(length);
+    return fs::path{module}.parent_path();
+}
+
+fs::path locationFile(unsigned version)
+{
+    const auto folder = executableFolder();
+    if (folder.empty() || (version != 99 && version != 105)) return {};
+    return folder / (L"D2R-v" + std::to_wstring(version) + L".location");
+}
+
+fs::path readGameLocation(unsigned version)
+{
+    const auto file = locationFile(version);
+    if (file.empty()) return {};
+    std::ifstream input(file, std::ios::binary | std::ios::ate);
+    const auto size = input.tellg();
+    if (size <= 0 || size > 131072) return {};
+    std::u8string bytes(static_cast<std::size_t>(size), u8'\0');
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), size) || bytes.find(u8'\0') != bytes.npos) return {};
+    try {
+        fs::path path{bytes};
+        return path.is_absolute() && isInstallation(path) ? path : fs::path{};
+    } catch (const fs::filesystem_error&) {
+        return {};
+    }
+}
+
+void saveGameLocation(unsigned version, const fs::path& location)
+{
+    const auto file = locationFile(version);
+    if (file.empty() || readGameLocation(version) == location) return;
+    const auto bytes = location.u8string();
+    // The preference is optional in read-only folders. Stage it beside the target for an atomic replacement.
+    std::array<wchar_t, MAX_PATH> buffer{};
+    if (!GetTempFileNameW(file.parent_path().c_str(), L"bml", 0, buffer.data())) return;
+    const fs::path temp{buffer.data()};
+    {
+        std::ofstream output(temp, std::ios::binary | std::ios::trunc);
+        output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        output.close();
+        if (output && MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
+    }
+    DeleteFileW(temp.c_str());
 }
 
 fs::path registeredPath(HKEY hive, const wchar_t* key, const wchar_t* name, DWORD view = 0)
@@ -48,12 +101,7 @@ std::vector<fs::path> installations()
         }
     };
     add(fs::current_path());
-    std::wstring module(32768, L'\0');
-    const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
-    if (length && length < module.size()) {
-        module.resize(length);
-        add(fs::path{module}.parent_path());
-    }
+    add(executableFolder());
 
     constexpr auto blizzard = L"SOFTWARE\\Blizzard Entertainment\\Diablo II Resurrected";
     add(registeredPath(HKEY_CURRENT_USER, blizzard, L"InstallPath"));
@@ -185,7 +233,9 @@ GameTables loadGameTables(const fs::path& directory, unsigned version, fs::path*
         if (isFile(location / L"itemstatcost.txt")) return GameTables::fromDirectory(location);
         if (isInstallation(location)) {
             location = fs::absolute(location).lexically_normal();
-            return remember(location, fromInstallation(location, version));
+            auto tables = fromInstallation(location, version);
+            saveGameLocation(version, location);
+            return remember(location, std::move(tables));
         }
         const auto exported = location / L"data" / L"global" / L"excel";
         if (isFile(exported / L"itemstatcost.txt")) return GameTables::fromDirectory(exported);
@@ -200,7 +250,16 @@ GameTables loadGameTables(const fs::path& directory, unsigned version, fs::path*
         }
     }
     std::string lastError;
+    const auto preferred = readGameLocation(version);
+    if (!preferred.empty()) {
+        try {
+            return remember(preferred, fromInstallation(preferred, version));
+        } catch (const std::runtime_error& error) {
+            lastError = error.what();
+        }
+    }
     for (const auto& installation : installations()) {
+        if (installation == preferred) continue;
         try {
             return remember(installation, fromInstallation(installation, version));
         } catch (const std::runtime_error& error) {

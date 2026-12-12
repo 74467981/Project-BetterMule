@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Remember manually selected stock D2R installations across launches in portable settings beside the executable. Preferences are version-specific and automatic discovery resumes if a saved installation is unavailable or incompatible.
+
 - Added a folder picker beside **D2R location** in storage, import, withdrawal, and sorting rules. A pasted `D2R.exe` path and an exported root containing `data/global/excel` also work. A successfully opened game installation is available to other windows for the matching save version during the session.
 
 - Added a Windows x64 portable packaging script. It builds the desktop app and inspector with static libraries, checks their DLL imports, and creates a ZIP with documentation, notices and the exact source revision.
