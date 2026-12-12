@@ -98,6 +98,7 @@ def drop_sorting_schema(database):
 def write_test_tables(path):
     path.mkdir()
     test_stats = {
+        7: ("MaxHP", 8, 0, 0),
         31: ("defense", 8, 0, 10),
         39: ("resistance", 6, 0, 10),
         54: ("cold_min", 8, 0, 0),
@@ -111,7 +112,8 @@ def write_test_tables(path):
     stats = ["Stat\tSave Bits\tSave Param Bits\tSave Add\tValShift"]
     for index in range(195):
         name, width, params, bias = test_stats.get(index, (f"stat{index}", 0, 0, 0))
-        stats.append(f"{name}\t{width}\t{params}\t{bias}\t0")
+        shift = 8 if index == 7 else 0
+        stats.append(f"{name}\t{width}\t{params}\t{bias}\t{shift}")
     (path / "itemstatcost.txt").write_text("\n".join(stats), encoding="utf-8-sig")
     (path / "itemtypes.txt").write_text(
         "Code\tEquiv1\tEquiv2\narmo\t\t\nhelm\tarmo\t\nhead\t\t\nrune\t\t\ngem\t\t\nques\t\t\nring\t\t\n",
@@ -130,18 +132,18 @@ def write_test_tables(path):
     )
 
 
-def extended_armor(*, page=5, x=0, y=0, mode=0, slot=0, version=105):
+def extended_armor(*, page=5, x=0, y=0, mode=0, slot=0, version=105, sockets=1, filled=1):
     fields = ((1 << 11, 32), (3, 3), (mode, 3), (slot, 4), (x, 4), (y, 4), (page, 3))
     bits = "".join(little_bits(value, width) for value, width in fields)
     bits += "01000" "11110" "11001" "10"  # cap
     fields = (
-        (1, 3), (0, 32), (24, 7), (5, 4),  # a socketed set item
+        (filled, 3), (0, 32), (24, 7), (5, 4),  # a socketed set item
         (1, 1), (2, 3), (0, 1), (7, 12), (0, 1),  # graphics, set ID, realm flag
         (35, 8), (24, 6), (22, 6),
     )
     fields += ((1, 1), (7, 9)) if version >= 105 else ()
     fields += (
-        (1, 3), (4, 5),
+        (sockets, 3), (4, 5),
         (54, 9), (3, 8), (7, 8), (20, 8),  # paired cold damage and duration
         (107, 9), (32, 7), (2, 4), (511, 9),
         (39, 9), (7, 6), (511, 9),  # set bonus
@@ -819,6 +821,8 @@ def check_archive_sorting(executable, root):
         db.execute("PRAGMA user_version=4")
         original_rows = db.execute("SELECT id, record FROM items ORDER BY id").fetchall()
     assert categories() == ['category="Unsorted" items=2']
+    legacy = run("--archive-list", database, "--category", "Unsorted", "--property", "defense", "--tables", tables)
+    assert legacy.returncode == 0 and 'property=defense value=25' in legacy.stdout, legacy
     assert "archive items=0" in run("--archive-list", database, "--category", "Runes").stdout
 
     first_rules = ("# First match wins\r\n\r\n"
@@ -889,9 +893,78 @@ def check_archive_sorting(executable, root):
     withdrawn = run("--archive-withdraw", database, empty_save, "inventory", "2", "--tables", tables)
     assert withdrawn.returncode == 0, withdrawn.stderr
     assert 'category="Spare" items=2' in categories()
+    remaining = run("--archive-list", database, "--category", "Spare", "--property", "item_level", "--tables", tables)
+    assert remaining.returncode == 0 and "archive items=2" in remaining.stdout and "id=2 " not in remaining.stdout
     assert install("# Remove custom rules\n").returncode == 0
     assert categories() == ['category="Unsorted" items=3']
     assert hero.read_bytes() == hero_save and stash.read_bytes() == stash_contents
+
+
+def check_archive_properties(executable, root):
+    database = root / "properties.sqlite3"
+    tables = root / "tables"
+    stash = root / "properties.d2x"
+    rune = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+
+    def runeword(base, bonus):
+        fields = (((1 << 11) | (1 << 26), 32), (3, 3), (0, 3), (0, 4), (0, 4), (0, 4), (5, 3))
+        bits = "".join(little_bits(value, width) for value, width in fields)
+        bits += "01000" "11110" "11001" "10"  # cap
+        fields = (
+            (2, 3), (0, 32), (30, 7), (2, 4), (0, 1), (0, 1), (1, 16), (0, 1),
+            (40, 8), (0, 6), (0, 1), (2, 3),  # defense, indestructible, no quantity, two sockets
+            (39, 9), (base + 10, 6), (511, 9),
+            (39, 9), (bonus + 10, 6), (7, 9), (18, 8), (511, 9), (0, 1),
+        )
+        return bits_to_bytes(bits + "".join(little_bits(value, width) for value, width in fields)) + rune * 2
+
+    def run(*args):
+        return subprocess.run([executable, *args], capture_output=True, encoding="utf-8", timeout=10)
+
+    stash.write_bytes(gomule_stash(extended_armor(sockets=2) + rune, runeword(-5, 7), runeword(10, 3),
+                                   runeword(4, 10), extended_ring(0, 0), extended_armor(sockets=2, filled=0)))
+    imported = run("--archive-import-gomule", database, stash, "warlock-sc", "--tables", tables)
+    assert imported.returncode == 0, imported.stderr
+    rules = root / "properties.txt"
+    rules.write_text("Sets | quality=set\nRings | type=ring\n", encoding="utf-8")
+    applied = run("--archive-set-rules", database, rules, "--tables", tables)
+    assert applied.returncode == 0, applied.stderr
+    original = database.read_bytes()
+
+    def check(key, expected, *args):
+        result = run("--archive-list", database, "--property", key, *args, "--tables", tables)
+        assert result.returncode == 0, result.stderr
+        header, *rows = result.stdout.splitlines()
+        assert header == f"archive items={len(expected)}" and len(rows) == len(expected), result.stdout
+        for line, (item_id, value) in zip(rows, expected):
+            assert line.startswith(f"id={item_id} ") and line.endswith(f" property={key.lower()} value={value}"), line
+
+    # Match each roll independently, including runewords but excluding conditional set effects.
+    check("resistance", [(3, 10), (4, 10), (2, 7)])
+    check("resistance", [(2, 7), (4, 4), (3, 3)], "--min", "+3", "--max", "7")
+    check("resistance", [(2, -5)], "--max", "-1")
+    check("resistance", [], "--min", "11")
+    check("MAXHP", [(2, 18), (3, 18), (4, 18)], "--min", "18", "--max", "18")
+    check("defense", [(1, 25), (6, 25)], "--category", "Sets")
+    check("quantity", [(1, 7), (6, 7)])
+    check("sockets", [(1, 2), (2, 2), (3, 2), (4, 2), (6, 2)])
+    check("occupied_sockets", [(1, 1), (6, 0)], "--max", "1")
+    check("empty_sockets", [(6, 2), (1, 1)], "--min", "1")
+    check("empty_sockets", [(2, 0), (3, 0), (4, 0)], "--max", "0")
+    check("item_level", [(5, 30)], "--category", "Rings")
+    check("item_level", [], "--max", "1")  # Socketed runes are not standalone matches.
+
+    query = ("--property", "defense", "--tables", tables)
+    for args in (("--property", "defense"), ("--min", "2"), (*query, "--min", "9", "--max", "1"),
+                 (*query, "--min", "3x"), (*query, "--max", str(2**63)), (*query, "--property", "maxhp")):
+        rejected = run("--archive-list", database, *args)
+        assert rejected.returncode == 1, rejected
+    assert database.read_bytes() == original
+
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE items SET record = X'00' WHERE id = 4")
+    corrupt = run("--archive-list", database, *query)
+    assert corrupt.returncode == 1 and "Archive item 4" in corrupt.stderr and not corrupt.stdout, corrupt
 
 
 def check_shared_archive_deposit(executable, root):
@@ -1315,6 +1388,7 @@ def main():
         check_shared_archive_withdrawal(executable, root)
         check_gomule_import(executable, root)
         check_archive_sorting(executable, root)
+        check_archive_properties(executable, root)
 
     print("Item inspection, transfer, and archive checks passed")
 

@@ -14,7 +14,7 @@ The internal SQLite archive accepts batches from character saves and writable no
 
 Archive sorting uses virtual categories. One rule can collect runes, gems, or an entire family of equipment across the whole archive. Rule updates apply to the existing collection and future imports and deposits.
 
-The Windows desktop preview opens an existing BetterMule archive for browsing or imports a GoMule collection into an existing or new archive. It shows category counts and supports live search by base item code or exact archive item ID.
+The Windows desktop preview opens an existing BetterMule archive or imports a GoMule collection into an existing or new archive. Browse the grid by category and quality, search by name, code or ID, and compare items by a numeric property.
 
 | Input | Verification | Item transfer |
 | --- | --- | --- |
@@ -73,6 +73,16 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static -DUNICODE -D
 Paste an archive path into **Archive file** and choose **Open file**. The archive opens as a grid with game sprites and quality colors. Choose a sorting category or quality, then search by base name, unique or set item name, set name, item code, or exact archive ID. Hover over a card for its properties. Click a card to add or remove it from the withdrawal selection. Each item occupies its own card, and selections follow you between pages and filters. **List view** switches to the table and keeps the filters and selection. Use **Previous** and **Next** to browse. Press **Ctrl+F** to focus search or **F5** to refresh after a command-line change.
 
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
+
+### Compare items by property
+
+To find rings with at least 25% fire resistance, type `rin` in **Search items**, open **Any property**, choose **Fire resistance (%)**, and enter `25` in **Min**. You can also use a category such as **Rings** if you have one. Leave either bound blank for an open range. Both bounds include the number you enter.
+
+The grid shows the highest matching values first. When all matches are nonnegative and at least one is positive, the bar under each card compares its value with the highest value in the filtered results. **List view** shows the same order in the **Value** column. **Reset filters** clears the search, category, quality and property filters. Items marked for withdrawal stay selected, even when hidden by a filter.
+
+The property picker uses the local game tables and lists properties found in the archive. Choose one numeric property at a time, including item level, defense, quantity, or total, occupied and empty sockets. Each main or runeword stat is checked individually. For repeated stats, the highest value inside the range wins. The filter excludes conditional set bonuses and the stats of socketed items. It does not calculate equipped character totals. If a record cannot be decoded, the desktop keeps its basic details and reports the number of affected items.
+
+### Import, sort and withdraw
 
 Choose **Import GoMule**. Enter the destination archive and a `.d2x` file or folder. Choose the collection's Expansion or Warlock and Softcore or Hardcore profile, then click **Import items**. The report shows the outcome for each file. **Back to archive** shows the updated collection.
 
@@ -185,6 +195,15 @@ The export commands use the batch numbers printed by their respective deposit an
 
 Existing archive databases upgrade during their next successful write. Advanced stacking tab withdrawals and direct updates to the game save directory are pending.
 
+### Search archive properties from the command line
+
+Use a stat name from `itemstatcost.txt`, such as `item_fastercastrate`, `fireresist` or `maxhp`, or one of `item_level`, `defense`, `quantity`, `sockets`, `occupied_sockets` and `empty_sockets`. Optional `--min` and `--max` accept signed whole numbers in the same units as the desktop popup. For example, use `10` for 10% faster cast rate. Results are ordered by value descending and archive ID ascending for ties. Property searches open the archive read-only. The CLI reports a decoding failure with the affected item ID.
+
+```powershell
+.\build\bettermule-inspect.exe --archive-list 'test\BetterMule.sqlite3' --category 'Rings' --property fireresist --min 25 --tables 'C:\path\to\excel'
+.\build\bettermule-inspect.exe --archive-list 'test\BetterMule.sqlite3' --property empty_sockets --min 4 --max 4 --tables 'C:\path\to\excel'
+```
+
 ### Import a GoMule collection
 
 Pass one `.d2x` file or a directory of stashes. A directory import reads its immediate files and leaves subfolders such as backups alone. Use a fixed copy of the collection so GoMule and BetterMule can track the items independently. Supply the matching D2R tables and choose `warlock-sc`, `warlock-hc`, `expansion-sc`, or `expansion-hc` for the whole run. BetterMule checks the era in each file and honors GoMule's `sc_` and `hc_` filename prefixes.
@@ -234,7 +253,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 | Workflow | BetterMule status |
 |---|---|
 | Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Read-only equipment, belt, corpse and mercenary views. Direct moves and stack withdrawals remain. |
-| Collection and projects | Rule-sorted internal archive and v105 GoMule import. Project profiles, saved filters, search by item properties, and game-format overflow export remain. |
+| Collection and projects | Rule-sorted internal archive, v105 GoMule import and numeric property search. Project profiles, saved filters, multi-property queries and game-format overflow export remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |
 

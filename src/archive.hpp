@@ -38,6 +38,7 @@ struct ArchiveEntry {
     unsigned quality;
     unsigned level;
     std::string category;
+    SaveBuffer record; // Present when loading item details alongside the metadata.
 };
 
 struct ArchiveRule {
@@ -133,10 +134,9 @@ std::vector<ArchiveCategory> previewArchiveRules(const std::filesystem::path& ar
 void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
                      const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected = std::nullopt);
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);
-std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {});
+std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {},
+                                      bool includeRecords = false);
 ArchiveContents readArchiveContents(const std::filesystem::path& archive);
-std::vector<std::optional<SaveBuffer>> readArchiveRecords(const std::filesystem::path& archive,
-                                                          std::span<const std::size_t> ids);
 std::filesystem::path backupArchive(const std::filesystem::path& archive, const std::filesystem::path& outputDirectory);
 ArchiveExport readArchiveExport(const std::filesystem::path& archive, std::int64_t batch);
 ArchiveExport readWithdrawalExport(const std::filesystem::path& archive, std::int64_t batch);

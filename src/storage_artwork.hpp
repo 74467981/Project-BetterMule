@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <type_traits>
 #include "desktop_game_data.hpp"
@@ -20,7 +21,7 @@ struct ItemVisual;
 class StorageArtwork {
 public:
     void load(const std::filesystem::path& directory, const std::filesystem::path& installation, bool loadPanels = true);
-    void clearItems() { items_.clear(); }
+    void cachePage(std::span<const ItemVisual> items);
     void cacheItem(const ItemVisual& item);
     bool drawBackground(HDC target, StoragePanel panel, RECT bounds) const;
     bool drawItem(HDC target, const std::wstring& code, RECT bounds) const;

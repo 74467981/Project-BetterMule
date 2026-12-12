@@ -14,12 +14,36 @@ constexpr COLORREF secondaryText = RGB(178, 191, 212);
 constexpr COLORREF propertyText = RGB(207, 220, 247);
 constexpr UINT textStyle = DT_NOPREFIX | DT_WORDBREAK;
 
-std::wstring statLabel(std::string_view name, unsigned id)
+void appendLine(std::wstring& text, const std::wstring& line)
 {
+    if (!text.empty()) text += L"\r\n";
+    text += line;
+}
+
+} // namespace
+
+std::wstring propertyLabel(std::string_view name)
+{
+    if (name == "item_level") return L"Item level";
+    if (name == "sockets") return L"Total sockets";
+    if (name == "item_magicbonus") return L"Magic find (%)";
+    if (name == "item_goldbonus") return L"Extra gold (%)";
     if (name == "item_fastercastrate") return L"Faster cast rate (%)";
     if (name == "item_fasterattackrate") return L"Increased attack speed (%)";
     if (name == "item_fastergethitrate") return L"Faster hit recovery (%)";
-    if (name == "magicdamagereduction") return L"Magic damage reduced";
+    if (name == "item_fastermovevelocity") return L"Faster run/walk (%)";
+    if (name == "item_fasterblockrate") return L"Faster block rate (%)";
+    if (name == "item_crushingblow") return L"Crushing blow (%)";
+    if (name == "item_deadlystrike") return L"Deadly strike (%)";
+    if (name == "item_openwounds") return L"Open wounds (%)";
+    if (name == "item_armor_percent") return L"Enhanced defense (%)";
+    if (name == "armorclass") return L"Defense bonus";
+    if (name == "tohit") return L"Attack rating";
+    if (name == "lifedrainmindam") return L"Life stolen per hit (%)";
+    if (name == "manadrainmindam") return L"Mana stolen per hit (%)";
+    if (name == "magicdamagereduction" || name == "magic_damage_reduction") return L"Magic damage reduced";
+    if (name == "normal_damage_reduction") return L"Damage reduced";
+    if (name == "damageresist") return L"Damage reduced (%)";
     if (name == "mindamage") return L"Minimum damage";
     if (name == "maxdamage") return L"Maximum damage";
     if (name == "maxhp") return L"Life";
@@ -28,27 +52,21 @@ std::wstring statLabel(std::string_view name, unsigned id)
     if (name == "item_maxmana_percent") return L"Maximum mana (%)";
     if (name == "item_maxhp_percent") return L"Maximum life (%)";
     if (name == "item_allskills") return L"All skills";
+    if (name == "item_addclassskills") return L"Class skills";
+    if (name == "item_addskill_tab") return L"Skill tree bonus";
+    if (name == "item_singleskill") return L"Single skill bonus";
     if (name == "lightmindam") return L"Minimum lightning damage";
     if (name == "lightmaxdam") return L"Maximum lightning damage";
     if (name == "poisonresist") return L"Poison resistance (%)";
     if (name == "fireresist") return L"Fire resistance (%)";
     if (name == "coldresist") return L"Cold resistance (%)";
     if (name == "lightresist") return L"Lightning resistance (%)";
-    if (name.empty()) return L"Stat " + std::to_wstring(id);
     if (name.starts_with("item_")) name.remove_prefix(5);
     auto label = wide(name);
     std::ranges::replace(label, L'_', L' ');
     if (!label.empty()) label.front() = static_cast<wchar_t>(std::towupper(label.front()));
     return label;
 }
-
-void appendLine(std::wstring& text, const std::wstring& line)
-{
-    if (!text.empty()) text += L"\r\n";
-    text += line;
-}
-
-} // namespace
 
 ItemVisual describeItem(const ItemRecord& item, const GameTables& tables)
 {
@@ -77,15 +95,19 @@ ItemVisual describeItem(const ItemRecord& item, const GameTables& tables)
     if (item.maxDurability) appendLine(view.properties, L"Durability  " + std::to_wstring(item.durability.value_or(0)) +
                                                        L" / " + std::to_wstring(*item.maxDurability));
     if (item.quantity) appendLine(view.properties, L"Quantity  " + std::to_wstring(*item.quantity));
+    if (item.sockets) appendLine(view.properties, L"Sockets  " + std::to_wstring(item.socketedItems.size()) +
+                                                 L" / " + std::to_wstring(*item.sockets) + L" occupied");
     if (!item.socketedItems.empty()) {
         std::wstring sockets = L"Socket contents";
         for (const auto& socket : item.socketedItems) sockets += L"  " + wide(tables.itemName(socket.code));
         appendLine(view.properties, sockets);
     }
     for (const auto& stat : item.stats) {
-        const auto* layout = tables.stat(stat.id);
-        const auto value = layout ? stat.value / (std::int64_t{1} << layout->shift) : stat.value;
-        auto line = statLabel(layout ? layout->name : std::string_view{}, stat.id) + L"  " + std::to_wstring(value);
+        const auto value = displayedStatValue(stat, tables);
+        auto line = propertyLabel(statKey(stat.id, tables));
+        const bool percent = line.ends_with(L" (%)");
+        if (percent) line.resize(line.size() - 4);
+        line += L"  " + std::to_wstring(value) + (percent ? L"%" : L"");
         if (stat.layer) line += L"  (layer " + std::to_wstring(stat.layer) + L")";
         if (stat.group == 6) line += L"  ·  Runeword";
         else if (stat.group != 0) line += L"  ·  Set bonus";

@@ -14,6 +14,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -400,17 +401,95 @@ int archiveCategories(const fs::path& archive)
     }
 }
 
-int archiveList(const fs::path& archive, const fs::path& categoryName = {})
+struct ArchiveListOptions {
+    std::string category, property;
+    fs::path tables;
+    std::optional<std::int64_t> minimum, maximum;
+};
+
+ArchiveListOptions parseListOptions(std::span<const fs::path> options)
+{
+    ArchiveListOptions result;
+    while (!options.empty()) {
+        if (options.size() < 2 || options[1].empty()) {
+            throw std::runtime_error("Missing archive list option value");
+        }
+        const auto& flag = options[0];
+        const auto& value = options[1];
+        if (flag == "--category" && result.category.empty()) {
+            const auto category = value.u8string();
+            result.category.assign(category.begin(), category.end());
+        } else if (flag == "--property" && result.property.empty()) {
+            result.property = value.string();
+            if (!std::ranges::all_of(result.property, [](unsigned char ch) { return std::isalnum(ch) || ch == '_'; })) {
+                throw std::runtime_error("Expected a property key such as item_fastercastrate");
+            }
+            std::ranges::transform(result.property, result.property.begin(),
+                                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        } else if (flag == "--tables" && result.tables.empty()) {
+            result.tables = value;
+        } else if (flag == "--min" && !result.minimum) {
+            result.minimum = bettermule::parsePropertyBound(value.string());
+        } else if (flag == "--max" && !result.maximum) {
+            result.maximum = bettermule::parsePropertyBound(value.string());
+        } else {
+            throw std::runtime_error("Unknown or repeated archive list option: " + flag.string());
+        }
+        options = options.subspan(2);
+    }
+    if (result.property.empty() && (result.minimum || result.maximum || !result.tables.empty())) {
+        throw std::runtime_error("--min, --max and --tables require --property");
+    }
+    if (!result.property.empty() && result.tables.empty()) {
+        throw std::runtime_error("Property search requires --tables");
+    }
+    if (result.minimum && result.maximum && *result.minimum > *result.maximum) {
+        throw std::runtime_error("--min cannot exceed --max");
+    }
+    return result;
+}
+
+void printArchiveEntry(const bettermule::ArchiveEntry& entry)
+{
+    std::cout << "id=" << entry.id << " batch=" << entry.batch
+              << " source_index=" << entry.sourceIndex << " code=" << entry.code
+              << " quality=" << entry.quality << " level=" << entry.level
+              << " category=" << std::quoted(entry.category);
+}
+
+int archiveList(const fs::path& archive, std::span<const fs::path> options)
 {
     try {
-        const auto category = categoryName.u8string();
-        const auto entries = bettermule::listArchive(archive, std::string(category.begin(), category.end()));
-        std::cout << "archive items=" << entries.size() << '\n';
-        for (const auto& entry : entries) {
-            std::cout << "id=" << entry.id << " batch=" << entry.batch
-                      << " source_index=" << entry.sourceIndex << " code=" << entry.code
-                      << " quality=" << entry.quality << " level=" << entry.level
-                      << " category=" << std::quoted(entry.category) << '\n';
+        const auto filter = parseListOptions(options);
+        const auto entries = bettermule::listArchive(archive, filter.category, !filter.property.empty());
+        if (filter.property.empty()) {
+            std::cout << "archive items=" << entries.size() << '\n';
+            for (const auto& entry : entries) {
+                printArchiveEntry(entry);
+                std::cout << '\n';
+            }
+            return 0;
+        }
+
+        const auto tables = bettermule::GameTables::fromDirectory(filter.tables);
+        struct Match { std::size_t index; std::int64_t value; };
+        std::vector<Match> matches;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            try {
+                const auto item = bettermule::readArchivedItem(entries[i].record, &tables);
+                const auto value = bettermule::matchingProperty(bettermule::itemProperties(item, tables),
+                    filter.property, filter.minimum, filter.maximum);
+                if (value) matches.push_back({i, *value});
+            } catch (const std::runtime_error& error) {
+                throw std::runtime_error("Archive item " + std::to_string(entries[i].id) + ": " + error.what());
+            }
+        }
+        // The archive query returns ascending IDs. Keep this order for tied values.
+        std::ranges::stable_sort(matches, std::ranges::greater{}, &Match::value);
+        std::cout << "archive items=" << matches.size() << '\n';
+        for (const auto& match : matches) {
+            printArchiveEntry(entries[match.index]);
+            std::cout << " property=" << filter.property << " value=" << match.value << '\n';
         }
         return 0;
     } catch (const std::exception& error) {
@@ -536,11 +615,8 @@ int main(int argc, char* argv[])
     if (argc == 7 && operation == "--archive-import-gomule" && fs::path{argv[5]} == "--tables") {
         return archiveImportGoMule(argv[2], argv[3], argv[4], argv[6]);
     }
-    if (argc == 3 && operation == "--archive-list") {
-        return archiveList(argv[2]);
-    }
-    if (argc == 5 && operation == "--archive-list" && fs::path{argv[3]} == "--category") {
-        return archiveList(argv[2], argv[4]);
+    if (argc >= 3 && operation == "--archive-list") {
+        return archiveList(argv[2], std::vector<fs::path>(argv + 3, argv + argc));
     }
     if (argc == 3 && operation == "--archive-categories") {
         return archiveCategories(argv[2]);
@@ -601,7 +677,8 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-set-rules <archive> <rules.txt> --tables <directory>\n"
                  "       bettermule-inspect --archive-preview-rules <archive> <rules.txt> --tables <directory>\n"
                  "       bettermule-inspect --archive-categories <archive>\n"
-                 "       bettermule-inspect --archive-list <archive> [--category <name>]\n"
+                 "       bettermule-inspect --archive-list <archive> [--category <name>] "
+                 "[--property <key> [--min <integer>] [--max <integer>] --tables <directory>]\n"
                  "       bettermule-inspect --archive-export <archive> <batch> <new-directory>\n"
                  "       bettermule-inspect --archive-backup <archive> <new-directory>\n"
                  "       bettermule-inspect --archive-gold-balance <archive> <stash-filename.d2i|character.d2s>\n"

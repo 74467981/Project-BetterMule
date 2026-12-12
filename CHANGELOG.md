@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added live archive filtering by a numeric property with optional inclusive bounds. Grid cards and the list show matching values in descending order. Resetting filters preserves the withdrawal selection. The CLI supports the same comparison with `--archive-list --property`.
+- Added total, occupied and empty socket counts to property search and socket occupancy to item popups. The archive reuses visible sprites and keeps searchable properties in memory between filter changes.
+
 - Added fields for building sorting rules and a read-only preview of category counts before applying a draft.
 
 - Added a read-only withdrawal preview for character inventory, personal stash, Horadric Cube, and writable shared tabs. The desktop grid and CLI report use the same placement rules as withdrawal.

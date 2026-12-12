@@ -38,11 +38,26 @@ struct ItemRecord {
     std::optional<std::int64_t> defense;
     std::optional<std::int64_t> durability;
     std::optional<std::int64_t> maxDurability;
+    std::optional<unsigned> sockets;
     std::vector<ItemStat> stats;
     std::vector<ItemRecord> socketedItems;
     std::size_t offset;
     std::size_t size;
 };
+
+struct ItemProperty {
+    std::string key;
+    std::int64_t value;
+};
+
+std::int64_t displayedStatValue(const ItemStat& stat, const GameTables& tables);
+std::string statKey(unsigned id, const GameTables& tables);
+std::int64_t parsePropertyBound(std::string_view text);
+std::vector<ItemProperty> itemProperties(const ItemRecord& item, const GameTables& tables);
+// Return the highest individual roll within the inclusive bounds for a lowercase key.
+std::optional<std::int64_t> matchingProperty(std::span<const ItemProperty> properties, std::string_view key,
+                                             std::optional<std::int64_t> minimum,
+                                             std::optional<std::int64_t> maximum);
 
 struct ItemList {
     unsigned declaredCount = 0;

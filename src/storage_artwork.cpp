@@ -8,6 +8,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 namespace bettermule::desktop {
@@ -225,6 +226,17 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
     setSprites_ = std::move(sets);
     panels_ = std::move(panels);
     items_.clear();
+}
+
+void StorageArtwork::cachePage(std::span<const ItemVisual> items)
+{
+    // Keep sprites that survive a filter change, but bound the cache to one visible page.
+    std::set<std::wstring_view> visible;
+    for (const auto& item : items) visible.insert(item.artworkKey);
+    std::erase_if(items_, [&](const auto& entry) { return !visible.contains(entry.first); });
+    for (const auto& item : items) {
+        if (!item.artworkKey.empty()) cacheItem(item);
+    }
 }
 
 void StorageArtwork::cacheItem(const ItemVisual& item)

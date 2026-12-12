@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <stdexcept>
 #include <utility>
 
@@ -427,6 +428,7 @@ unsigned readExtendedFields(BitReader& reader, ItemRecord& item, unsigned flags,
         if (sockets < children) {
             throw std::runtime_error("Item has more socketed records than sockets");
         }
+        item.sockets = sockets;
     }
     const auto setMask = item.quality == 5 ? reader.read(5) : 0u;
     readStatList(reader, item, tables, 0);
@@ -508,6 +510,69 @@ ItemList readItemList(BitReader& reader, unsigned version, const GameTables* tab
 }
 
 } // namespace
+
+std::int64_t displayedStatValue(const ItemStat& stat, const GameTables& tables)
+{
+    const auto* layout = tables.stat(stat.id);
+    return layout ? stat.value / (std::int64_t{1} << layout->shift) : stat.value;
+}
+
+std::string statKey(unsigned id, const GameTables& tables)
+{
+    const auto* layout = tables.stat(id);
+    auto key = layout ? layout->name : "stat_" + std::to_string(id);
+    for (auto& ch : key) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return key;
+}
+
+std::int64_t parsePropertyBound(std::string_view text)
+{
+    if (text.starts_with('+') && text.size() > 1 && text[1] >= '0' && text[1] <= '9') text.remove_prefix(1);
+    std::int64_t value = 0;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) {
+        throw std::runtime_error("Property bounds must be signed integers");
+    }
+    return value;
+}
+
+std::vector<ItemProperty> itemProperties(const ItemRecord& item, const GameTables& tables)
+{
+    std::vector<ItemProperty> properties;
+    properties.reserve(item.stats.size() + 1 + item.defense.has_value() + item.quantity.has_value() +
+                       (item.sockets ? 3 : 0));
+    if (item.level) properties.push_back({"item_level", item.level});
+    if (item.defense) properties.push_back({"defense", *item.defense});
+    if (item.quantity) properties.push_back({"quantity", *item.quantity});
+    const auto occupied = static_cast<std::int64_t>(item.socketedItems.size());
+    if (item.sockets) {
+        properties.push_back({"sockets", *item.sockets});
+        properties.push_back({"empty_sockets", *item.sockets - occupied});
+    }
+    if (item.sockets || occupied) properties.push_back({"occupied_sockets", occupied});
+    // Set bonuses depend on other equipment. Socket contents have their own stat lists.
+    for (const auto& stat : item.stats) {
+        if (stat.group != 0 && stat.group != 6) continue;
+        properties.push_back({statKey(stat.id, tables), displayedStatValue(stat, tables)});
+    }
+    return properties;
+}
+
+std::optional<std::int64_t> matchingProperty(std::span<const ItemProperty> properties, std::string_view key,
+                                             std::optional<std::int64_t> minimum,
+                                             std::optional<std::int64_t> maximum)
+{
+    std::optional<std::int64_t> best;
+    for (const auto& property : properties) {
+        if (property.key != key || (minimum && property.value < *minimum) ||
+            (maximum && property.value > *maximum)) continue;
+        if (!best || property.value > *best) best = property.value;
+    }
+    return best;
+}
 
 ItemList readCharacterItems(SaveBytes bytes, unsigned version, const GameTables* tables)
 {

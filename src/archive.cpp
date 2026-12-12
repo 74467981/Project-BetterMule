@@ -971,20 +971,25 @@ std::vector<ArchiveCategory> listCategories(const Database& db, int version)
     return result;
 }
 
-std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::string& category)
+std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::string& category, bool includeRecords)
 {
     if (version < 5 && !category.empty() && category != "Unsorted") {
         return {};
     }
-    const char* sql = "SELECT id, deposit_id, source_index, code, quality, level, category "
-                      "FROM sorted_archive WHERE (?1 = '' OR category = ?1) ORDER BY id";
-    if (version < 5) {
-        sql = version == 1 ?
-            "SELECT id, deposit_id, source_index, code, quality, level, 'Unsorted' FROM items ORDER BY id" :
-            "SELECT id, deposit_id, source_index, code, quality, level, 'Unsorted' FROM items "
-            "WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id) ORDER BY id";
+    // Keep metadata and the bytes used for property searches in the same read snapshot.
+    std::string sql = "SELECT id, deposit_id, source_index, code, quality, level, ";
+    if (version >= 5) {
+        sql += "category";
+        if (includeRecords) sql += ", (SELECT record FROM items WHERE items.id = sorted_archive.id)";
+        sql += " FROM sorted_archive WHERE (?1 = '' OR category = ?1)";
+    } else {
+        sql += "'Unsorted'";
+        if (includeRecords) sql += ", record";
+        sql += " FROM items";
+        if (version > 1) sql += " WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id)";
     }
-    Statement query(db, sql);
+    sql += " ORDER BY id";
+    Statement query(db, sql.c_str());
     if (version >= 5) {
         query.bind(1, category);
     }
@@ -992,7 +997,8 @@ std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::
     while (query.next()) {
         result.push_back({query.integer(0), query.integer(1), static_cast<std::size_t>(query.integer(2)),
                           query.string(3), static_cast<unsigned>(query.integer(4)),
-                          static_cast<unsigned>(query.integer(5)), query.string(6)});
+                          static_cast<unsigned>(query.integer(5)), query.string(6),
+                          includeRecords ? query.bytes(7) : SaveBuffer{}});
     }
     return result;
 }
@@ -1006,11 +1012,12 @@ std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& 
     return listCategories(db, checkSchema(db, false));
 }
 
-std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category)
+std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category,
+                                      bool includeRecords)
 {
     Database db(archive, SQLITE_OPEN_READONLY);
     db.execute("BEGIN");
-    return listItems(db, checkSchema(db, false), category);
+    return listItems(db, checkSchema(db, false), category, includeRecords);
 }
 
 ArchiveContents readArchiveContents(const std::filesystem::path& archive)
@@ -1018,27 +1025,7 @@ ArchiveContents readArchiveContents(const std::filesystem::path& archive)
     Database db(archive, SQLITE_OPEN_READONLY);
     db.execute("BEGIN");
     const auto version = checkSchema(db, false);
-    return {listCategories(db, version), listItems(db, version, {})};
-}
-
-std::vector<std::optional<SaveBuffer>> readArchiveRecords(const std::filesystem::path& archive,
-                                                          std::span<const std::size_t> ids)
-{
-    Database db(archive, SQLITE_OPEN_READONLY);
-    db.execute("BEGIN");
-    const auto version = checkSchema(db, false);
-    Statement query(db, version == 1 ? "SELECT record FROM items WHERE id = ?1" :
-        "SELECT record FROM items WHERE id = ?1 AND NOT EXISTS "
-        "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id)");
-    std::vector<std::optional<SaveBuffer>> result;
-    result.reserve(ids.size());
-    for (const auto id : ids) {
-        query.bind(1, static_cast<std::int64_t>(id));
-        if (query.next()) result.emplace_back(query.bytes(0));
-        else result.emplace_back(std::nullopt);
-        query.reset();
-    }
-    return result;
+    return {listCategories(db, version), listItems(db, version, {}, true)};
 }
 
 std::filesystem::path backupArchive(const std::filesystem::path& archive, const std::filesystem::path& outputDirectory)

@@ -26,6 +26,7 @@ struct ItemVisual {
 };
 
 ItemVisual describeItem(const ItemRecord& item, const GameTables& tables);
+std::wstring propertyLabel(std::string_view key);
 const NamedItem* resolveNamedItem(const ItemRecord& item, const GameTables& tables);
 
 class ItemPopup {
