@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Select page** and **Clear page** to the archive grid and list. The controls apply to the current filtered page and preserve selections elsewhere in the collection.
+
 - Fixed bulk selection staying disabled after opening a populated normal shared stash tab.
 
 - Added bulk selection on writable v105 storage grids. Select the inventory, personal stash, cube contents, all character containers or the current shared tab. The menu shows available counts and skips the Cube itself.
