@@ -160,6 +160,8 @@ Hover over a stored item to see its base name, quality, level, defense, durabili
 
 On a v105 character or a writable normal v105 shared stash tab, left-click eligible items to toggle their selection for sorting. **Clear selection** clears the marked items in the current window. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
+Use **Select…** to add eligible items from the inventory, personal stash, cube contents, all three character containers or the current shared tab. The menu shows how many items each choice will add. Bulk selection skips the Cube itself, and you can click individual items to adjust the marked batch before depositing or moving it.
+
 The stacked items tab displays a grid with item art and counts. Hover over a cell for the item name and details. Filter by runes, gems, or materials and consumables. Use the arrow buttons or scroll over the grid to change pages. To deposit from a writable v105 tab, select a rune or gem, enter a **Quantity** or click **All**, then click **Deposit from stack**. Each unit becomes an individual archive item. The exported copy keeps any remaining units and removes the entry if the entire stack was deposited.
 
 ### Local game artwork

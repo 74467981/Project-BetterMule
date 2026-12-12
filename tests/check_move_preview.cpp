@@ -23,6 +23,21 @@ int main()
     assert(!press.moved({25, 30}, 0, 0) && !press.moved({28, 33}, 4, 4));
     assert(press.moved({21, 30}, 4, 4) && press.moved({25, 30}, 4, 4));
 
+    struct SelectionTile {
+        std::wstring_view code;
+        unsigned grid;
+        bool depositable;
+        bool marked = false;
+    };
+    std::array selection{SelectionTile{L"rin", 0, true}, SelectionTile{L"box", 0, true},
+        SelectionTile{L"ear", 0, false}, SelectionTile{L"r01", 1, true, true},
+        SelectionTile{L"gcv", 2, true}};
+    assert(markStoredItems(selection, 0) == 1);
+    assert(selection[0].marked && !selection[1].marked && !selection[2].marked);
+    assert(selection[3].marked && !selection[4].marked);
+    assert(markStoredItems(selection, {}) == 1 && selection[4].marked);
+    assert(markStoredItems(selection, {}) == 0);
+
     const auto root = fs::temp_directory_path() /
         ("BetterMule-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(root)) return 1;

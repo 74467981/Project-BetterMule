@@ -39,6 +39,7 @@ constexpr int clearMarks = 218;
 constexpr int moveItems = 219;
 constexpr int previousStacks = 220, nextStacks = 221, fullStack = 222;
 constexpr int browseTables = 223;
+constexpr int bulkSelect = 224;
 constexpr UINT_PTR hoverTimer = 1;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
@@ -289,6 +290,7 @@ private:
         output_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 209, WS_EX_CLIENTEDGE);
         deposit_ = control(L"BUTTON", L"Deposit selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, depositItems);
         move_ = control(L"BUTTON", L"Move to...", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, moveItems);
+        bulk_ = control(L"BUTTON", L"Select…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, bulkSelect);
         clearMarks_ = control(L"BUTTON", L"Clear selection", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearMarks);
         quantityLabel_ = control(L"STATIC", L"Quantity", SS_LEFT);
         quantity_ = control(L"EDIT", L"1", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, stackQuantity, WS_EX_CLIENTEDGE);
@@ -304,7 +306,7 @@ private:
         for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, tablesBrowse_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stackBack_, stackNext_, stackPageLabel_, stackAll_,
                                  details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
-                                 move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
+                                 bulk_, move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
                                  detailsLabel_, corpseLabel_, corpse_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
@@ -359,6 +361,8 @@ private:
         ShowWindow(move_, depositing ? SW_SHOW : SW_HIDE);
         place(move_, right - scale(175), scale(135), scale(175), scale(31));
         const bool stackDeposit = depositing && view_ == View::stacks;
+        ShowWindow(bulk_, depositing && !stackDeposit ? SW_SHOW : SW_HIDE);
+        place(bulk_, right - scale(304), scale(135), scale(121), scale(31));
         ShowWindow(quantityLabel_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(quantity_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(stackAll_, stackDeposit ? SW_SHOW : SW_HIDE);
@@ -368,7 +372,8 @@ private:
         ShowWindow(clearMarks_, depositing && !stackDeposit ? SW_SHOW : SW_HIDE);
         if (shared_) {
             place(tabLabel_, left, scale(142), scale(144), scale(26));
-            place(tabChoice_, fieldLeft, scale(135), std::min(right - fieldLeft, scale(294)), scale(260));
+            const auto reserved = depositing && !stackDeposit ? scale(312) : 0;
+            place(tabChoice_, fieldLeft, scale(135), std::min(right - fieldLeft - reserved, scale(294)), scale(260));
             const int split = origins_[1].x;
             const int height = static_cast<int>(area.bottom) - top - scale(22);
             stackGrid_.bounds = {left, top, split - scale(12), top + height};
@@ -821,7 +826,7 @@ private:
     void showTileCount()
     {
         const auto message = std::to_wstring(tiles_.size()) + (tiles_.size() == 1 ? L" stored item" : L" stored items") +
-            (tiles_.empty() ? std::wstring{} : canDeposit() ? L"\r\nHover to inspect. Click to select for sorting." :
+            (tiles_.empty() ? std::wstring{} : canDeposit() ? L"\r\nHover to inspect. Click an item or use Select… to mark several." :
                                                             L"\r\nHover over an item to inspect it.");
         SetWindowTextW(details_, message.c_str());
     }
@@ -1020,6 +1025,44 @@ private:
         updateDepositControls();
     }
 
+    void showBulkSelection()
+    {
+        if (pending_ || press_ || !canDeposit() || view_ == View::stacks) return;
+        const auto menu = CreatePopupMenu();
+        if (!menu) throw std::runtime_error("Cannot show the selection menu.");
+        constexpr UINT all = 1, inventory = 2, personal = 3, cube = 4;
+        const auto append = [&](UINT command, const wchar_t* name, std::optional<unsigned> grid) {
+            const auto count = std::ranges::count_if(tiles_, [grid](const Tile& tile) {
+                return canMarkStoredItem(tile, grid);
+            });
+            const auto label = std::wstring{name} + L" (" + std::to_wstring(count) + L")";
+            AppendMenuW(menu, MF_STRING | (count ? MF_ENABLED : MF_GRAYED), command, label.c_str());
+        };
+        if (shared_) append(all, L"Current tab", {});
+        else {
+            append(inventory, L"Inventory", 0);
+            append(personal, L"Personal stash", 1);
+            append(cube, L"Horadric Cube contents", 2);
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            append(all, L"All three containers", {});
+        }
+        RECT anchor{};
+        GetWindowRect(bulk_, &anchor);
+        const auto choice = static_cast<UINT>(TrackPopupMenu(
+            menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.left, anchor.bottom, 0, window_, nullptr));
+        DestroyMenu(menu);
+        if (choice < all || choice > cube || pending_ || !canDeposit() || view_ == View::stacks) return;
+        const auto grid = choice == all ? std::nullopt : std::optional<unsigned>{choice - inventory};
+        const auto added = markStoredItems(tiles_, grid);
+        if (!added) return;
+        updateDepositControls();
+        InvalidateRect(window_, nullptr, FALSE);
+        const auto total = std::ranges::count_if(tiles_, &Tile::marked);
+        const auto message = std::to_wstring(added) + L" added to selection.\r\n" +
+            std::to_wstring(total) + L" selected for deposit or move.";
+        SetWindowTextW(details_, message.c_str());
+    }
+
     void updateDepositControls()
     {
         const auto marked = std::ranges::count_if(tiles_, &Tile::marked);
@@ -1030,6 +1073,10 @@ private:
         SetWindowTextW(deposit_, button.c_str());
         EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
         EnableWindow(move_, !pending_ && (marked > 0 || stack.has_value()));
+        EnableWindow(bulk_, !pending_ && canDeposit() && view_ != View::stacks &&
+            std::ranges::any_of(tiles_, [](const Tile& tile) {
+                return canMarkStoredItem(tile, std::nullopt);
+            }));
         EnableWindow(clearMarks_, !pending_ && marked > 0);
         EnableWindow(quantity_, !pending_ && stack.has_value());
         EnableWindow(stackAll_, !pending_ && stack.has_value());
@@ -1354,6 +1401,7 @@ private:
             }
             if (LOWORD(wParam) == depositItems) { deposit(); return 0; }
             if (LOWORD(wParam) == moveItems) { moveSelected(); return 0; }
+            if (LOWORD(wParam) == bulkSelect) { showBulkSelection(); return 0; }
             if (LOWORD(wParam) == previousStacks || LOWORD(wParam) == nextStacks) {
                 turnStackPage(LOWORD(wParam) == nextStacks);
                 return 0;
@@ -1469,7 +1517,7 @@ private:
          output_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
          corpseLabel_{}, corpse_{};
-    HWND move_{};
+    HWND bulk_{}, move_{};
     HFONT font_{};
     ItemPopup tooltip_;
     HWND hoverControl_{};

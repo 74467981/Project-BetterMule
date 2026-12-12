@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added bulk selection on writable v105 storage grids. Select the inventory, personal stash, cube contents, all character containers or the current shared tab. The menu shows available counts and skips the Cube itself.
+
 - Remember manually selected stock D2R installations across launches in portable settings beside the executable. Preferences are version-specific and automatic discovery resumes if a saved installation is unavailable or incompatible.
 
 - Added a folder picker beside **D2R location** in storage, import, withdrawal, and sorting rules. A pasted `D2R.exe` path and an exported root containing `data/global/excel` also work. A successfully opened game installation is available to other windows for the matching save version during the session.

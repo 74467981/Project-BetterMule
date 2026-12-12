@@ -40,4 +40,23 @@ struct ItemPress {
     }
 };
 
+// Keep the Cube in place during bulk selection, even when it is an eligible individual item.
+template<typename Tile>
+bool canMarkStoredItem(const Tile& tile, std::optional<unsigned> grid)
+{
+    return tile.depositable && !tile.marked && tile.code != L"box" && (!grid || tile.grid == *grid);
+}
+
+template<typename Tiles>
+std::size_t markStoredItems(Tiles& tiles, std::optional<unsigned> grid)
+{
+    std::size_t added = 0;
+    for (auto& tile : tiles) {
+        if (!canMarkStoredItem(tile, grid)) continue;
+        tile.marked = true;
+        ++added;
+    }
+    return added;
+}
+
 } // namespace bettermule::desktop
