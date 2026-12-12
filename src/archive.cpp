@@ -10,6 +10,7 @@
 #include <charconv>
 #include <cctype>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <sstream>
@@ -839,8 +840,9 @@ std::string formatArchiveRules(std::span<const ArchiveRule> rules)
     return result;
 }
 
-void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
-                     const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected)
+namespace {
+
+void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables& tables)
 {
     for (const auto& rule : rules) {
         if (rule.category.empty() || rule.category == "Unsorted" ||
@@ -858,6 +860,58 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
         }
     }
 
+}
+
+} // namespace
+
+std::vector<ArchiveCategory> previewArchiveRules(const std::filesystem::path& archive,
+                                                 std::span<const ArchiveRule> rules, const GameTables& tables)
+{
+    validateArchiveRules(rules, tables);
+    std::map<std::string, std::size_t> totals;
+    std::unordered_map<std::string, std::unordered_set<std::string_view>> types;
+    for (const auto& rule : rules) {
+        totals.try_emplace(rule.category, 0);
+        if (!rule.type.empty()) {
+            const auto [type, inserted] = types.try_emplace(rule.type);
+            if (inserted) {
+                for (const auto& code : *tables.codesForType(rule.type)) type->second.insert(code);
+            }
+        }
+    }
+
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    const auto version = checkSchema(db, false);
+    Statement counts(db, version == 1 ?
+        "SELECT code, quality, level, count(*) FROM items GROUP BY code, quality, level" :
+        "SELECT code, quality, level, count(*) FROM items WHERE NOT EXISTS "
+        "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id) GROUP BY code, quality, level");
+    std::size_t unsorted = 0;
+    while (counts.next()) {
+        const auto code = counts.string(0);
+        const auto quality = counts.integer(1);
+        const auto level = counts.integer(2);
+        const auto count = static_cast<std::size_t>(counts.integer(3));
+        const auto match = std::ranges::find_if(rules, [&](const ArchiveRule& rule) {
+            return (rule.code.empty() || code == rule.code) &&
+                (rule.quality == 0 || quality == rule.quality) &&
+                level >= rule.minLevel && level <= rule.maxLevel &&
+                (rule.type.empty() || types.at(rule.type).contains(code));
+        });
+        if (match == rules.end()) unsorted += count;
+        else totals.at(match->category) += count;
+    }
+    std::vector<ArchiveCategory> result;
+    for (const auto& [category, count] : totals) result.push_back({category, count});
+    result.push_back({"Unsorted", unsorted});
+    return result;
+}
+
+void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
+                     const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected)
+{
+    validateArchiveRules(rules, tables);
     const int flags = expected ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     Database db(archive, flags);
     Transaction transaction(db);

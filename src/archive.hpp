@@ -128,6 +128,8 @@ WithdrawalPreview previewArchiveWithdrawal(const std::filesystem::path& archive,
 std::vector<ArchiveRule> readArchiveRules(const std::filesystem::path& archive);
 std::vector<ArchiveRule> parseArchiveRules(std::istream& input);
 std::string formatArchiveRules(std::span<const ArchiveRule> rules);
+std::vector<ArchiveCategory> previewArchiveRules(const std::filesystem::path& archive,
+                                                 std::span<const ArchiveRule> rules, const GameTables& tables);
 void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
                      const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected = std::nullopt);
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);

@@ -42,7 +42,8 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                withdrawTab, discoverTabs, executeWithdrawal, editRules, cancelRules, saveRules,
                openHistory, closeHistory, historyList, exportHistory,
                openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover,
-               historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality, previewWithdrawal };
+               historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality, previewWithdrawal,
+               appendRule, previewRules, editRuleText, editRuleTables };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 
@@ -348,18 +349,31 @@ private:
         rulesButton_ = makeControl(0, L"BUTTON", L"Sorting rules", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, editRules);
         rulesCancel_ = makeControl(0, L"BUTTON", L"Cancel edits", WS_TABSTOP | BS_PUSHBUTTON, cancelRules);
         rulesTablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
-        rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
-        rulesLabel_ = makeControl(0, L"STATIC", L"Sorting rules", SS_LEFT);
+        rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, editRuleTables);
+        constexpr std::array fields{L"Category", L"Type code", L"Item code", L"Quality", L"Min level", L"Max level"};
+        for (std::size_t index = 0; index < fields.size(); ++index) {
+            ruleLabels_[index] = makeControl(0, L"STATIC", fields[index], SS_LEFT);
+            ruleFields_[index] = index == 3 ?
+                makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST) :
+                makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
+        }
+        SendMessageW(ruleFields_[3], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Any quality"));
+        for (std::size_t index = 1; index < qualityNames.size(); ++index) {
+            SendMessageW(ruleFields_[3], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(qualityNames[index]));
+        }
+        SendMessageW(ruleFields_[3], CB_SETCURSEL, 0, 0);
+        SendMessageW(ruleFields_[1], EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"e.g. rune"));
+        SendMessageW(ruleFields_[2], EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"e.g. r01"));
+        rulesAppend_ = makeControl(0, L"BUTTON", L"Add rule", WS_TABSTOP | BS_PUSHBUTTON, appendRule);
         rulesText_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
-                                 WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN);
+                                 WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, editRuleText);
         SendMessageW(rulesText_, EM_SETLIMITTEXT, 0, 0);
         rulesHelp_ = makeControl(0, L"STATIC",
-            L"One rule per line, first match wins.\r\n"
-            L"Example  Runes | type=rune\r\n"
-            L"Filters  type, code, quality, min_level, max_level\r\n"
-            L"Use * for any item. Leave empty to clear rules.", SS_LEFT);
+            L"Put specific rules first. The first matching rule sets the category.", SS_LEFT);
+        rulesPreview_ = makeControl(0, L"BUTTON", L"Preview categories", WS_TABSTOP | BS_PUSHBUTTON, previewRules);
         rulesSave_ = makeControl(0, L"BUTTON", L"Apply rules", WS_TABSTOP | BS_PUSHBUTTON, saveRules);
-        rulesStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+        rulesStatus_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                   WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY);
         historyButton_ = makeControl(0, L"BUTTON", L"Item history", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
                                      openHistory);
         historyBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, closeHistory);
@@ -446,8 +460,8 @@ private:
                                     clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
-                                    rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
-                                    rulesHelp_, rulesSave_, rulesStatus_, historyButton_, historyBack_, historyListLabel_,
+                                    rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesText_, rulesAppend_,
+                                    rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, historyButton_, historyBack_, historyListLabel_,
                                     historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_,
                                     historyKindLabel_, historyKind_,
                                     goldButton_, goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
@@ -458,6 +472,9 @@ private:
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
         }
         SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(nextTitle), TRUE);
+        for (const auto* controls : {&ruleLabels_, &ruleFields_}) {
+            for (const auto control : *controls) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(nextFont), TRUE);
+        }
         if (font_) DeleteObject(font_);
         if (titleFont_) DeleteObject(titleFont_);
         font_ = nextFont;
@@ -541,11 +558,19 @@ private:
         MoveWindow(rulesCancel_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
         place(rulesTablesLabel_, 22, 116, scaled(168), scaled(25));
         place(rulesTables_, 193, 108, right - scaled(193), scaled(31));
-        place(rulesLabel_, 22, 151, scaled(168), scaled(25));
-        place(rulesText_, 22, 179, right - scaled(22), tableBottom - scaled(300));
-        MoveWindow(rulesHelp_, scaled(22), tableBottom - scaled(110), right - scaled(178), scaled(90), TRUE);
-        MoveWindow(rulesSave_, right - scaled(146), tableBottom - scaled(110), scaled(146), scaled(34), TRUE);
-        MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(14), right - scaled(22), scaled(59), TRUE);
+        constexpr std::array ruleWidths{150, 100, 100, 114, 68, 68};
+        int ruleX = 22;
+        for (std::size_t index = 0; index < ruleWidths.size(); ++index) {
+            place(ruleLabels_[index], ruleX, 150, scaled(ruleWidths[index]), scaled(22));
+            place(ruleFields_[index], ruleX, 173, scaled(ruleWidths[index]), scaled(index == 3 ? 250 : 30));
+            ruleX += ruleWidths[index] + 8;
+        }
+        place(rulesAppend_, ruleX, 173, scaled(88), scaled(30));
+        place(rulesHelp_, 22, 214, right - scaled(22), scaled(24));
+        place(rulesText_, 22, 240, right - scaled(22), tableBottom - scaled(325));
+        MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(74), right - scaled(194), scaled(107), TRUE);
+        MoveWindow(rulesPreview_, right - scaled(160), tableBottom - scaled(74), scaled(160), scaled(33), TRUE);
+        MoveWindow(rulesSave_, right - scaled(160), tableBottom - scaled(33), scaled(160), scaled(33), TRUE);
 
         MoveWindow(historyBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
         place(historyKindLabel_, 22, 114, scaled(95), scaled(25));
@@ -698,9 +723,12 @@ private:
 
     void showRuleControls(bool visible)
     {
-        for (const auto control : {rulesCancel_, rulesTablesLabel_, rulesTables_, rulesLabel_, rulesText_,
-                                    rulesHelp_, rulesSave_, rulesStatus_}) {
+        for (const auto control : {rulesCancel_, rulesTablesLabel_, rulesTables_, rulesText_,
+                                    rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, rulesAppend_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+        }
+        for (const auto* controls : {&ruleLabels_, &ruleFields_}) {
+            for (const auto control : *controls) ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
     }
 
@@ -1063,6 +1091,64 @@ private:
         closeRuleEditor();
     }
 
+    void appendSortingRule()
+    {
+        using bettermule::desktop::utf8;
+        const auto trimmed = [](HWND field) {
+            const auto text = readText(field);
+            const auto first = text.find_first_not_of(L" \t");
+            return first == text.npos ? std::wstring{} : text.substr(first, text.find_last_not_of(L" \t") - first + 1);
+        };
+        const auto category = trimmed(ruleFields_[0]);
+        if (category.empty() || category == L"Unsorted" || category.starts_with(L'#') ||
+            category.find_first_of(L"|\r\n\t") != category.npos) {
+            throw std::runtime_error("Enter a category name without | or control characters. Unsorted is reserved.");
+        }
+        constexpr std::array conditions{"", "type", "code", "quality", "min_level", "max_level"};
+        auto line = utf8(category) + " |";
+        const auto start = line.size();
+        for (std::size_t index = 1; index < conditions.size(); ++index) {
+            auto value = trimmed(ruleFields_[index]);
+            if (index == 3) {
+                const auto quality = SendMessageW(ruleFields_[index], CB_GETCURSEL, 0, 0);
+                if (quality <= 0) continue;
+                value = qualityNames[static_cast<std::size_t>(quality)];
+                std::ranges::transform(value, value.begin(), [](wchar_t ch) {
+                    return static_cast<wchar_t>(std::towlower(ch));
+                });
+            }
+            if (value.empty()) continue;
+            if (value.find_first_of(L" \t\r\n|=") != value.npos) {
+                throw std::runtime_error("Each condition needs one value.");
+            }
+            line += std::string{" "} + conditions[index] + "=" + utf8(value);
+        }
+        if (line.size() == start) line += " *";
+        std::istringstream input{line};
+        const auto added = bettermule::parseArchiveRules(input);
+        if (added.front().minLevel > added.front().maxLevel) {
+            throw std::runtime_error("Minimum level exceeds maximum level.");
+        }
+        const auto existing = readText(rulesText_);
+        auto text = (existing.empty() || existing.ends_with(L'\n') ? L"" : L"\r\n") +
+            wide(bettermule::formatArchiveRules(added));
+        SendMessageW(rulesText_, EM_SETSEL, existing.size(), existing.size());
+        SendMessageW(rulesText_, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(text.c_str()));
+        SetWindowTextW(rulesStatus_, L"Rule added. Preview categories or apply the draft.");
+    }
+
+    void previewSortingRules()
+    {
+        std::istringstream input{bettermule::desktop::utf8(readText(rulesText_))};
+        const auto draft = bettermule::parseArchiveRules(input);
+        const auto categories = bettermule::previewArchiveRules(path_, draft,
+            bettermule::desktop::loadGameTables(readPath(rulesTables_)));
+        std::wstring report;
+        for (const auto& category : categories) {
+            report += wide(category.name) + L"  (" + std::to_wstring(category.count) + L")\r\n";
+        }
+        SetWindowTextW(rulesStatus_, report.c_str());
+    }
     void showWithdrawalPane(bool visible)
     {
         if (visible && picks_.empty()) return;
@@ -1672,6 +1758,12 @@ private:
                 load(path_);
                 return 0;
             case saveRules: applyRules(); return 0;
+            case appendRule: if (rulesVisible_) appendSortingRule(); return 0;
+            case previewRules: if (rulesVisible_) previewSortingRules(); return 0;
+            case editRuleText:
+            case editRuleTables:
+                if (rulesVisible_ && HIWORD(wParam) == EN_CHANGE) SetWindowTextW(rulesStatus_, L"");
+                return 0;
             case openHistory: openItemHistory(); return 0;
             case closeHistory: closeItemHistory(); return 0;
             case historyKind:
@@ -1787,8 +1879,9 @@ private:
          withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{};
     std::optional<bettermule::WithdrawalPreview> withdrawalPlacement_;
     bettermule::SaveBuffer previewedDestination_;
-    HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesLabel_{}, rulesText_{},
-         rulesHelp_{}, rulesSave_{}, rulesStatus_{};
+    HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesText_{},
+         rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{};
+    std::array<HWND, 6> ruleLabels_{}, ruleFields_{};
     HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{},
          historyExport_{}, historyStatus_{}, historyKindLabel_{}, historyKind_{};
     bool historyVisible_ = false;

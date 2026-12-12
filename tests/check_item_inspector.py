@@ -827,8 +827,14 @@ def check_archive_sorting(executable, root):
                    "Unused | code=r01 max_level=0\r\n"
                    "Runes | type=rune quality=normal\r\n"
                    "Loose runes | code=r01\r\n")
+    rules.write_bytes(first_rules.encode("utf-8-sig"))
+    archive_before = database.read_bytes()
+    draft = run("--archive-preview-rules", database, rules, "--tables", tables)
+    assert draft.returncode == 0, draft.stderr
+    assert database.read_bytes() == archive_before
     applied = install(first_rules)
     assert applied.returncode == 0 and "rules=5" in applied.stdout, applied
+    assert draft.stdout.splitlines() == categories()
     listing = run("--archive-list", database, "--category", "Наборы")
     assert listing.returncode == 0 and "archive items=1" in listing.stdout, listing
     assert 'code=cap quality=5 level=24 category="Наборы"' in listing.stdout

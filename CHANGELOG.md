@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added fields for building sorting rules and a read-only preview of category counts before applying a draft.
+
 - Added a read-only withdrawal preview for character inventory, personal stash, Horadric Cube, and writable shared tabs. The desktop grid and CLI report use the same placement rules as withdrawal.
 
 - Added unique and set item names, required levels from their definitions, and set names to item previews. The archive can search those names in existing collections. Added shared-tier unique and set sprites from the installed D2R archives.
