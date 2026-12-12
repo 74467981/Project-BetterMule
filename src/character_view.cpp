@@ -857,6 +857,7 @@ private:
             cacheTileArtwork();
             view_ = View::sharedGrid;
             showTileCount();
+            updateDepositControls();
         } else {
             stackRecords_ = std::move(records.items);
             view_ = View::stacks;

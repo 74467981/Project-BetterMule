@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed bulk selection staying disabled after opening a populated normal shared stash tab.
+
 - Added bulk selection on writable v105 storage grids. Select the inventory, personal stash, cube contents, all character containers or the current shared tab. The menu shows available counts and skips the Cube itself.
 
 - Remember manually selected stock D2R installations across launches in portable settings beside the executable. Preferences are version-specific and automatic discovery resumes if a saved installation is unavailable or incompatible.
