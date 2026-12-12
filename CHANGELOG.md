@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Check files** and `--archive-preview-gomule` to validate GoMule stashes before import. The report identifies ready items, earlier imports, empty files, and per-file errors. The test suite now covers importing and sorting one collection before exporting items to both a hero and a Warlock stack tab.
+
 - Added drag and drop between visible storage grids. Drag a marked item to move the selection, or drag an unmarked item to move it alone. The target grid is highlighted and the move opens the placement preview.
 - Replaced the stacked items list with paged icons, counts and item tooltips. The **All** button fills in the quantity of the selected rune or gem stack.
 

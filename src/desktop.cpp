@@ -45,7 +45,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality, previewWithdrawal,
                appendRule, previewRules, editRuleText, editRuleTables,
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
-               pinRange, showRanges, loadFilter, saveFilter, deleteFilter };
+               pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 
@@ -363,6 +363,7 @@ private:
         }
         SendMessageW(profile_, CB_SETCURSEL, 0, 0);
         runImport_ = makeControl(0, L"BUTTON", L"Import items", WS_TABSTOP | BS_PUSHBUTTON, startImport);
+        previewImport_ = makeControl(0, L"BUTTON", L"Check files", WS_TABSTOP | BS_PUSHBUTTON, previewImport);
         importReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"Enter an archive path and a GoMule source. D2R is detected automatically when its location is blank.",
                                     WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                                     importResults);
@@ -498,7 +499,7 @@ private:
                                     searchLabel_, search_, items_, grid_, viewChoice_, qualityFilter_, status_, previous_, next_, sourceLabel_, source_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
-                                    tablesLabel_, tables_, profileLabel_, profile_, runImport_, importReport_, withdraw_,
+                                    tablesLabel_, tables_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
                                     clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
@@ -552,6 +553,7 @@ private:
         place(profileLabel_, 22, 200, scaled(168), scaled(25));
         place(profile_, 193, 192, scaled(243), scaled(156));
         MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
+        MoveWindow(previewImport_, right - scaled(276), scaled(190), scaled(122), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
         place(categories_, 22, 147, scaled(206), tableBottom - scaled(147 + 226));
@@ -766,7 +768,7 @@ private:
         SetWindowTextW(importButton_, visible ? L"Back to archive" : L"Import GoMule");
         showBrowser(!visible);
         for (const auto control : {sourceLabel_, source_, tablesLabel_, tables_, profileLabel_, profile_,
-                                    runImport_, importReport_}) {
+                                    previewImport_, runImport_, importReport_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
         if (!visible) filter();
@@ -1395,7 +1397,7 @@ private:
         SetWindowTextW(withdrawalOut_, L"");
     }
 
-    void beginImport()
+    void beginImport(bool preview)
     {
         if (importJob_.valid()) return;
         const auto destination = readPath(pathEntry_);
@@ -1413,18 +1415,19 @@ private:
             throw std::runtime_error("Cannot start the import worker.");
         }
         try {
-            importJob_ = std::async(std::launch::async, [destination, source, profile, directory] {
+            importJob_ = std::async(std::launch::async, [destination, source, profile, directory, preview] {
                 const auto tables = bettermule::desktop::loadGameTables(directory);
-                return bettermule::importGoMuleCollection(destination, source, profile, tables);
+                return bettermule::importGoMuleCollection(destination, source, profile, tables, preview);
             });
         } catch (...) {
             KillTimer(window_, importTimer);
             throw;
         }
-        for (const auto control : {importButton_, runImport_, pathEntry_, source_, tables_, profile_}) {
+        importPreview_ = preview;
+        for (const auto control : {importButton_, previewImport_, runImport_, pathEntry_, source_, tables_, profile_}) {
             EnableWindow(control, FALSE);
         }
-        SetWindowTextW(importReport_, L"Importing GoMule items…");
+        SetWindowTextW(importReport_, preview ? L"Checking GoMule files…" : L"Importing GoMule items…");
     }
 
     void finishImport()
@@ -1433,11 +1436,12 @@ private:
             return;
         }
         KillTimer(window_, importTimer);
-        for (const auto control : {importButton_, runImport_, pathEntry_, source_, tables_, profile_}) {
+        for (const auto control : {importButton_, previewImport_, runImport_, pathEntry_, source_, tables_, profile_}) {
             EnableWindow(control, TRUE);
         }
         const auto report = importJob_.get();
-        std::wstring details = L"Imported " + std::to_wstring(report.imported) + L" items from " +
+        std::wstring details = (importPreview_ ? L"Ready to import " : L"Imported ") +
+            std::to_wstring(report.imported) + L" items · " +
             std::to_wstring(report.files.size()) + L" files\r\n" + std::to_wstring(report.repeated) +
             L" already imported · " + std::to_wstring(report.empty) + L" empty · " +
             std::to_wstring(report.failed) + L" failed\r\n\r\n";
@@ -1446,10 +1450,10 @@ private:
             if (!file.error.empty()) details += wide(file.error);
             else if (file.batch.repeated) details += L"Already imported";
             else if (file.batch.count == 0) details += L"Empty";
-            else details += std::to_wstring(file.batch.count) + L" items imported";
+            else details += std::to_wstring(file.batch.count) + (importPreview_ ? L" items ready" : L" items imported");
             details += L"\r\n";
         }
-        if (report.imported || report.repeated) {
+        if (!importPreview_ && (report.imported || report.repeated)) {
             try {
                 load(readPath(pathEntry_));
             } catch (const std::exception& error) {
@@ -1992,7 +1996,8 @@ private:
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
             case characterPreview: showStorageMenu(); return 0;
-            case startImport: beginImport(); return 0;
+            case startImport: beginImport(false); return 0;
+            case previewImport: beginImport(true); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case clearPicks:
                 picks_.clear();
@@ -2170,7 +2175,7 @@ private:
     bettermule::desktop::ItemPopup gridPopup_;
     std::vector<bettermule::desktop::ItemVisual> gridItems_;
     HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
-         profileLabel_{}, profile_{}, runImport_{}, importReport_{};
+         profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
     HWND withdraw_{}, clearPicks_{}, withdrawalBack_{}, withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
@@ -2204,6 +2209,7 @@ private:
     bettermule::SaveBuffer loadedWithdrawalStash_;
     std::vector<std::size_t> withdrawalTabs_;
     std::future<bettermule::GoMuleImportReport> importJob_;
+    bool importPreview_ = false;
     HFONT font_{}, titleFont_{};
     UINT dpi_ = 96;
     fs::path path_;

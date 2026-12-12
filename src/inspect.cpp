@@ -337,7 +337,7 @@ int archiveWithdraw(bool shared, bool preview, const fs::path& archive, const fs
 }
 
 int archiveImportGoMule(const fs::path& archive, const fs::path& source,
-                        const fs::path& profileName, const fs::path& tableDirectory)
+                        const fs::path& profileName, const fs::path& tableDirectory, bool preview)
 {
     try {
         const auto mode = profileName.string();
@@ -348,7 +348,7 @@ int archiveImportGoMule(const fs::path& archive, const fs::path& source,
         }
         const bettermule::CharacterProfile profile{expansion ? 2u : 3u, mode.ends_with("-hc")};
         const auto tables = bettermule::GameTables::fromDirectory(tableDirectory);
-        const auto report = bettermule::importGoMuleCollection(archive, source, profile, tables);
+        const auto report = bettermule::importGoMuleCollection(archive, source, profile, tables, preview);
         for (const auto& file : report.files) {
             const auto filename = file.source.filename().u8string();
             const std::string name(filename.begin(), filename.end());
@@ -356,12 +356,14 @@ int archiveImportGoMule(const fs::path& archive, const fs::path& source,
                 std::cerr << name << ": " << file.error << '\n';
             } else if (file.batch.count == 0) {
                 std::cout << name << ": empty\n";
+            } else if (preview && !file.batch.repeated) {
+                std::cout << name << ": ready_items=" << file.batch.count << '\n';
             } else {
                 std::cout << name << ": batch=" << file.batch.batch << " items=" << file.batch.count
                           << " already_imported=" << std::boolalpha << file.batch.repeated << '\n';
             }
         }
-        std::cout << "files=" << report.files.size() << " imported_items=" << report.imported
+        std::cout << "files=" << report.files.size() << (preview ? " ready_items=" : " imported_items=") << report.imported
                   << " repeated_files=" << report.repeated << " empty_files=" << report.empty
                   << " failed_files=" << report.failed << '\n';
         return report.failed == 0 ? 0 : 1;
@@ -642,8 +644,9 @@ int main(int argc, char* argv[])
     if (argc == 9 && operation == "--archive-deposit-stack" && fs::path{argv[7]} == "--tables") {
         return archiveDeposit(argv[2], argv[3], argv[5], argv[8], argv[4], argv[6]);
     }
-    if (argc == 7 && operation == "--archive-import-gomule" && fs::path{argv[5]} == "--tables") {
-        return archiveImportGoMule(argv[2], argv[3], argv[4], argv[6]);
+    if (argc == 7 && (operation == "--archive-import-gomule" || operation == "--archive-preview-gomule") &&
+        fs::path{argv[5]} == "--tables") {
+        return archiveImportGoMule(argv[2], argv[3], argv[4], argv[6], operation == "--archive-preview-gomule");
     }
     if (argc >= 3 && operation == "--archive-list") {
         return archiveList(argv[2], std::vector<fs::path>(argv + 3, argv + argc));
@@ -703,6 +706,8 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-deposit-stack <archive> <stash.d2i> "
                  "<tab> <item-index> <quantity> --tables <directory>\n"
                  "       bettermule-inspect --archive-import-gomule <archive> <stash.d2x|directory> "
+                 "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
+                 "       bettermule-inspect --archive-preview-gomule <archive> <stash.d2x|directory> "
                  "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
                  "       bettermule-inspect --archive-set-rules <archive> <rules.txt> --tables <directory>\n"
                  "       bettermule-inspect --archive-preview-rules <archive> <rules.txt> --tables <directory>\n"

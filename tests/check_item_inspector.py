@@ -715,6 +715,14 @@ def check_gomule_import(executable, root):
     def import_from(path, profile="warlock-sc"):
         return run("--archive-import-gomule", database, path, profile, "--tables", tables)
 
+    def preview_from(path):
+        return run("--archive-preview-gomule", database, path, "warlock-sc", "--tables", tables)
+
+    preview = preview_from(source)
+    assert preview.returncode == 1 and "broken.d2x:" in preview.stderr, preview
+    assert "files=5 ready_items=4 repeated_files=0 empty_files=1 failed_files=1" in preview.stdout
+    assert not database.exists()
+    assert all(path.read_bytes() == data for path, data in original.items())
     assert import_from(broken).returncode == 1
     assert not database.exists()
     assert import_from(mixed, "unknown").returncode == 1
@@ -729,6 +737,11 @@ def check_gomule_import(executable, root):
     result = import_from(source)
     assert result.returncode == 1 and "broken.d2x:" in result.stderr, result
     assert "files=5 imported_items=2 repeated_files=1 empty_files=1 failed_files=1" in result.stdout
+    saved_archive = database.read_bytes()
+    preview = preview_from(source)
+    assert preview.returncode == 1
+    assert "files=5 ready_items=0 repeated_files=3 empty_files=1 failed_files=1" in preview.stdout
+    assert database.read_bytes() == saved_archive
     assert "different profile" in import_from(mixed, "warlock-hc").stderr
     assert "filename prefix" in import_from(other, "warlock-hc").stderr
     assert "stash era" in import_from(mixed, "expansion-sc").stderr
@@ -736,6 +749,7 @@ def check_gomule_import(executable, root):
     for changed in (gomule_stash(armor), gomule_stash()):
         mixed.write_bytes(changed)
         assert "changed after import" in import_from(mixed).stderr
+        assert "changed after import" in preview_from(mixed).stderr
     mixed.write_bytes(original[mixed])
     assert "no edited save" in run("--archive-export", database, "1", root / "invalid-export").stderr
     assert not (root / "invalid-export").exists()
@@ -762,6 +776,12 @@ def check_gomule_import(executable, root):
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT count(*) FROM deposits").fetchone() == (3,)
 
+    rules = source / "sort-rules.txt"
+    rules.write_text("Runes | type=rune\n", encoding="utf-8")
+    sorted_items = run("--archive-set-rules", database, rules, "--tables", tables)
+    assert sorted_items.returncode == 0, sorted_items.stderr
+    assert "archive items=3" in run("--archive-list", database, "--category", "Runes").stdout
+
     withdraw = run("--archive-withdraw", database, hero, "inventory", "1,2", "--tables", tables)
     assert withdraw.returncode == 0, withdraw.stderr
     output = root / "gomule-withdrawal"
@@ -776,6 +796,19 @@ def check_gomule_import(executable, root):
     assert "archive items=2" in run("--archive-list", database).stdout
     assert hero.read_bytes() == character(105, (), era=3)
 
+    target = source / "ModernSharedStashSoftCoreV2.d2i"
+    normal = stash_tab(0, 105, item_list())
+    target.write_bytes(normal + stash_tab(1, 105, item_list(compact_rune(105, stack=7))))
+    args = (database, target, "2", "3,4", "--tables", tables)
+    plan = run("--archive-preview-withdrawal-shared", *args)
+    assert plan.returncode == 0 and "stack=r01 before=7 added=2 after=9" in plan.stdout, plan
+    assert run("--archive-withdraw-shared", *args).returncode == 0
+    out = root / "gomule-stack-withdrawal"
+    assert run("--archive-export-withdrawal", database, "2", out).returncode == 0
+    assert (out / "saves" / target.name).read_bytes() == normal + stash_tab(1, 105, item_list(compact_rune(105, stack=9)))
+    assert target.read_bytes() == normal + stash_tab(1, 105, item_list(compact_rune(105, stack=7)))
+    assert "archive items=0" in run("--archive-list", database).stdout
+
     previous = root / "gomule-upgrade.sqlite3"
     previous_hero = root / "GoMuleUpgradeQA.d2s"
     previous_hero.write_bytes(character(105, (rune,)))
@@ -785,6 +818,10 @@ def check_gomule_import(executable, root):
         db.executescript("DROP INDEX gomule_source; ALTER TABLE deposits DROP COLUMN gomule; "
                          "PRAGMA user_version=3;")
     assert "archive items=1" in run("--archive-list", previous).stdout
+    before_upgrade = previous.read_bytes()
+    preview = run("--archive-preview-gomule", previous, mixed, "warlock-sc", "--tables", tables)
+    assert preview.returncode == 0 and "ready_items=2" in preview.stdout, preview
+    assert previous.read_bytes() == before_upgrade
     upgraded = run("--archive-import-gomule", previous, mixed, "warlock-sc", "--tables", tables)
     assert upgraded.returncode == 0, upgraded.stderr
     assert "archive items=3" in run("--archive-list", previous).stdout

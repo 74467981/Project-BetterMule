@@ -542,9 +542,9 @@ ArchiveBatch depositSharedStack(const std::filesystem::path& archive, SaveBytes 
                            profile, units, indices, true);
 }
 
-ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
-                              const std::filesystem::path& source, CharacterProfile profile,
-                              const GameTables& tables)
+static ArchiveBatch processGoMuleFile(const std::filesystem::path& archive, SaveBytes stash,
+                                     const std::filesystem::path& source, CharacterProfile profile,
+                                     const GameTables& tables, bool preview)
 {
     const auto name = checkedFilename(source.filename(), false);
     if (name.empty() || (profile.era != 2 && profile.era != 3)) {
@@ -560,8 +560,8 @@ ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes s
     for (const auto& item : list.items) {
         checkItem(item, &tables, true);
     }
-    if (list.items.empty() && !std::filesystem::exists(archive)) {
-        return {0, 0, false};
+    if ((preview || list.items.empty()) && !std::filesystem::exists(archive)) {
+        return {0, list.items.size(), false};
     }
     const auto canonicalPath = std::filesystem::canonical(source).u8string();
     const std::string sourceKey(canonicalPath.begin(), canonicalPath.end());
@@ -571,10 +571,15 @@ ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes s
     snapshot.push_back(0);
     snapshot.insert(snapshot.end(), stash.begin(), stash.end());
 
-    Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
-    Transaction transaction(db);
-    checkSchema(db, true);
-    {
+    Database db(archive, preview ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    std::optional<Transaction> transaction;
+    if (!preview) transaction.emplace(db);
+    // A blank SQLite file is also a valid destination for a first import.
+    if (preview && readInteger(db, "PRAGMA application_id") == 0 &&
+        readInteger(db, "PRAGMA user_version") == 0 && readInteger(db, "SELECT count(*) FROM sqlite_schema") == 0) {
+        return {0, list.items.size(), false};
+    }
+    if (checkSchema(db, !preview) >= 4) {
         Statement existing(db, "SELECT id, era, hardcore, original FROM deposits "
                                "WHERE gomule = 1 AND selection = ?1");
         existing.bind(1, sourceKey);
@@ -588,20 +593,27 @@ ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes s
             return {existing.integer(0), list.items.size(), true};
         }
     }
-    if (list.items.empty()) {
-        return {0, 0, false};
+    if (preview || list.items.empty()) {
+        return {0, list.items.size(), false};
     }
     std::vector<std::size_t> indices(list.items.size());
     std::iota(indices.begin(), indices.end(), std::size_t{1});
     const auto batch = insertDeposit(db, name, snapshot, stash, {}, sourceKey, profile, list, indices, true);
-    transaction.commit();
+    transaction->commit();
     return {batch, list.items.size(), false};
+}
+
+ArchiveBatch importGoMuleItems(const std::filesystem::path& archive, SaveBytes stash,
+                              const std::filesystem::path& source, CharacterProfile profile,
+                              const GameTables& tables)
+{
+    return processGoMuleFile(archive, stash, source, profile, tables, false);
 }
 
 GoMuleImportReport importGoMuleCollection(const std::filesystem::path& archive,
                                           const std::filesystem::path& source,
                                           CharacterProfile profile,
-                                          const GameTables& tables)
+                                          const GameTables& tables, bool preview)
 {
     const auto isGoMule = [](const std::filesystem::path& path) {
         auto extension = path.extension().u8string();
@@ -628,7 +640,7 @@ GoMuleImportReport importGoMuleCollection(const std::filesystem::path& archive,
     for (auto& stash : stashes) {
         auto& file = report.files.emplace_back(GoMuleImportFile{std::move(stash), {}, {}});
         try {
-            file.batch = importGoMuleItems(archive, readSave(file.source), file.source, profile, tables);
+            file.batch = processGoMuleFile(archive, readSave(file.source), file.source, profile, tables, preview);
             if (file.batch.repeated) {
                 ++report.repeated;
             } else if (file.batch.count == 0) {
