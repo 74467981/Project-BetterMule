@@ -92,6 +92,8 @@ Paste an archive path into **Archive file** and choose **Open file**. The archiv
 
 Use **Select page** to mark the current page of filtered results in either view. Once every item on that page is selected, **Clear page** clears those marks. Selections from other pages and filters stay in the batch. **Review batch** shows every selected item together. Click a card or uncheck a row to remove it from the batch. **Back to results** restores the filters and browsing position.
 
+Use **Export report…** to save a UTF-8 text report of all filtered results, including other pages. In **Review batch**, it exports the entire withdrawal batch instead. Each entry includes the item name, code, quality, level, category, archive ID and decoded properties where available. Choose a new filename to keep earlier reports.
+
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 
 ### Compare items by property

@@ -46,7 +46,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                appendRule, previewRules, editRuleText, editRuleTables,
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
-               browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview };
+               browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -359,6 +359,7 @@ private:
         withdraw_ = makeControl(0, L"BUTTON", L"Withdraw selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, withdrawPane);
         clearPicks_ = makeControl(0, L"BUTTON", L"Clear all", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearPicks);
         reviewPicks_ = makeControl(0, L"BUTTON", L"Review batch", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, togglePickReview);
+        report_ = makeControl(0, L"BUTTON", L"Export report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportReport);
         reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
         source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
@@ -513,7 +514,8 @@ private:
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
-                                    clearPicks_, reviewPicks_, reviewLabel_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
+                                    clearPicks_, reviewPicks_, reviewLabel_, report_, withdrawalBack_,
+                                    withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_, rulesAppend_,
@@ -570,10 +572,11 @@ private:
         MoveWindow(previewImport_, right - scaled(276), scaled(190), scaled(122), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
-        place(categories_, 22, 147, scaled(206), tableBottom - scaled(147 + 226));
-        MoveWindow(backupButton_, scaled(22), tableBottom - scaled(216), scaled(206), scaled(31), TRUE);
-        MoveWindow(goldButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31), TRUE);
-        MoveWindow(historyButton_, scaled(22), tableBottom - scaled(142), scaled(206), scaled(31), TRUE);
+        place(categories_, 22, 147, scaled(206), tableBottom - scaled(147 + 263));
+        MoveWindow(backupButton_, scaled(22), tableBottom - scaled(253), scaled(206), scaled(31), TRUE);
+        MoveWindow(goldButton_, scaled(22), tableBottom - scaled(216), scaled(206), scaled(31), TRUE);
+        MoveWindow(historyButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31), TRUE);
+        MoveWindow(report_, scaled(22), tableBottom - scaled(142), scaled(206), scaled(31), TRUE);
         MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
         MoveWindow(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31), TRUE);
@@ -797,7 +800,7 @@ private:
     {
         for (const auto control : {open_, refresh_, characterButton_,
                                     viewChoice_, status_, previous_, next_, pagePicks_, withdraw_, clearPicks_, reviewPicks_,
-                                    rulesButton_, historyButton_,
+                                    rulesButton_, historyButton_, report_,
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
@@ -1773,6 +1776,7 @@ private:
             if (unreadable_) status += L"  ·  " + std::to_wstring(unreadable_) + L" without property data";
         }
         SetWindowTextW(status_, rangeError_.empty() ? status.c_str() : rangeError_.c_str());
+        EnableWindow(report_, !visible_.empty() && rangeError_.empty());
         updatePicks();
     }
 
@@ -1869,26 +1873,81 @@ private:
         return {x, y, x + scaled(96), y + scaled(gridStride()) - scaled(6)};
     }
 
+    bettermule::desktop::ItemVisual itemVisual(const Row& row) const
+    {
+        bettermule::desktop::ItemVisual visual;
+        visual.name = row.name;
+        visual.code = row.cells[0];
+        visual.quality = row.quality;
+        visual.summary = row.cells[2] + L"  ·  Item level " + row.cells[3];
+        if (archiveTables_) {
+            try {
+                visual = bettermule::desktop::describeItem(
+                    bettermule::readArchivedItem(row.record, &*archiveTables_), *archiveTables_);
+            } catch (const std::runtime_error&) {
+                visual.properties = L"Full properties could not be decoded.";
+            }
+        } else {
+            visual.properties = L"Game data is unavailable.";
+        }
+        visual.summary += L"\r\n" + row.cells[4] + L"  ·  Archive #" + row.cells[5];
+        return visual;
+    }
+
+    void writeReport()
+    {
+        if (!browsing() || visible_.empty() || !rangeError_.empty()) return;
+        resetGridHover();
+        std::wstring name(32768, L'\0');
+        const auto suggested = reviewingPicks_ ? L"BetterMule-batch.txt" : L"BetterMule-results.txt";
+        std::copy_n(suggested, std::wcslen(suggested), name.begin());
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = window_;
+        dialog.lpstrTitle = reviewingPicks_ ? L"Export withdrawal batch" : L"Export filtered results (all pages)";
+        dialog.lpstrFilter = L"Text report (*.txt)\0*.txt\0";
+        dialog.lpstrDefExt = L"txt";
+        dialog.lpstrFile = name.data();
+        dialog.nMaxFile = static_cast<DWORD>(name.size());
+        dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        if (!GetSaveFileNameW(&dialog)) {
+            if (CommDlgExtendedError()) throw std::runtime_error("Cannot show the report export dialog.");
+            return;
+        }
+        const auto file = CreateFileW(name.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            if (GetLastError() == ERROR_FILE_EXISTS) throw std::runtime_error("Choose a new report filename.");
+            throw std::runtime_error("Cannot create the report in that folder.");
+        }
+        const auto append = [&](std::wstring_view part) {
+            const auto bytes = utf8(part);
+            DWORD written = 0;
+            if (!WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
+                written != bytes.size()) throw std::runtime_error("Could not write the report.");
+        };
+        const auto count = std::to_wstring(visible_.size()) + (visible_.size() == 1 ? L" item" : L" items");
+        try {
+            append(std::wstring{L"\ufeffBetterMule item report\r\n"} +
+                (reviewingPicks_ ? L"Withdrawal batch" : L"Filtered results (all pages)") +
+                L" · " + count + L"\r\n\r\n");
+            for (const auto index : visible_) append(itemVisual(rows_[index]).detailText() + L"\r\n\r\n");
+            if (!FlushFileBuffers(file)) throw std::runtime_error("Could not save the report.");
+        } catch (...) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+            CloseHandle(file);
+            throw;
+        }
+        CloseHandle(file);
+        const auto status = L"Exported report with " + count + L".";
+        SetWindowTextW(status_, status.c_str());
+    }
+
     void renderGrid(std::size_t first, std::size_t end)
     {
         for (auto index = first; index < end; ++index) {
-            const auto& row = rows_[visible_[index]];
-            bettermule::desktop::ItemVisual visual;
-            visual.name = row.name;
-            visual.code = row.cells[0];
-            visual.quality = row.quality;
-            visual.summary = row.cells[2] + L"  ·  Item level " + row.cells[3];
-            if (archiveTables_) {
-                try {
-                    visual = bettermule::desktop::describeItem(
-                        bettermule::readArchivedItem(row.record, &*archiveTables_), *archiveTables_);
-                } catch (const std::runtime_error&) {
-                    visual.properties = L"Full properties could not be decoded.";
-                }
-            }
-            if (!archiveTables_) visual.properties = L"Game data is unavailable for this preview.";
-            visual.summary += L"\r\n" + row.cells[4] + L"  ·  Archive #" + row.cells[5];
-            gridItems_.push_back(std::move(visual));
+            gridItems_.push_back(itemVisual(rows_[visible_[index]]));
         }
         artwork_.cachePage(gridItems_);
         InvalidateRect(grid_, nullptr, FALSE);
@@ -2114,6 +2173,7 @@ private:
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case togglePagePicks: changePagePicks(); return 0;
             case togglePickReview: toggleReview(); return 0;
+            case exportReport: writeReport(); return 0;
             case clearPicks:
                 picks_.clear();
                 if (reviewingPicks_) filter();
@@ -2292,7 +2352,8 @@ private:
     std::vector<bettermule::desktop::ItemVisual> gridItems_;
     HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
-    HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, withdrawalBack_{}, withdrawalFileLabel_{}, withdrawalFile_{},
+    HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, report_{}, withdrawalBack_{},
+         withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
          withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{};

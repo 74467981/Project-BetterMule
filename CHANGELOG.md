@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added UTF-8 text reports for archive search results and withdrawal batches. Reports include all pages in the current scope and decoded item properties where available.
+
 - Added **Review batch** to inspect and trim a withdrawal selection across pages and filters. Returning to results restores the previous filters and page.
 
 - Added **Select page** and **Clear page** to the archive grid and list. The controls apply to the current filtered page and preserve selections elsewhere in the collection.
