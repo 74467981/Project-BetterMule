@@ -45,7 +45,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality, previewWithdrawal,
                appendRule, previewRules, editRuleText, editRuleTables,
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
-               pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport };
+               pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables, browseWithdrawalTables, browseRuleTables };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 
@@ -355,6 +355,7 @@ private:
         source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
         tablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         tables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importTables);
+        tablesBrowse_ = makeControl(0, L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseImportTables);
         profileLabel_ = makeControl(0, L"STATIC", L"Collection profile", SS_LEFT);
         profile_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, importProfile);
         for (const auto* label : {L"Select a profile", L"Warlock · Softcore", L"Warlock · Hardcore",
@@ -372,6 +373,7 @@ private:
         withdrawalFile_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawFile);
         withdrawalTablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         withdrawalTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawTables);
+        withdrawalTablesBrowse_ = makeControl(0, L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseWithdrawalTables);
         withdrawalOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
         withdrawalOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawOutput);
         withdrawalTargetLabel_ = makeControl(0, L"STATIC", L"Place items in", SS_LEFT);
@@ -391,6 +393,7 @@ private:
         rulesCancel_ = makeControl(0, L"BUTTON", L"Cancel edits", WS_TABSTOP | BS_PUSHBUTTON, cancelRules);
         rulesTablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, editRuleTables);
+        rulesTablesBrowse_ = makeControl(0, L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseRuleTables);
         constexpr std::array fields{L"Category", L"Type code", L"Item code", L"Quality", L"Min level", L"Max level"};
         for (std::size_t index = 0; index < fields.size(); ++index) {
             ruleLabels_[index] = makeControl(0, L"STATIC", fields[index], SS_LEFT);
@@ -499,11 +502,11 @@ private:
                                     searchLabel_, search_, items_, grid_, viewChoice_, qualityFilter_, status_, previous_, next_, sourceLabel_, source_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
-                                    tablesLabel_, tables_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
+                                    tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
                                     clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
-                                    withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
+                                    withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
-                                    rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesText_, rulesAppend_,
+                                    rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_, rulesAppend_,
                                     rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, historyButton_, historyBack_, historyListLabel_,
                                     historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_,
                                     historyKindLabel_, historyKind_,
@@ -549,7 +552,8 @@ private:
         place(sourceLabel_, 22, 116, scaled(168), scaled(25));
         place(source_, 193, 108, right - scaled(193), scaled(31));
         place(tablesLabel_, 22, 158, scaled(168), scaled(25));
-        place(tables_, 193, 150, right - scaled(193), scaled(31));
+        place(tables_, 193, 150, right - scaled(294), scaled(31));
+        MoveWindow(tablesBrowse_, right - scaled(92), scaled(150), scaled(92), scaled(31), TRUE);
         place(profileLabel_, 22, 200, scaled(168), scaled(25));
         place(profile_, 193, 192, scaled(243), scaled(156));
         MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
@@ -596,7 +600,8 @@ private:
         place(withdrawalFileLabel_, 22, 116, scaled(168), scaled(25));
         place(withdrawalFile_, 193, 108, right - scaled(193), scaled(31));
         place(withdrawalTablesLabel_, 22, 158, scaled(168), scaled(25));
-        place(withdrawalTables_, 193, 150, right - scaled(193), scaled(31));
+        place(withdrawalTables_, 193, 150, right - scaled(294), scaled(31));
+        MoveWindow(withdrawalTablesBrowse_, right - scaled(92), scaled(150), scaled(92), scaled(31), TRUE);
         place(withdrawalOutLabel_, 22, 200, scaled(168), scaled(25));
         place(withdrawalOut_, 193, 192, right - scaled(193), scaled(31));
         place(withdrawalTargetLabel_, 22, 242, scaled(168), scaled(25));
@@ -614,7 +619,8 @@ private:
 
         MoveWindow(rulesCancel_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
         place(rulesTablesLabel_, 22, 116, scaled(168), scaled(25));
-        place(rulesTables_, 193, 108, right - scaled(193), scaled(31));
+        place(rulesTables_, 193, 108, right - scaled(294), scaled(31));
+        MoveWindow(rulesTablesBrowse_, right - scaled(92), scaled(108), scaled(92), scaled(31), TRUE);
         constexpr std::array ruleWidths{150, 100, 100, 114, 68, 68};
         int ruleX = 22;
         for (std::size_t index = 0; index < ruleWidths.size(); ++index) {
@@ -767,7 +773,7 @@ private:
         importVisible_ = visible;
         SetWindowTextW(importButton_, visible ? L"Back to archive" : L"Import GoMule");
         showBrowser(!visible);
-        for (const auto control : {sourceLabel_, source_, tablesLabel_, tables_, profileLabel_, profile_,
+        for (const auto control : {sourceLabel_, source_, tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_,
                                     previewImport_, runImport_, importReport_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
@@ -790,7 +796,7 @@ private:
 
     void showRuleControls(bool visible)
     {
-        for (const auto control : {rulesCancel_, rulesTablesLabel_, rulesTables_, rulesText_,
+        for (const auto control : {rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_,
                                     rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, rulesAppend_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
@@ -1222,7 +1228,7 @@ private:
         ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
         EnableWindow(pathEntry_, !visible);
         for (const auto control : {withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
-                                    withdrawalTables_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
+                                    withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalRun_, withdrawalPreview_, withdrawalReport_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
@@ -1368,7 +1374,7 @@ private:
                     static_cast<bettermule::CharacterDestination>(target.slot), std::move(ids), &data);
             clearWithdrawalPreview();
             EnableWindow(withdrawalPreview_, FALSE);
-            for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTarget_, withdrawalTab_,
+            for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTablesBrowse_, withdrawalTarget_, withdrawalTab_,
                                         withdrawalReadTabs_}) EnableWindow(control, FALSE);
             SetWindowTextW(withdrawalRun_, L"Retry export");
         }
@@ -1390,7 +1396,7 @@ private:
     {
         pendingWithdrawal_.reset();
         picks_.clear();
-        for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTarget_, withdrawalTab_,
+        for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTablesBrowse_, withdrawalTarget_, withdrawalTab_,
                                     withdrawalReadTabs_}) EnableWindow(control, TRUE);
         SetWindowTextW(withdrawalRun_, L"Withdraw items");
         EnableWindow(withdrawalRun_, FALSE);
@@ -1424,7 +1430,7 @@ private:
             throw;
         }
         importPreview_ = preview;
-        for (const auto control : {importButton_, previewImport_, runImport_, pathEntry_, source_, tables_, profile_}) {
+        for (const auto control : {importButton_, previewImport_, runImport_, pathEntry_, source_, tables_, tablesBrowse_, profile_}) {
             EnableWindow(control, FALSE);
         }
         SetWindowTextW(importReport_, preview ? L"Checking GoMule files…" : L"Importing GoMule items…");
@@ -1436,7 +1442,7 @@ private:
             return;
         }
         KillTimer(window_, importTimer);
-        for (const auto control : {importButton_, previewImport_, runImport_, pathEntry_, source_, tables_, profile_}) {
+        for (const auto control : {importButton_, previewImport_, runImport_, pathEntry_, source_, tables_, tablesBrowse_, profile_}) {
             EnableWindow(control, TRUE);
         }
         const auto report = importJob_.get();
@@ -1998,6 +2004,9 @@ private:
             case characterPreview: showStorageMenu(); return 0;
             case startImport: beginImport(false); return 0;
             case previewImport: beginImport(true); return 0;
+            case browseImportTables: bettermule::desktop::browseGameFolder(window_, tables_); return 0;
+            case browseWithdrawalTables: bettermule::desktop::browseGameFolder(window_, withdrawalTables_); return 0;
+            case browseRuleTables: bettermule::desktop::browseGameFolder(window_, rulesTables_); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case clearPicks:
                 picks_.clear();
@@ -2210,6 +2219,7 @@ private:
     std::vector<std::size_t> withdrawalTabs_;
     std::future<bettermule::GoMuleImportReport> importJob_;
     bool importPreview_ = false;
+    HWND tablesBrowse_{}, withdrawalTablesBrowse_{}, rulesTablesBrowse_{};
     HFONT font_{}, titleFont_{};
     UINT dpi_ = 96;
     fs::path path_;

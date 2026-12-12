@@ -168,35 +168,46 @@ std::string GameArchive::read(const std::string& path, unsigned maxBytes) const
 GameTables loadGameTables(const fs::path& directory, unsigned version, fs::path* sourceInstallation)
 {
     if (sourceInstallation) sourceInstallation->clear();
-    if (!directory.empty()) {
-        if (isFile(directory / L"itemstatcost.txt")) return GameTables::fromDirectory(directory);
-        if (isInstallation(directory)) {
-            auto tables = fromInstallation(directory, version);
-            if (sourceInstallation) *sourceInstallation = directory;
-            return tables;
-        }
-        throw std::runtime_error("Enter the folder containing D2R.exe or matching exported game tables.");
-    }
-
-    // Keep an automatically selected stock table set ready for subsequent operations in this session.
+    // Keep successful stock installations per save version for the duration of the session.
     static std::unordered_map<unsigned, std::pair<fs::path, GameTables>> automatic;
     static std::mutex cacheMutex;
-    const std::lock_guard lock(cacheMutex);
-    if (const auto cached = automatic.find(version); cached != automatic.end()) {
-        if (sourceInstallation) *sourceInstallation = cached->second.first;
-        return cached->second.second;
+    const auto remember = [&](const fs::path& installation, GameTables tables) {
+        if (sourceInstallation) *sourceInstallation = installation;
+        const std::lock_guard lock(cacheMutex);
+        return automatic.insert_or_assign(version, std::pair{installation, std::move(tables)}).first->second.second;
+    };
+    if (!directory.empty()) {
+        auto location = directory;
+        if (_wcsicmp(location.filename().c_str(), L"D2R.exe") == 0 && isFile(location)) {
+            location = location.parent_path();
+            if (location.empty()) location = fs::current_path();
+        }
+        if (isFile(location / L"itemstatcost.txt")) return GameTables::fromDirectory(location);
+        if (isInstallation(location)) {
+            location = fs::absolute(location).lexically_normal();
+            return remember(location, fromInstallation(location, version));
+        }
+        const auto exported = location / L"data" / L"global" / L"excel";
+        if (isFile(exported / L"itemstatcost.txt")) return GameTables::fromDirectory(exported);
+        throw std::runtime_error("Use Browse to choose the folder containing D2R.exe or the matching exported tables.");
+    }
+
+    {
+        const std::lock_guard lock(cacheMutex);
+        if (const auto cached = automatic.find(version); cached != automatic.end()) {
+            if (sourceInstallation) *sourceInstallation = cached->second.first;
+            return cached->second.second;
+        }
     }
     std::string lastError;
     for (const auto& installation : installations()) {
         try {
-            auto tables = fromInstallation(installation, version);
-            if (sourceInstallation) *sourceInstallation = installation;
-            return automatic.try_emplace(version, installation, std::move(tables)).first->second.second;
+            return remember(installation, fromInstallation(installation, version));
         } catch (const std::runtime_error& error) {
             lastError = error.what();
         }
     }
-    const auto hint = "Enter the folder containing D2R.exe under D2R location and try again.";
+    const auto hint = "Use Browse beside D2R location to choose the game folder, then retry.";
     throw std::runtime_error(lastError.empty() ? std::string{"D2R was not found. "} + hint : lastError + " " + hint);
 }
 

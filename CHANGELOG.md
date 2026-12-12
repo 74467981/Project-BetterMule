@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a folder picker beside **D2R location** in storage, import, withdrawal, and sorting rules. A pasted `D2R.exe` path and an exported root containing `data/global/excel` also work. A successfully opened game installation is available to other windows for the matching save version during the session.
+
 - Added a Windows x64 portable packaging script. It builds the desktop app and inspector with static libraries, checks their DLL imports, and creates a ZIP with documentation, notices and the exact source revision.
 
 - Added **Check files** and `--archive-preview-gomule` to validate GoMule stashes before import. The report identifies ready items, earlier imports, empty files, and per-file errors. The test suite now covers importing and sorting one collection before exporting items to both a hero and a Warlock stack tab.

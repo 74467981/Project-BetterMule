@@ -27,7 +27,7 @@ The Windows desktop preview opens an existing BetterMule archive or imports a Go
 
 Extract the entire Windows x64 ZIP to a folder where you can write files and open `BetterMule.exe`. The package targets 64-bit Windows 10 and 11. It includes the command-line inspector, changelog, license, third-party notices and the source revision in `BUILD.txt`. D2R game tables and artwork are read from your local installation or supplied folders.
 
-On first use, open a copy of an offline character or stash. Leave **D2R location** blank to try automatic detection. If the game is elsewhere, enter the folder containing `D2R.exe` and choose **Load preview**.
+On first use, open a copy of an offline character or stash. Leave **D2R location** blank to try automatic detection. If the game is elsewhere, click **Browse** beside **D2R location**, select the folder containing `D2R.exe`, and choose **Load preview**.
 
 To build a portable ZIP, set up the compiler, static libraries and pinned CascLib described below. Run the packaging script from a committed source tree.
 
@@ -70,7 +70,7 @@ Run `BetterMule.exe` and choose **Open file** to open an offline character (`.d2
 
 Each save opened from the main window has its own movable, resizable window with the save filename in its title. Use **Storage windows** to open another save, restore a minimized window, or arrange the open windows. **Tile side by side** is available when the monitor can fit the windows at their minimum sizes. **Cascade storage windows** works in a smaller space. Use **Browse** in a storage window to replace the save in that window.
 
-Leave **D2R location** blank for automatic detection. BetterMule reads the tables it needs from the installed game archives using CascLib. If detection misses your installation, enter the folder containing `D2R.exe` in **D2R location** and click **Load preview**. Use a Reign of the Warlock installation for v105 or a pre-Warlock installation for v99. For modded saves, enter the folder containing the matching exported tables. BetterMule reads the game installation and previewed saves without changing them.
+Leave **D2R location** blank for automatic detection. BetterMule reads its tables from the installed game archives using CascLib. Click **Browse** to choose an installation folder, or paste the full path to `D2R.exe`. When a stock installation loads successfully, other windows can use it with a blank location for the same save version until the app closes. Use a Reign of the Warlock installation for v105 or a pre-Warlock installation for v99. For modded saves, choose the matching exported tables folder or the exported root containing `data/global/excel`. BetterMule reads the game installation and previewed saves without changing them.
 
 To build the desktop app from source, use MinGW-w64 with static SQLite and zlib, and CMake. Fetch the pinned CascLib source and apply the read-only access patch once.
 

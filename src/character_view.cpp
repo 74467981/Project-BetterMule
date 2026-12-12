@@ -38,6 +38,7 @@ constexpr int browseSave = 217;
 constexpr int clearMarks = 218;
 constexpr int moveItems = 219;
 constexpr int previousStacks = 220, nextStacks = 221, fullStack = 222;
+constexpr int browseTables = 223;
 constexpr UINT_PTR hoverTimer = 1;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
@@ -237,6 +238,7 @@ private:
         browse_ = control(L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseSave);
         tablesLabel_ = control(L"STATIC", L"D2R location", SS_LEFT);
         tables_ = control(L"EDIT", initialTables_.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 203, WS_EX_CLIENTEDGE);
+        tablesBrowse_ = control(L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseTables);
         SendMessageW(tables_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Automatic · or select the folder containing D2R.exe"));
         load_ = control(L"BUTTON", L"Load preview", WS_TABSTOP | BS_PUSHBUTTON, loadCharacter);
         artworkLabel_ = control(L"STATIC", L"Artwork folder", SS_LEFT);
@@ -299,7 +301,7 @@ private:
     {
         const auto font = CreateFontW(-scale(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
-        for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, load_, tabLabel_, tabChoice_,
+        for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, tablesBrowse_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stackBack_, stackNext_, stackPageLabel_, stackAll_,
                                  details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
                                  move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
@@ -327,7 +329,8 @@ private:
         place(browse_, right - scale(227), scale(16), scale(92), scale(31));
         place(load_, right - scale(126), scale(16), scale(126), scale(31));
         place(tablesLabel_, left, scale(62), scale(144), scale(26));
-        place(tables_, fieldLeft, scale(55), right - fieldLeft, scale(31));
+        place(tables_, fieldLeft, scale(55), right - fieldLeft - scale(101), scale(31));
+        place(tablesBrowse_, right - scale(92), scale(55), scale(92), scale(31));
         place(artworkLabel_, left, scale(101), scale(144), scale(26));
         place(artworkPath_, fieldLeft, scale(94), right - fieldLeft - scale(135), scale(31));
         place(artworkApply_, right - scale(126), scale(94), scale(126), scale(31));
@@ -777,6 +780,7 @@ private:
             SendMessageW(tabChoice_, CB_SETCURSEL, preferredTab, 0);
             showSharedTab();
             setLoadedPath(file);
+            loadedInstallation_ = installation;
             return;
         }
         const auto version = validateCharacterHeader(bytes);
@@ -811,6 +815,7 @@ private:
         updateDepositControls();
         layout();
         setLoadedPath(file);
+        loadedInstallation_ = installation;
     }
 
     void showTileCount()
@@ -1030,7 +1035,7 @@ private:
         EnableWindow(stackAll_, !pending_ && stack.has_value());
         EnableWindow(stackBack_, !pending_ && stackPage_ > 0);
         EnableWindow(stackNext_, !pending_ && stackPage_ + 1 < stackPages_);
-        for (const auto widget : {file_, browse_, tables_, load_, archive_, tabChoice_, stackCategory_, characterPage_}) {
+        for (const auto widget : {file_, browse_, tables_, tablesBrowse_, load_, archive_, tabChoice_, stackCategory_, characterPage_}) {
             EnableWindow(widget, !pending_);
         }
     }
@@ -1174,7 +1179,11 @@ private:
             std::ranges::any_of(other->tiles_, [](const Tile& tile) { return tile.marked; }))) {
             throw std::runtime_error("Clear the selection in the destination window before moving items.");
         }
-        if (readPath(tables_) != readPath(other->tables_))
+        std::error_code installationError;
+        const bool sameInstallation = !loadedInstallation_.empty() && !other->loadedInstallation_.empty() &&
+            fs::equivalent(loadedInstallation_, other->loadedInstallation_, installationError);
+        if (!sameInstallation && (loadedInstallation_ != other->loadedInstallation_ ||
+                                  readPath(tables_) != readPath(other->tables_)))
             throw std::runtime_error("Use the same game tables in both windows.");
         std::vector<std::size_t> indices;
         std::vector<const Tile*> selected;
@@ -1324,6 +1333,7 @@ private:
         case WM_COMMAND:
             hideTooltip();
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
+            if (LOWORD(wParam) == browseTables) { browseGameFolder(window_, tables_); return 0; }
             if (LOWORD(wParam) == browseSave) {
                 const auto path = chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
                 if (!path.empty()) SendMessageW(window_, openStorageFile, 0, reinterpret_cast<LPARAM>(&path));
@@ -1454,7 +1464,7 @@ private:
         return DefWindowProcW(window_, message, wParam, lParam);
     }
 
-    HWND window_{}, fileLabel_{}, file_{}, browse_{}, tablesLabel_{}, tables_{}, load_{}, details_{},
+    HWND window_{}, fileLabel_{}, file_{}, browse_{}, tablesLabel_{}, tables_{}, tablesBrowse_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, archiveLabel_{}, archive_{}, outputLabel_{},
          output_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
@@ -1477,7 +1487,7 @@ private:
     std::vector<EquipmentSection> corpses_;
     std::optional<EquipmentSection> mercenary_;
     std::wstring otherGearError_;
-    fs::path loadedPath_;
+    fs::path loadedPath_, loadedInstallation_;
     std::optional<SharedPreview> shared_;
     std::optional<CharacterSnapshot> snapshot_;
     std::optional<PendingDeposit> pending_;

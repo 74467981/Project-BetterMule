@@ -4,7 +4,9 @@
 
 #include <windows.h>
 #include <commdlg.h>
+#include <shobjidl.h>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -71,6 +73,37 @@ inline std::filesystem::path chooseFile(HWND owner, const wchar_t* filter)
     if (GetOpenFileNameW(&dialog)) return std::filesystem::path{filename.c_str()};
     if (CommDlgExtendedError()) throw std::runtime_error("Cannot show the Open file dialog.");
     return {};
+}
+
+inline void browseGameFolder(HWND owner, HWND entry)
+{
+    const auto init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(init)) throw std::runtime_error("Cannot initialize the Windows folder picker.");
+    struct ComSession { ~ComSession() { CoUninitialize(); } } session;
+    IFileOpenDialog* rawDialog = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&rawDialog)))) {
+        throw std::runtime_error("Cannot create the Windows folder picker.");
+    }
+    const std::unique_ptr<IFileOpenDialog, void(*)(IFileOpenDialog*)> dialog(rawDialog,
+        [](IFileOpenDialog* item) { item->Release(); });
+    if (FAILED(dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)) ||
+        FAILED(dialog->SetTitle(L"Choose the D2R installation or exported tables folder"))) {
+        throw std::runtime_error("Cannot configure the Windows folder picker.");
+    }
+    const auto result = dialog->Show(owner);
+    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
+    IShellItem* rawItem = nullptr;
+    if (FAILED(result) || FAILED(dialog->GetResult(&rawItem))) {
+        throw std::runtime_error("Cannot read the selected game folder.");
+    }
+    const std::unique_ptr<IShellItem, void(*)(IShellItem*)> item(rawItem, [](IShellItem* value) { value->Release(); });
+    PWSTR path = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+        throw std::runtime_error("Cannot read the selected game folder path.");
+    }
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> selected(path, CoTaskMemFree);
+    SetWindowTextW(entry, selected.get());
 }
 
 inline bool isStoragePath(const std::filesystem::path& path)
