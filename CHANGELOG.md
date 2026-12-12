@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a Windows x64 portable packaging script. It builds the desktop app and inspector with static libraries, checks their DLL imports, and creates a ZIP with documentation, notices and the exact source revision.
+
 - Added **Check files** and `--archive-preview-gomule` to validate GoMule stashes before import. The report identifies ready items, earlier imports, empty files, and per-file errors. The test suite now covers importing and sorting one collection before exporting items to both a hero and a Warlock stack tab.
 
 - Added drag and drop between visible storage grids. Drag a marked item to move the selection, or drag an unmarked item to move it alone. The target grid is highlighted and the move opens the placement preview.

@@ -23,6 +23,20 @@ The Windows desktop preview opens an existing BetterMule archive or imports a Go
 | Shared stash `.d2i` format 2, item version 105 | Ordinary pages and Reign of the Warlock stacks | Experimental for writable normal tabs. The archive supports rune and gem stack deposits and withdrawals with matching tables. |
 | GoMule `.d2x` v105 | Official GoMule R5.10 writer and round-trip tests | Read-only import into the internal archive. Matching tables required. |
 
+## Portable Windows preview
+
+Extract the entire Windows x64 ZIP to a folder where you can write files and open `BetterMule.exe`. The package targets 64-bit Windows 10 and 11. It includes the command-line inspector, changelog, license, third-party notices and the source revision in `BUILD.txt`. D2R game tables and artwork are read from your local installation or supplied folders.
+
+On first use, open a copy of an offline character or stash. Leave **D2R location** blank to try automatic detection. If the game is elsewhere, enter the folder containing `D2R.exe` and choose **Load preview**.
+
+To build a portable ZIP, set up the compiler, static libraries and pinned CascLib described below. Run the packaging script from a committed source tree.
+
+```powershell
+.\scripts\Build-Portable.ps1
+```
+
+The script builds both executables, checks their imported DLLs, then prints the SHA-256 of the ZIP in `build/portable`. The filename includes the Git revision. The preview ZIP contains no game files or sample saves.
+
 ## Build and run
 
 Build from the repository root in PowerShell with a C++20-compatible MinGW-w64 compiler and the SQLite development library. For a shared-library build, keep the SQLite DLL on PATH or next to the executable.
