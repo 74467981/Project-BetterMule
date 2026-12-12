@@ -46,9 +46,10 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                appendRule, previewRules, editRuleText, editRuleTables,
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
-               browseWithdrawalTables, browseRuleTables, togglePagePicks };
+               browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
+constexpr UINT refreshPickReview = WM_APP + 5;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
 constexpr std::array columnNames{L"Code", L"Value", L"Quality", L"Level", L"Category", L"Item ID", L"Batch"};
@@ -239,6 +240,7 @@ public:
         }
 
         const bool sameArchive = path_ == path;
+        if (!sameArchive) reviewingPicks_ = false;
         std::set<std::size_t> retained;
         if (sameArchive) {
             for (const auto& row : rows) {
@@ -275,7 +277,10 @@ public:
         EnableWindow(historyButton_, TRUE);
         EnableWindow(goldButton_, TRUE);
         EnableWindow(backupButton_, TRUE);
-        if (browsing()) filter();
+        if (browsing()) {
+            showBrowser(true);
+            filter();
+        }
         refreshFilters(sameArchive ? trimmed(filterName_) : L"");
     }
 
@@ -352,7 +357,9 @@ private:
         next_ = makeControl(0, L"BUTTON", L"Next", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, nextPage);
         pagePicks_ = makeControl(0, L"BUTTON", L"Select page", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, togglePagePicks);
         withdraw_ = makeControl(0, L"BUTTON", L"Withdraw selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, withdrawPane);
-        clearPicks_ = makeControl(0, L"BUTTON", L"Clear selection", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearPicks);
+        clearPicks_ = makeControl(0, L"BUTTON", L"Clear all", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearPicks);
+        reviewPicks_ = makeControl(0, L"BUTTON", L"Review batch", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, togglePickReview);
+        reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
         source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
         tablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
@@ -506,7 +513,7 @@ private:
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
-                                    clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
+                                    clearPicks_, reviewPicks_, reviewLabel_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_, rulesAppend_,
@@ -569,7 +576,9 @@ private:
         MoveWindow(historyButton_, scaled(22), tableBottom - scaled(142), scaled(206), scaled(31), TRUE);
         MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
-        MoveWindow(clearPicks_, scaled(22), tableBottom - scaled(31), scaled(206), scaled(31), TRUE);
+        MoveWindow(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31), TRUE);
+        MoveWindow(clearPicks_, scaled(132), tableBottom - scaled(31), scaled(96), scaled(31), TRUE);
+        place(reviewLabel_, 248, 124, right - scaled(364), scaled(70));
         place(searchLabel_, 248, 116, scaled(100), scaled(25));
         place(search_, 350, 107, right - scaled(572), scaled(31));
         MoveWindow(qualityFilter_, right - scaled(214), scaled(107), scaled(112), scaled(260), TRUE);
@@ -786,14 +795,18 @@ private:
 
     void showBrowser(bool visible)
     {
-        for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
-                                    pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
-                                    propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
-                                    qualityFilter_, viewChoice_, status_, previous_, next_, pagePicks_, withdraw_, clearPicks_,
+        for (const auto control : {open_, refresh_, characterButton_,
+                                    viewChoice_, status_, previous_, next_, pagePicks_, withdraw_, clearPicks_, reviewPicks_,
                                     rulesButton_, historyButton_,
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
+        for (const auto control : {categoryLabel_, categories_, searchLabel_, search_,
+                                    pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
+                                    propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_, qualityFilter_}) {
+            ShowWindow(control, visible && !reviewingPicks_ ? SW_SHOW : SW_HIDE);
+        }
+        ShowWindow(reviewLabel_, visible && reviewingPicks_ ? SW_SHOW : SW_HIDE);
         gridPopup_.hide();
         ShowWindow(grid_, visible && !listView_ ? SW_SHOW : SW_HIDE);
         ShowWindow(items_, visible && listView_ ? SW_SHOW : SW_HIDE);
@@ -1664,9 +1677,27 @@ private:
         SetWindowTextW(status_, saving ? L"Filter saved in this archive." : L"Saved filter deleted.");
     }
 
-    void filter()
+    void setComparing(bool compare)
+    {
+        if (comparing_ == compare) return;
+        comparing_ = compare;
+        gridCapacity_ = gridColumns() * gridRows();
+        layoutListColumns();
+    }
+
+    void filter(std::size_t first = 0)
     {
         if (path_.empty() || updatingFilters_) return;
+        if (reviewingPicks_) {
+            rangeError_.clear();
+            visible_.clear();
+            setComparing(false);
+            for (std::size_t index = 0; index < rows_.size(); ++index) {
+                if (picks_.contains(rows_[index].id)) visible_.push_back(index);
+            }
+            showPage(first);
+            return;
+        }
         auto query = trimmed(search_);
         std::ranges::transform(query, query.begin(), [](wchar_t ch) {
             return static_cast<wchar_t>(std::towlower(ch));
@@ -1681,11 +1712,7 @@ private:
         EnableWindow(maxValue_, property != nullptr);
         EnableWindow(pin_, property != nullptr);
         const bool compare = property || !pinned_.empty();
-        if (comparing_ != compare) {
-            comparing_ = compare;
-            gridCapacity_ = gridColumns() * gridRows();
-            layoutListColumns();
-        }
+        setComparing(compare);
         rangeError_.clear();
         visible_.clear();
         std::vector<PropertyRange> ranges;
@@ -1716,7 +1743,7 @@ private:
                 return rows_[i].match;
             });
         }
-        showPage(0);
+        showPage(first);
     }
 
     void showPage(std::size_t first)
@@ -1738,8 +1765,13 @@ private:
             ? L"Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end) +
               L" of " + std::to_wstring(visible_.size()) + L" matching"
             : std::to_wstring(visible_.size()) + L" of " + std::to_wstring(rows_.size()) + L" items";
-        if (!pinned_.empty() && !selectedProperty()) status += L"  ·  " + bettermule::desktop::propertyLabel(pinned_.back().key);
-        if (unreadable_) status += L"  ·  " + std::to_wstring(unreadable_) + L" without property data";
+        if (reviewingPicks_) {
+            status = std::to_wstring(picks_.size()) + L" selected";
+            if (visible_.size() > size) status += L" · Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end);
+        } else {
+            if (!pinned_.empty() && !selectedProperty()) status += L"  ·  " + bettermule::desktop::propertyLabel(pinned_.back().key);
+            if (unreadable_) status += L"  ·  " + std::to_wstring(unreadable_) + L" without property data";
+        }
         SetWindowTextW(status_, rangeError_.empty() ? status.c_str() : rangeError_.c_str());
         updatePicks();
     }
@@ -1795,6 +1827,10 @@ private:
             const auto id = rows_[visible_[index]].id;
             if (remove) picks_.erase(id);
             else picks_.insert(id);
+        }
+        if (reviewingPicks_) {
+            filter(firstVisible_);
+            return;
         }
         if (listView_) {
             renderingPage_ = true;
@@ -1918,6 +1954,7 @@ private:
             GetClientRect(grid_, &viewport);
             SetTextColor(dc, RGB(178, 191, 212));
             const auto* message = path_.empty() ? L"Open an archive or import a GoMule collection." :
+                                  reviewingPicks_ ? L"No items in the withdrawal batch." :
                                   rows_.empty() ? L"This archive is empty." : L"No items match these filters.";
             DrawTextW(dc, rangeError_.empty() ? message : rangeError_.c_str(), -1, &viewport,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -1979,6 +2016,10 @@ private:
                 if (const auto hit = self.gridHit({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)})) {
                     const auto id = self.rows_[self.visible_[self.firstVisible_ + *hit]].id;
                     if (!self.picks_.erase(id)) self.picks_.insert(id);
+                    if (self.reviewingPicks_) {
+                        self.filter(self.firstVisible_);
+                        return 0;
+                    }
                     const auto bounds = self.gridCard(*hit);
                     InvalidateRect(grid, &bounds, FALSE);
                     self.updatePicks();
@@ -2000,6 +2041,8 @@ private:
         SetWindowTextW(withdraw_, text.c_str());
         EnableWindow(withdraw_, count != 0);
         EnableWindow(clearPicks_, count != 0);
+        EnableWindow(reviewPicks_, count != 0 || reviewingPicks_);
+        SetWindowTextW(reviewPicks_, reviewingPicks_ ? L"Back to results" : L"Review batch");
         EnableWindow(pagePicks_, firstVisible_ < pageEnd() && rangeError_.empty());
         SetWindowTextW(pagePicks_, pageIsPicked() ? L"Clear page" : L"Select page");
     }
@@ -2014,11 +2057,27 @@ private:
         if ((change.uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2)) picks_.insert(id);
         else picks_.erase(id);
         updatePicks();
+        if (reviewingPicks_) PostMessageW(window_, refreshPickReview, 0, 0);
+    }
+
+    void toggleReview()
+    {
+        if (!browsing() || (!reviewingPicks_ && picks_.empty())) return;
+        if (!reviewingPicks_) browsePage_ = firstVisible_;
+        reviewingPicks_ = !reviewingPicks_;
+        if (reviewingPicks_) {
+            SetWindowTextW(reviewLabel_, L"Withdrawal batch\r\nAll selected items. Clear marks to remove items from the batch.");
+        }
+        showBrowser(true);
+        filter(reviewingPicks_ ? 0 : browsePage_);
     }
 
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam)
     {
         switch (message) {
+        case refreshPickReview:
+            if (reviewingPicks_ && browsing()) filter(firstVisible_);
+            return 0;
         case WM_CREATE:
             createControls();
             return 0;
@@ -2043,7 +2102,7 @@ private:
             switch (LOWORD(wParam)) {
             case openArchive: if (browsing()) openPath(); return 0;
             case refreshArchive: if (browsing() && !path_.empty()) load(path_); return 0;
-            case focusSearch: if (browsing() && !path_.empty()) SetFocus(search_); return 0;
+            case focusSearch: if (browsing() && !reviewingPicks_ && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
             case characterPreview: showStorageMenu(); return 0;
@@ -2054,9 +2113,11 @@ private:
             case browseRuleTables: bettermule::desktop::browseGameFolder(window_, rulesTables_); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case togglePagePicks: changePagePicks(); return 0;
+            case togglePickReview: toggleReview(); return 0;
             case clearPicks:
                 picks_.clear();
-                if (listView_) showPage(firstVisible_);
+                if (reviewingPicks_) filter();
+                else if (listView_) showPage(firstVisible_);
                 else { InvalidateRect(grid_, nullptr, FALSE); updatePicks(); }
                 return 0;
             case withdrawTarget:
@@ -2231,7 +2292,7 @@ private:
     std::vector<bettermule::desktop::ItemVisual> gridItems_;
     HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
-    HWND withdraw_{}, clearPicks_{}, withdrawalBack_{}, withdrawalFileLabel_{}, withdrawalFile_{},
+    HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, withdrawalBack_{}, withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
          withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{};
@@ -2259,6 +2320,8 @@ private:
     bool importVisible_ = false;
     bool withdrawVisible_ = false;
     bool renderingPage_ = false;
+    bool reviewingPicks_ = false;
+    std::size_t browsePage_ = 0;
     std::set<std::size_t> picks_;
     std::optional<bettermule::ArchiveBatch> pendingWithdrawal_;
     bettermule::SaveBuffer loadedWithdrawalStash_;

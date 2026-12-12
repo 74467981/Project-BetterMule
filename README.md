@@ -90,7 +90,7 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -municode -mwindows -static -DUNICODE -D
 
 Paste an archive path into **Archive file** and choose **Open file**. The archive opens as a grid with game sprites and quality colors. Choose a sorting category or quality, then search by base name, unique or set item name, set name, item code, or exact archive ID. Hover over a card for its properties. Click a card to add or remove it from the withdrawal selection. Each item occupies its own card, and selections follow you between pages and filters. **List view** switches to the table and keeps the filters and selection. Use **Previous** and **Next** to browse. Press **Ctrl+F** to focus search or **F5** to refresh after a command-line change.
 
-Use **Select page** to mark the current page of filtered results in either view. Once every item on that page is selected, **Clear page** clears those marks. Selections from other pages and filters stay in the batch.
+Use **Select page** to mark the current page of filtered results in either view. Once every item on that page is selected, **Clear page** clears those marks. Selections from other pages and filters stay in the batch. **Review batch** shows every selected item together. Click a card or uncheck a row to remove it from the batch. **Back to results** restores the filters and browsing position.
 
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 

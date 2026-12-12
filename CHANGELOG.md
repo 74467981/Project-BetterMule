@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Review batch** to inspect and trim a withdrawal selection across pages and filters. Returning to results restores the previous filters and page.
+
 - Added **Select page** and **Clear page** to the archive grid and list. The controls apply to the current filtered page and preserve selections elsewhere in the collection.
 
 - Fixed bulk selection staying disabled after opening a populated normal shared stash tab.
