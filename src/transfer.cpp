@@ -7,6 +7,7 @@
 #include <array>
 #include <cctype>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -84,7 +85,7 @@ public:
         return std::nullopt;
     }
 
-    WithdrawalPreview preview() const { return {width_, height_, rows_, {}}; }
+    WithdrawalPreview preview() const { return {width_, height_, rows_, {}, {}}; }
 
 private:
     static unsigned mask(unsigned x, unsigned width) { return ((1u << width) - 1) << x; }
@@ -330,6 +331,93 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
 
 namespace {
 
+bool runeOrGem(const std::string& code, const GameTables& tables)
+{
+    for (const auto* type : {"rune", "gem"}) {
+        const auto* codes = tables.codesForType(type);
+        if (codes && std::ranges::find(*codes, code) != codes->end()) return true;
+    }
+    return false;
+}
+
+void normalizeStackUnit(SaveBuffer& unit)
+{
+    // The v105 writer clears Init and sets JustSaved. Neither distinguishes stack members.
+    writeBits(unit, 19, 1, 0);
+    writeBits(unit, 23, 1, 1);
+    clearEquipmentPosition(unit);
+    placeItem(unit, stashPage, {0, 0});
+}
+
+SaveBuffer fillStacks(SaveBytes stash, const StashTab& tab, SaveBytes body, const ItemList& list,
+                      std::span<const SaveBuffer> records, const GameTables& tables, WithdrawalPreview* preview)
+{
+    struct Group {
+        SaveBuffer unit;
+        std::size_t flag;
+        unsigned added;
+    };
+    std::map<std::string, Group> groups;
+    for (const auto& record : records) {
+        const auto item = readArchivedItem(record, &tables);
+        const auto layout = tables.item(item.code);
+        if (!item.compact || !canPlaceArchiveItem(item) || item.stackSize || !layout ||
+            !layout->advancedStackable || layout->questItem || !runeOrGem(item.code, tables)) {
+            throw std::runtime_error("Only stackable runes and gems belong here. Choose a writable normal tab for " +
+                                     item.code);
+        }
+        auto unit = record;
+        normalizeStackUnit(unit);
+        auto [it, inserted] = groups.try_emplace(item.code, std::move(unit), item.stackFlagBit, 0u);
+        if (!inserted && it->second.unit != unit) {
+            throw std::runtime_error("Different item data for stack " + item.code);
+        }
+        if (++it->second.added > advancedStackLimit) {
+            throw std::runtime_error(item.code + " exceeds the stack limit of 99");
+        }
+    }
+
+    WithdrawalPreview plan;
+    SaveBuffer edited(body.begin(), body.end());
+    auto count = list.declaredCount;
+    for (auto& [code, group] : groups) {
+        const ItemRecord* existing = nullptr;
+        for (const auto& item : list.items) {
+            if (item.code != code) continue;
+            if (existing || !canExtractSharedStack(item, &tables)) {
+                throw std::runtime_error("Duplicate or invalid destination stack: " + code);
+            }
+            existing = &item;
+        }
+        const unsigned before = existing ? *existing->stackSize : 0;
+        const auto total = before + group.added;
+        if (total > advancedStackLimit) {
+            throw std::runtime_error(code + " exceeds the stack limit of 99 (" + std::to_string(before) +
+                                     " + " + std::to_string(group.added) + ")");
+        }
+        plan.stacks.push_back({code, before, group.added});
+        if (existing) {
+            auto unit = unpackStackUnit(body, *existing);
+            normalizeStackUnit(unit);
+            if (unit != group.unit) throw std::runtime_error("Incompatible destination stack: " + code);
+            writeBits(std::span{edited}.subspan(existing->offset, existing->size), existing->stackFlagBit + 1, 8, total);
+        } else {
+            // A compact unit ends in a flag and padding. Adding the count consumes exactly one more byte.
+            group.unit.push_back(0);
+            writeBits(group.unit, group.flag, 1, 1);
+            writeBits(group.unit, group.flag + 1, 8, total);
+            edited.insert(edited.end(), group.unit.begin(), group.unit.end());
+            ++count;
+        }
+    }
+    if (count > std::numeric_limits<std::uint16_t>::max()) throw std::runtime_error("Too many stacks");
+    writeLittleEndian(std::span{edited}.subspan(list.countOffset, 2), count);
+    auto result = replaceStashContents(stash, tab, edited);
+    if (!preview) return result;
+    *preview = std::move(plan);
+    return {};
+}
+
 SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
                            std::span<const SaveBuffer> records, unsigned page,
                            bool shared, const GameTables* tables, WithdrawalPreview* preview)
@@ -398,10 +486,13 @@ SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const Sav
                                             std::size_t tabNumber, const GameTables* tables, WithdrawalPreview* preview)
 {
     const auto tab = selectedStashTab(stash, tabNumber);
-    requireWritableNormalTab(tab, transferVersion);
+    const bool stacks = writableStackTab(tab);
+    if (!stacks) requireWritableNormalTab(tab, transferVersion);
+    if (stacks && !tables) throw std::runtime_error("Stack withdrawals require matching game tables");
     const auto body = stashTabContents(stash, tab);
     const auto list = readStashItems(body, transferVersion, tables);
     requireComplete(list, "Shared stash tab");
+    if (stacks) return fillStacks(stash, tab, body, list, records, *tables, preview);
     auto edited = fillFromArchive(body, list, records, stashPage, true, tables, preview);
     return preview ? SaveBuffer{} : replaceStashContents(stash, tab, edited);
 }
@@ -436,12 +527,8 @@ SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNu
 
 bool canExtractSharedStack(const ItemRecord& item, const GameTables* tables)
 {
-    const auto isType = [&](const char* type) {
-        const auto* codes = tables ? tables->codesForType(type) : nullptr;
-        return codes && std::ranges::find(*codes, item.code) != codes->end();
-    };
     return item.compact && item.stackSize.value_or(0) > 0 && item.page == stashPage &&
-           (item.mode == storedMode || item.mode == 4) && (isType("rune") || isType("gem"));
+           (item.mode == storedMode || item.mode == 4) && tables && runeOrGem(item.code, *tables);
 }
 
 SharedStackExtraction extractSharedStack(SaveBytes stash, std::size_t tabNumber, std::size_t itemNumber,

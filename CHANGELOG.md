@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added batch withdrawals from the archive to Warlock rune and gem stacks in the desktop app and CLI. Preview shows current, incoming and final quantities. An incompatible item, ambiguous destination stack or total above 99 blocks the entire batch before any archive items are withdrawn.
+
 - Added pinned property conditions and named searches in the desktop archive. All conditions must match. Searches travel with archive backups, and conflicting edits are detected before replacement or deletion.
 
 - Added live archive filtering by a numeric property with optional inclusive bounds. Grid cards and the list show matching values in descending order. Resetting filters preserves the withdrawal selection. The CLI supports the same comparison with `--archive-list --property`.

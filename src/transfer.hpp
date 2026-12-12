@@ -21,10 +21,18 @@ struct WithdrawalPlacement {
     unsigned x, y, width, height;
 };
 
+inline constexpr unsigned advancedStackLimit = 99;
+
+struct StackChange {
+    std::string code;
+    unsigned before, added;
+};
+
 struct WithdrawalPreview {
     unsigned columns = 0, rows = 0;
     std::array<unsigned, 10> occupied{};
     std::vector<WithdrawalPlacement> incoming;
+    std::vector<StackChange> stacks;
 };
 
 struct SharedStashExtraction {

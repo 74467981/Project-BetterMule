@@ -33,7 +33,7 @@ struct ItemRecord {
     std::optional<unsigned> graphicVariant;
     std::optional<unsigned> namedItemId;
     std::optional<unsigned> stackSize;
-    std::size_t stackFlagBit; // Relative to the record, valid when stackSize is present.
+    std::size_t stackFlagBit; // Relative to the record, including an unset v105 stack flag.
     std::optional<unsigned> quantity;
     std::optional<std::int64_t> defense;
     std::optional<std::int64_t> durability;

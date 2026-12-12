@@ -209,6 +209,7 @@ GameTables GameTables::fromStreams(const std::function<std::unique_ptr<std::istr
         const auto quest = table.column("quest");
         const auto checkDifficulty = table.column("questdiffcheck");
         const auto stackable = table.findColumn("stackable");
+        const auto advanced = table.findColumn("AdvancedStashStackable");
         const auto width = table.column("invwidth");
         const auto height = table.column("invheight");
         while (table.next()) {
@@ -228,6 +229,7 @@ GameTables GameTables::fromStreams(const std::function<std::unique_ptr<std::istr
             const auto [item, inserted] = result.items_.try_emplace(
                 std::string{key}, classify(ancestors, isQuest, check, stackable && table.number(*stackable) != 0, size));
             if (inserted) {
+                item->second.advancedStackable = advanced && table.number(*advanced) == 1;
                 if (name && !table.value(*name).empty()) {
                     result.itemNames_.emplace(item->first, table.value(*name));
                 }

@@ -600,7 +600,7 @@ private:
         place(withdrawalTargetLabel_, 22, 242, scaled(168), scaled(25));
         place(withdrawalTarget_, 193, 234, scaled(168), scaled(122));
         place(withdrawalReadTabs_, 370, 234, scaled(146), scaled(30));
-        place(withdrawalTab_, 524, 234, scaled(105), scaled(210));
+        place(withdrawalTab_, 524, 234, std::min(scaled(260), right - scaled(524)), scaled(260));
         MoveWindow(withdrawalPreview_, right - scaled(303), scaled(277), scaled(148), scaled(32), TRUE);
         MoveWindow(withdrawalRun_, right - scaled(146), scaled(277), scaled(146), scaled(32), TRUE);
         const auto reportHeight = static_cast<int>(area.bottom) - scaled(344);
@@ -1256,14 +1256,15 @@ private:
         SendMessageW(withdrawalTab_, CB_RESETCONTENT, 0, 0);
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto& tab = tabs[index];
-            if (tab.type != 0 || tab.withdrawOnly || tab.format != 2 || tab.version != 105) continue;
+            if (tab.type > 1 || tab.withdrawOnly || tab.format != 2 || tab.version != 105) continue;
+            if (tab.type == 1 && bettermule::sharedStashProfile(utf8(readPath(withdrawalFile_).filename().wstring())).era != 3) continue;
             withdrawalTabs_.push_back(index + 1);
-            const auto label = L"Tab " + std::to_wstring(index + 1);
+            const auto label = L"Tab " + std::to_wstring(index + 1) + (tab.type == 1 ? L" · Rune and gem stacks" : L"");
             SendMessageW(withdrawalTab_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         loadedWithdrawalStash_ = std::move(bytes);
         SendMessageW(withdrawalTab_, CB_SETCURSEL, 0, 0);
-        SetWindowTextW(withdrawalReport_, withdrawalTabs_.empty() ? L"No writable v105 normal tabs in this save." :
+        SetWindowTextW(withdrawalReport_, withdrawalTabs_.empty() ? L"No writable v105 tabs in this save." :
                         L"Choose a shared stash tab.");
     }
 
@@ -1317,6 +1318,18 @@ private:
         const auto count = preview.incoming.size();
         auto report = std::to_wstring(count) + (count == 1 ? L" item fits." : L" items fit.") +
             L"\r\nGray cells are occupied. Blue cells show incoming items.\r\n\r\n";
+        if (!preview.stacks.empty()) {
+            report = std::to_wstring(picks_.size()) + L" items · " + std::to_wstring(preview.stacks.size()) +
+                     L" stacks\r\nCurrent + incoming → final count (limit 99)\r\n\r\n";
+            for (const auto& change : preview.stacks) {
+                report += wide(data.itemName(change.code)) + L"  ·  " + std::to_wstring(change.before) + L" + " +
+                          std::to_wstring(change.added) + L" → " + std::to_wstring(change.before + change.added) + L"\r\n";
+                bettermule::desktop::ItemVisual icon;
+                icon.artworkKey = icon.code = wide(change.code);
+                icon.sprite = wide(data.inventoryImage(change.code));
+                artwork_.cacheItem(icon);
+            }
+        }
         for (const auto& item : preview.incoming) {
             report += wide(data.itemName(item.code)) + L"  ·  Column " + std::to_wstring(item.x + 1) +
                 L", row " + std::to_wstring(item.y + 1) + L"  ·  " + std::to_wstring(item.width) +
@@ -1340,6 +1353,33 @@ private:
         fill(brushTarget.rcItem, RGB(18, 24, 33));
         if (!withdrawalPlacement_) return;
         const auto& preview = *withdrawalPlacement_;
+        if (!preview.stacks.empty()) {
+            const int width = brushTarget.rcItem.right, height = brushTarget.rcItem.bottom;
+            int side = scaled(80);
+            const int count = static_cast<int>(preview.stacks.size());
+            while (side > 1 && (width / side) * (height / side) < count) --side;
+            const int columns = std::max(1, width / side);
+            SetBkMode(dc, TRANSPARENT);
+            const auto old = SelectObject(dc, font_);
+            for (int i = 0; i < count; ++i) {
+                const auto& stack = preview.stacks[i];
+                const int x = (i % columns) * side, y = (i / columns) * side;
+                fill({x + 1, y + 1, x + side - 1, y + side - 1}, RGB(37, 55, 75));
+                const auto code = wide(stack.code);
+                RECT icon{x + 3, y + 3, x + side - 3, y + side - scaled(23)};
+                if (side >= scaled(46) && !artwork_.drawItem(dc, code, icon)) {
+                    SetTextColor(dc, RGB(225, 233, 244));
+                    DrawTextW(dc, code.c_str(), -1, &icon, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                RECT value{x, side >= scaled(46) ? icon.bottom : y, x + side, y + side};
+                SetTextColor(dc, RGB(149, 225, 219));
+                const auto total = std::to_wstring(stack.before + stack.added);
+                DrawTextW(dc, total.c_str(), -1, &value, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            SelectObject(dc, old);
+            return;
+        }
+        if (!preview.columns || !preview.rows) return;
         const auto size = std::max<LONG>(1, std::min({
             (brushTarget.rcItem.right - 4) / static_cast<LONG>(preview.columns),
             (brushTarget.rcItem.bottom - 4) / static_cast<LONG>(preview.rows), static_cast<LONG>(scaled(32))}));

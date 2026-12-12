@@ -317,9 +317,8 @@ std::string readCode(BitReader& reader)
 void readStackField(BitReader& reader, ItemRecord& item, unsigned version)
 {
     if (version < 104) return;
-    const auto flag = reader.bitPosition();
+    item.stackFlagBit = reader.bitPosition() - item.offset * 8;
     if (reader.read(1) != 0) {
-        item.stackFlagBit = flag - item.offset * 8;
         item.stackSize = reader.read(8);
     }
 }

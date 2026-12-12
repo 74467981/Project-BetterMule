@@ -29,6 +29,7 @@ struct ItemLayout {
     bool questItem;
     bool stackable;
     ItemSize size;
+    bool advancedStackable = false;
 };
 
 struct StatLayout {

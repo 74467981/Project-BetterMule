@@ -308,6 +308,13 @@ int archiveWithdraw(bool shared, bool preview, const fs::path& archive, const fs
                                        static_cast<std::int64_t>(destination);
             const auto plan = bettermule::previewArchiveWithdrawal(archive, bytes, save.filename(), slot,
                                                                   shared, std::move(ids), tables);
+            if (!plan.stacks.empty()) {
+                for (const auto& stack : plan.stacks) {
+                    std::cout << "stack=" << stack.code << " before=" << stack.before << " added=" << stack.added
+                              << " after=" << stack.before + stack.added << '\n';
+                }
+                return 0;
+            }
             std::cout << "grid=" << plan.columns << 'x' << plan.rows << " incoming=" << plan.incoming.size() << '\n';
             for (const auto& item : plan.incoming) {
                 std::cout << "item=" << item.code << " x=" << item.x << " y=" << item.y

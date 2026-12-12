@@ -126,8 +126,9 @@ def write_test_tables(path):
     )
     (path / "weapons.txt").write_text(fields, encoding="utf-8")
     (path / "misc.txt").write_text(
-        fields + "test\t\tr01\trune\t\t\t1\t1\n" + "test\t\tgcv\tgem\t\t\t1\t1\n" +
-        "Horadric Cube\t\tbox\tques\t1\t\t2\t2\nRing\t\trin\tring\t\t\t1\t1\n",
+        fields.rstrip("\n") + "\tAdvancedStashStackable\n" +
+        "test\t\tr01\trune\t\t\t1\t1\t1\ntest\t\tgcv\tgem\t\t\t1\t1\t1\n" +
+        "Horadric Cube\t\tbox\tques\t1\t\t2\t2\t0\nRing\t\trin\tring\t\t\t1\t1\t0\n",
         encoding="utf-8",
     )
 
@@ -1064,6 +1065,48 @@ def check_stacked_archive_deposit(executable, root):
     withdrawn = run("--archive-withdraw", database, receiver, "inventory", "1,2,4,5", "--tables", tables)
     assert withdrawn.returncode == 0 and "withdrawn=4" in withdrawn.stdout, withdrawn
     assert stash.read_bytes() == original
+
+    # Return the remaining three units. One stack exists, the gem stack was emptied.
+    target = second_output / "saves" / stash.name
+    before = database.read_bytes(), target.read_bytes()
+    options = ("--tables", tables)
+    ids = "3,6,7"
+    preview = run("--archive-preview-withdrawal-shared", database, target, "2", ids, *options)
+    assert preview.returncode == 0, preview.stderr
+    assert preview.stdout.splitlines() == ["stack=gcv before=0 added=2 after=2",
+                                           "stack=r01 before=4 added=1 after=5"]
+    assert before == (database.read_bytes(), target.read_bytes())
+    assert run("--archive-withdraw-shared", database, target, "2", ids).returncode == 1
+    assert run("--archive-withdraw-shared", database, target, "3", ids, *options).returncode == 1
+
+    def withdraw(*records, preview_only=False):
+        test = root / "stack-limit" / stash.name
+        test.parent.mkdir(exist_ok=True)
+        test.write_bytes(normal + stash_tab(1, 105, item_list(*records)))
+        command = "--archive-preview-withdrawal-shared" if preview_only else "--archive-withdraw-shared"
+        return run(command, database, test, "2", ids, *options)
+
+    full = withdraw(compact_gem(105, stack=97), compact_rune(105, stack=98), preview_only=True)
+    assert full.returncode == 0 and full.stdout.count("after=99") == 2, full
+    incompatible = bytearray(rune)
+    incompatible[0] ^= 0x10
+    for invalid in [(incompatible,), (compact_rune(105, stack=99),), (compact_gem(105, stack=98),),
+                    (rune, rune), (compact_rune(105, stack=0),), (compact_gem(105, stack=None),)]:
+        rejected = withdraw(*invalid)
+        assert rejected.returncode == 1, rejected
+        assert database.read_bytes() == before[0]
+    request = ("--archive-withdraw-shared", database, target, "2", ids, *options)
+    returned = run(*request)
+    assert returned.returncode == 0 and "batch=2 withdrawn=3" in returned.stdout, returned
+    assert "already_withdrawn=true" in run(*request).stdout
+    assert "archive items=0" in run("--archive-list", database).stdout
+    output = root / "returned-stacks"
+    assert run("--archive-export-withdrawal", database, "2", output).returncode == 0
+    new_gem = bytearray(compact_gem(105, x=0, y=0, stack=2))
+    new_gem[2] |= 0x80  # JustSaved on newly serialized stacks
+    expected = item_list(compact_rune(105, mode=4, x=11, y=0, stack=5), new_gem)
+    assert (output / "saves" / stash.name).read_bytes() == normal + stash_tab(1, 105, expected) + readonly
+    assert target.read_bytes() == before[1] and stash.read_bytes() == original
 
 
 def check_cube_archive(executable, root):

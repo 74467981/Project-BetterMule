@@ -10,7 +10,7 @@ The experimental transfer command moves a single supported item between a v99 or
 
 The equipment check moved a 1×4 runeword staff with two socketed runes between the personal and shared stashes in a mixed save with 56 top-level items. Both directions matched D2SSharp byte for byte. D2R build 3.0.91735 opened each exported pair and showed the same runeword, properties, and runes after the return.
 
-The internal SQLite archive accepts batches from character saves and writable normal shared stash tabs, and can withdraw batches to a character's inventory, personal stash, or a normal shared stash tab. It stores complete item records and edited save snapshots. A withdrawal of two socketed items into a v105 shared stash matched D2SSharp byte for byte. D2R build 3.0.91735 displayed both items on the selected shared page in an isolated offline session.
+The internal SQLite archive accepts batches from character saves and writable shared stash tabs. It can withdraw batches to a character's inventory, cube, personal stash, ordinary shared tabs, or Warlock rune and gem stacks. It stores complete item records and edited save snapshots. A withdrawal of two socketed items into a v105 shared stash matched D2SSharp byte for byte. D2R build 3.0.91735 displayed both items on the selected shared page in an isolated offline session.
 
 Archive sorting uses virtual categories. One rule can collect runes, gems, or an entire family of equipment across the whole archive. Rule updates apply to the existing collection and future imports and deposits.
 
@@ -20,7 +20,7 @@ The Windows desktop preview opens an existing BetterMule archive or imports a Go
 | --- | --- | --- |
 | Character `.d2s` v99 and v105 | Complete item lists with matching tables | Experimental same-version transfers to and from writable normal tabs. Equipment requires tables. |
 | Shared stash `.d2i` format 1, item version 99 | Three ordinary stash pages with compact and extended records | Experimental for writable normal tabs with a v99 Expansion character. |
-| Shared stash `.d2i` format 2, item version 105 | Ordinary pages and Reign of the Warlock stacks | Experimental for writable normal tabs. Rune and gem stacks support taking one item with matching tables. |
+| Shared stash `.d2i` format 2, item version 105 | Ordinary pages and Reign of the Warlock stacks | Experimental for writable normal tabs. The archive supports rune and gem stack deposits and withdrawals with matching tables. |
 | GoMule `.d2x` v105 | Official GoMule R5.10 writer and round-trip tests | Read-only import into the internal archive. Matching tables required. |
 
 ## Build and run
@@ -101,11 +101,13 @@ Open **Sorting rules**, enter a category and any conditions, then choose **Add r
 
 Choose **Preview categories** to see how many current items would land in each category, including empty categories and `Unsorted`. Use **Apply rules** to save the draft for the current collection and future imports and deposits. Apply an empty draft to clear the rules. **Cancel edits** discards the draft. The CLI equivalent for the preview is `--archive-preview-rules`. [Command-line rules format](#sort-the-archive)
 
-To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable normal tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
+To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
 
-Choose **Preview placement** to check the whole batch before withdrawing. The grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
+Choose **Preview placement** to check the whole batch before withdrawing. For ordinary tabs and character storage, the grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
 
-**Withdraw items** places the batch into free cells and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If the destination changed after preview, reload it and preview again. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
+For a Warlock shared stash, choose **Tab N · Rune and gem stacks** to return loose runes and gems together. **Preview placement** shows the final count under each icon and a breakdown of current, incoming and final quantities. Missing stacks are created automatically. BetterMule rejects the whole batch if any item is incompatible or any stack would exceed [99 units](https://www.theamazonbasin.com/wiki/index.php/Reign_of_the_Warlock). This requires v105 tables with `AdvancedStashStackable`. A mixed withdrawal matched D2SSharp byte for byte. In-game verification is pending.
+
+**Withdraw items** places the batch in the destination and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If the destination changed after preview, reload it and preview again. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
 
 Open **Item history** and choose **Withdrawals** or **Deposits** to recover a save copy. Each list shows its own batch numbers, filenames, destinations or sources, and item counts. Select a row, enter a new export folder, then click **Export save copy**. This publishes the recorded copy with no changes to the archive. Deposits from characters, normal shared tabs, and rune or gem stacks all have recoverable copies. GoMule imports preserve their sources and produce no edited save. The command-line equivalents are `--archive-export-withdrawal` and `--archive-export`.
 
@@ -189,22 +191,24 @@ For a stacked rune or gem, pass the one-based tab and item numbers followed by a
 .\build\bettermule-inspect.exe --archive-deposit-stack 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 6 2 5 --tables 'C:\path\to\excel'
 ```
 
-Use the item IDs from `--archive-list` for withdrawals. The destination can be `inventory`, `personal-stash`, `cube`, or a one-based normal shared stash tab. Keep the shared stash's original filename so BetterMule can identify its era and hardcore mode. The items must match the destination's era and mode, and the full batch must fit before any items are marked withdrawn.
+Use the item IDs from `--archive-list` for withdrawals. The destination can be `inventory`, `personal-stash`, `cube`, or a one-based writable shared stash tab number. Keep the shared stash's original filename so BetterMule can identify its era and hardcore mode. The items must match the destination's era and mode, and the full batch must fit before any items are marked withdrawn.
 
 ```powershell
 .\build\bettermule-inspect.exe --archive-withdraw 'test\BetterMule.sqlite3' 'test\after-deposit\saves\Hero.d2s' personal-stash '1,2' --tables 'C:\path\to\excel'
 .\build\bettermule-inspect.exe --archive-export-withdrawal 'test\BetterMule.sqlite3' 1 'test\after-withdrawal'
 ```
 
-For a shared stash withdrawal, use this command instead and export the returned withdrawal batch with the same `--archive-export-withdrawal` command:
+For a shared stash, replace the example tab number (10) and item IDs with your own. A stack preview prints one line per code, such as `stack=r22 before=2 added=2 after=4`. Use the batch number printed by the withdrawal for export.
 
 ```powershell
-.\build\bettermule-inspect.exe --archive-withdraw-shared 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 1 '1,2' --tables 'C:\path\to\excel'
+.\build\bettermule-inspect.exe --archive-preview-withdrawal-shared 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 10 '1,2' --tables 'C:\path\to\excel'
+.\build\bettermule-inspect.exe --archive-withdraw-shared 'test\BetterMule.sqlite3' 'test\ModernSharedStashSoftCoreV2.d2i' 10 '1,2' --tables 'C:\path\to\excel'
+.\build\bettermule-inspect.exe --archive-export-withdrawal 'test\BetterMule.sqlite3' 2 'test\after-shared-withdrawal'
 ```
 
 The export commands use the batch numbers printed by their respective deposit and withdrawal commands. SQLite commits each batch and its edited save copy together. Shared stash export preserves the original filename and the contents of the other tabs. Repeating the same operation on a byte-identical input returns the existing batch. Use the exported copy for later operations. If a copy exactly matches a previously used input, this prototype treats it as that input until the game saves a new snapshot. Each export writes to a new directory.
 
-Existing archive databases upgrade during their next successful write. Advanced stacking tab withdrawals and direct updates to the game save directory are pending.
+Existing archive databases upgrade during their next successful write. Other special tabs and direct updates to the game save directory remain unsupported.
 
 ### Search archive properties from the command line
 
@@ -263,7 +267,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 
 | Workflow | BetterMule status |
 |---|---|
-| Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Read-only equipment, belt, corpse and mercenary views. Direct moves and stack withdrawals remain. |
+| Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits and withdrawals. Read-only equipment, belt, corpse and mercenary views. Direct character-to-stack transfers remain pending. |
 | Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles and game-format overflow export remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |

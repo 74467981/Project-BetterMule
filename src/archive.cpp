@@ -605,6 +605,13 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
         }
     }
     if (shared) {
+        if (profile.era != 3) {
+            const auto tabs = readStashTabs(save);
+            if (destination > 0 && static_cast<std::size_t>(destination) <= tabs.size() &&
+                tabs[destination - 1].type == 1) {
+                throw std::runtime_error("Rune and gem stacks require a Warlock shared stash");
+            }
+        }
         if (version >= 6) requireUnusedSnapshot(db, snapshot, "SELECT 1 FROM gold_transfers WHERE original = ?1");
         requireNoSharedDeposit(db, save, profile);
     } else {
