@@ -46,6 +46,8 @@ Run the format checks with Python 3:
 
 ```powershell
 python tests/check_item_inspector.py build/bettermule-inspect.exe
+g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Isrc tests/check_filters.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp -lsqlite3 -o build/check-filters.exe
+.\build\check-filters.exe
 ```
 
 ## Windows desktop preview
@@ -80,7 +82,16 @@ To find rings with at least 25% fire resistance, type `rin` in **Search items**,
 
 The grid shows the highest matching values first. When all matches are nonnegative and at least one is positive, the bar under each card compares its value with the highest value in the filtered results. **List view** shows the same order in the **Value** column. **Reset filters** clears the search, category, quality and property filters. Items marked for withdrawal stay selected, even when hidden by a filter.
 
-The property picker uses the local game tables and lists properties found in the archive. Choose one numeric property at a time, including item level, defense, quantity, or total, occupied and empty sockets. Each main or runeword stat is checked individually. For repeated stats, the highest value inside the range wins. The filter excludes conditional set bonuses and the stats of socketed items. It does not calculate equipped character totals. If a record cannot be decoded, the desktop keeps its basic details and reports the number of affected items.
+The property picker uses the local game tables and lists properties found in the archive, including item level, defense, quantity, and total, occupied and empty sockets. Each main or runeword stat is checked individually. For repeated stats, the highest value inside the range wins. The filter excludes conditional set bonuses and the stats of socketed items. It does not calculate equipped character totals. If a record cannot be decoded, the desktop keeps its basic details and reports the number of affected items.
+
+### Combine and save filters
+
+1. Choose **Faster cast rate (%)**, enter `10` in **Min** and click **+ Pin**.
+2. Choose **Fire resistance (%)** and enter `25` in **Min**. Each result must meet both conditions. Cards show fire resistance, highest first.
+3. Use **+ Pin** again to add more requirements. Open **Pinned** to review them and click a condition to remove it. With the property picker cleared, the last pinned condition determines the order.
+4. Enter a name in **Filter name** and click **Save**. Choose a saved name and click **Load** to run the search again. The last condition opens in the editable fields. Earlier conditions remain pinned.
+
+The desktop stores the category, search text, quality and numeric conditions in the current archive. The withdrawal selection stays separate. **Reset filters** clears the current search and retains saved filters. Saving over a name or using **Delete** asks for confirmation. If another window changed the saved filter, press **F5** to refresh before retrying. Archive backups include saved filters.
 
 ### Import, sort and withdraw
 
@@ -253,7 +264,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 | Workflow | BetterMule status |
 |---|---|
 | Character and stash management | Inventory, cube, personal stash, normal shared grids, and rune and gem stack deposits. Read-only equipment, belt, corpse and mercenary views. Direct moves and stack withdrawals remain. |
-| Collection and projects | Rule-sorted internal archive, v105 GoMule import and numeric property search. Project profiles, saved filters, multi-property queries and game-format overflow export remain. |
+| Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles and game-format overflow export remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |
 

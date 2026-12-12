@@ -1005,6 +1005,104 @@ std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::
 
 } // namespace
 
+std::optional<std::int64_t> matchRanges(std::span<const ItemProperty> properties,
+                                        std::span<const PropertyRange> ranges)
+{
+    std::optional<std::int64_t> match;
+    for (const auto& range : ranges) {
+        match = matchingProperty(properties, range.key, range.minimum, range.maximum);
+        if (!match) break;
+    }
+    return match;
+}
+
+namespace {
+
+std::string encodeRanges(const ArchiveFilter& filter)
+{
+    if (filter.name.empty() || filter.quality < 0 || filter.quality > 10) {
+        throw std::runtime_error("Invalid filter name or quality.");
+    }
+    const auto bound = [](auto value) { return value ? std::to_string(*value) : "*"; };
+    std::string result;
+    for (const auto& range : filter.ranges) {
+        if (range.key.empty() || range.key.find_first_of(" \t\r\n") != range.key.npos ||
+            (range.minimum && range.maximum && *range.minimum > *range.maximum)) {
+            throw std::runtime_error("Invalid property range.");
+        }
+        result += range.key + " " + bound(range.minimum) + " " + bound(range.maximum) + "\n";
+    }
+    return result;
+}
+
+std::vector<ArchiveFilter> loadFilters(const Database& db)
+{
+    // This optional table is created only on an explicit save. Older collections need no migration.
+    if (!readInteger(db, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='saved_filters'")) return {};
+    Statement query(db, "SELECT name, category, search, quality, ranges FROM saved_filters ORDER BY name");
+    std::vector<ArchiveFilter> result;
+    while (query.next()) {
+        ArchiveFilter filter{query.string(0), query.string(1), query.string(2), static_cast<int>(query.integer(3)), {}};
+        const auto encoded = query.string(4);
+        std::istringstream input(encoded);
+        std::string key, low, high;
+        while (input >> key >> low >> high) {
+            PropertyRange range{key, {}, {}};
+            if (low != "*") range.minimum = parsePropertyBound(low);
+            if (high != "*") range.maximum = parsePropertyBound(high);
+            filter.ranges.push_back(std::move(range));
+        }
+        if (encodeRanges(filter) != encoded) throw std::runtime_error("Invalid saved search.");
+        result.push_back(std::move(filter));
+    }
+    return result;
+}
+
+} // namespace
+
+std::vector<ArchiveFilter> readArchiveFilters(const std::filesystem::path& archive)
+{
+    Database db(archive, SQLITE_OPEN_READONLY);
+    db.execute("BEGIN");
+    checkSchema(db, false);
+    return loadFilters(db);
+}
+
+void changeArchiveFilter(const std::filesystem::path& archive, const std::string& name,
+                         const ArchiveFilter* expected, const ArchiveFilter* replacement)
+{
+    if ((!expected && !replacement) || (replacement && replacement->name != name)) {
+        throw std::runtime_error("Invalid filter change.");
+    }
+    Database db(archive, SQLITE_OPEN_READWRITE);
+    Transaction transaction(db);
+    checkSchema(db, false);
+    const auto filters = loadFilters(db);
+    const auto found = std::ranges::find(filters, name, &ArchiveFilter::name);
+    if (expected ? found == filters.end() || *found != *expected : found != filters.end()) {
+        throw std::runtime_error("Saved filter changed. Refresh the archive and try again.");
+    }
+    if (replacement) {
+        const auto ranges = encodeRanges(*replacement);
+        db.execute("CREATE TABLE IF NOT EXISTS saved_filters(name TEXT PRIMARY KEY NOT NULL, "
+                   "category TEXT NOT NULL, search TEXT NOT NULL, quality INTEGER NOT NULL, ranges TEXT NOT NULL)");
+        Statement save(db, "INSERT INTO saved_filters(name,category,search,quality,ranges) VALUES(?1,?2,?3,?4,?5) "
+                           "ON CONFLICT(name) DO UPDATE SET category=excluded.category, search=excluded.search, "
+                           "quality=excluded.quality, ranges=excluded.ranges");
+        save.bind(1, name);
+        save.bind(2, replacement->category);
+        save.bind(3, replacement->query);
+        save.bind(4, replacement->quality);
+        save.bind(5, ranges);
+        save.next();
+    } else {
+        Statement remove(db, "DELETE FROM saved_filters WHERE name=?1");
+        remove.bind(1, name);
+        remove.next();
+    }
+    transaction.commit();
+}
+
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive)
 {
     Database db(archive, SQLITE_OPEN_READONLY);

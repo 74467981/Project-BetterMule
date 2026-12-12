@@ -10,6 +10,26 @@
 
 namespace bettermule {
 
+struct PropertyRange {
+    std::string key;
+    std::optional<std::int64_t> minimum, maximum;
+    bool operator==(const PropertyRange&) const = default;
+};
+
+struct ArchiveFilter {
+    std::string name, category, query;
+    int quality = 0; // 0 is unrestricted, otherwise quality ID + 1.
+    std::vector<PropertyRange> ranges;
+    bool operator==(const ArchiveFilter&) const = default;
+};
+
+// All ranges must match. The last range supplies the comparison value.
+std::optional<std::int64_t> matchRanges(std::span<const ItemProperty> properties,
+                                        std::span<const PropertyRange> ranges);
+std::vector<ArchiveFilter> readArchiveFilters(const std::filesystem::path& archive);
+void changeArchiveFilter(const std::filesystem::path& archive, const std::string& name,
+                         const ArchiveFilter* expected, const ArchiveFilter* replacement);
+
 struct ArchiveBatch {
     std::int64_t batch;
     std::size_t count;

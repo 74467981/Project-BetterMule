@@ -44,7 +44,8 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                openGold, closeGold, goldFile, goldRead, goldTab, goldDeposit, goldWithdraw, goldRecover,
                historyKind, openBackup, closeBackup, startBackup, archiveView, archiveQuality, previewWithdrawal,
                appendRule, previewRules, editRuleText, editRuleTables,
-               archiveProperty, propertyMinimum, propertyMaximum, clearFilters };
+               archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
+               pinRange, showRanges, loadFilter, saveFilter, deleteFilter };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 
@@ -56,6 +57,9 @@ using bettermule::desktop::qualityNames;
 using bettermule::desktop::readPath;
 using bettermule::desktop::readText;
 using bettermule::desktop::wide;
+using bettermule::desktop::utf8;
+using bettermule::ArchiveFilter;
+using bettermule::PropertyRange;
 
 struct Row {
     std::array<std::wstring, columnNames.size()> cells;
@@ -264,13 +268,14 @@ public:
         EnableWindow(search_, TRUE);
         EnableWindow(clearFilters_, TRUE);
         SetWindowTextW(pathEntry_, path_.c_str());
-        populateProperties(std::move(keys), sameArchive);
         if (!sameArchive) resetFilters();
+        populateProperties(std::move(keys), sameArchive);
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
         EnableWindow(goldButton_, TRUE);
         EnableWindow(backupButton_, TRUE);
         if (browsing()) filter();
+        refreshFilters(sameArchive ? trimmed(filterName_) : L"");
     }
 
 private:
@@ -324,6 +329,15 @@ private:
                                 propertyMaximum);
         clearFilters_ = makeControl(0, L"BUTTON", L"Reset filters", WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON,
                                     clearFilters);
+        const auto button = WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON;
+        pin_ = makeControl(0, L"BUTTON", L"+ Pin", button, pinRange);
+        pinnedMenu_ = makeControl(0, L"BUTTON", L"Pinned (0) ▾", button, showRanges);
+        filterName_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_DISABLED | WS_VSCROLL |
+                                  CBS_DROPDOWN | CBS_AUTOHSCROLL);
+        SendMessageW(filterName_, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Filter name"));
+        filterLoad_ = makeControl(0, L"BUTTON", L"Load", button, loadFilter);
+        filterSave_ = makeControl(0, L"BUTTON", L"Save", button, saveFilter);
+        filterDelete_ = makeControl(0, L"BUTTON", L"Delete", button, deleteFilter);
         grid_ = makeControl(WS_EX_CLIENTEDGE, L"STATIC", L"Archive item grid", 0);
         if (!SetWindowSubclass(grid_, gridDispatch, 1, reinterpret_cast<DWORD_PTR>(this))) {
             throw std::runtime_error("Cannot initialize the archive grid.");
@@ -482,6 +496,7 @@ private:
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
         for (const auto control : {open_, refresh_, importButton_, characterButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
                                     searchLabel_, search_, items_, grid_, viewChoice_, qualityFilter_, status_, previous_, next_, sourceLabel_, source_,
+                                    pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
                                     tablesLabel_, tables_, profileLabel_, profile_, runImport_, importReport_, withdraw_,
                                     clearPicks_, withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
@@ -518,7 +533,7 @@ private:
         GetClientRect(window_, &area);
         const int right = area.right - scaled(22);
         const int tableLeft = scaled(248);
-        const int tableTop = scaled(185);
+        const int tableTop = scaled(222);
         const int tableBottom = std::max(tableTop, static_cast<int>(area.bottom) - scaled(51));
         const auto place = [this](HWND control, int x, int y, int width, int height) {
             MoveWindow(control, scaled(x), scaled(y), std::max(0, width), std::max(0, height), TRUE);
@@ -557,6 +572,12 @@ private:
         MoveWindow(maxLabel_, right - scaled(206), scaled(151), scaled(34), scaled(24), TRUE);
         MoveWindow(maxValue_, right - scaled(170), scaled(145), scaled(66), scaled(31), TRUE);
         MoveWindow(clearFilters_, right - scaled(96), scaled(145), scaled(96), scaled(31), TRUE);
+        place(pin_, 248, 183, scaled(60), scaled(31));
+        place(pinnedMenu_, 314, 183, scaled(110), scaled(31));
+        place(filterName_, 432, 185, right - scaled(628), scaled(265));
+        MoveWindow(filterLoad_, right - scaled(190), scaled(183), scaled(56), scaled(31), TRUE);
+        MoveWindow(filterSave_, right - scaled(128), scaled(183), scaled(56), scaled(31), TRUE);
+        MoveWindow(filterDelete_, right - scaled(66), scaled(183), scaled(66), scaled(31), TRUE);
         MoveWindow(items_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop, TRUE);
         MoveWindow(grid_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop, TRUE);
         const auto capacity = gridColumns() * gridRows();
@@ -754,6 +775,7 @@ private:
     void showBrowser(bool visible)
     {
         for (const auto control : {open_, refresh_, characterButton_, categoryLabel_, categories_, searchLabel_, search_,
+                                    pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
                                     qualityFilter_, viewChoice_, status_, previous_, next_, withdraw_, clearPicks_, rulesButton_, historyButton_,
                                     goldButton_, backupButton_}) {
@@ -1506,6 +1528,8 @@ private:
 
     void resetFilters()
     {
+        pinned_.clear();
+        SetWindowTextW(filterName_, L"");
         SendMessageW(categories_, LB_SETCURSEL, 0, 0);
         SendMessageW(qualityFilter_, CB_SETCURSEL, 0, 0);
         SendMessageW(propertyFilter_, CB_SETCURSEL, 0, 0);
@@ -1513,6 +1537,132 @@ private:
         SetWindowTextW(search_, L"");
         updatingFilters_ = false;
         clearBounds();
+    }
+
+    void refreshFilters(const std::wstring& name)
+    {
+        savedFilters_.clear();
+        SendMessageW(filterName_, CB_RESETCONTENT, 0, 0);
+        for (auto control : {filterName_, filterLoad_, filterSave_, filterDelete_}) EnableWindow(control, FALSE);
+        savedFilters_ = bettermule::readArchiveFilters(path_);
+        for (const auto& saved : savedFilters_) {
+            SendMessageW(filterName_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(saved.name).c_str()));
+        }
+        SetWindowTextW(filterName_, name.c_str());
+        EnableWindow(filterName_, TRUE);
+        EnableWindow(filterSave_, TRUE);
+        EnableWindow(filterLoad_, !savedFilters_.empty());
+        EnableWindow(filterDelete_, !savedFilters_.empty());
+    }
+
+    std::vector<PropertyRange> currentRanges() const
+    {
+        auto result = pinned_;
+        if (const auto* property = selectedProperty()) {
+            PropertyRange range{property->key, {}, {}};
+            const auto low = trimmed(minValue_);
+            const auto high = trimmed(maxValue_);
+            if (!low.empty()) range.minimum = bettermule::parsePropertyBound(utf8(low));
+            if (!high.empty()) range.maximum = bettermule::parsePropertyBound(utf8(high));
+            if (range.minimum && range.maximum && *range.minimum > *range.maximum) {
+                throw std::runtime_error("Min cannot be greater than Max.");
+            }
+            result.push_back(range);
+        }
+        return result;
+    }
+
+    void pinProperty()
+    {
+        if (!selectedProperty()) return;
+        auto ranges = currentRanges();
+        if (std::ranges::find(pinned_, ranges.back()) == pinned_.end()) pinned_ = std::move(ranges);
+        SendMessageW(propertyFilter_, CB_SETCURSEL, 0, 0);
+        clearBounds();
+        filter();
+        SetFocus(propertyFilter_);
+    }
+
+    void manageRanges()
+    {
+        const auto menu = CreatePopupMenu();
+        if (!menu) throw std::runtime_error("Cannot show pinned conditions.");
+        AppendMenuW(menu, MF_GRAYED, 0, L"All required · click to remove");
+        for (std::size_t i = 0; i < pinned_.size(); ++i) {
+            const auto& range = pinned_[i];
+            auto label = bettermule::desktop::propertyLabel(range.key);
+            if (range.minimum && range.maximum) {
+                label += L"  " + std::to_wstring(*range.minimum) + L" … " + std::to_wstring(*range.maximum);
+            } else if (range.minimum) label += L" ≥ " + std::to_wstring(*range.minimum);
+            else if (range.maximum) label += L" ≤ " + std::to_wstring(*range.maximum);
+            AppendMenuW(menu, MF_STRING, i + 1, label.c_str());
+        }
+        RECT anchor{};
+        GetWindowRect(pinnedMenu_, &anchor);
+        const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.left, anchor.bottom,
+                                           0, window_, nullptr);
+        DestroyMenu(menu);
+        if (choice > 0 && static_cast<std::size_t>(choice) <= pinned_.size()) {
+            pinned_.erase(pinned_.begin() + choice - 1);
+            filter();
+        }
+    }
+
+    void applyFilter(const ArchiveFilter& saved)
+    {
+        const auto category = std::ranges::find(categoryNames_, wide(saved.category));
+        if (category == categoryNames_.end()) throw std::runtime_error("Saved category no longer exists.");
+        std::size_t selected = 0;
+        for (const auto& range : saved.ranges) {
+            const auto it = std::ranges::find(properties_, range.key, &PropertyChoice::key);
+            if (it == properties_.end()) throw std::runtime_error("Property unavailable in this archive: " + range.key);
+            selected = 1 + (it - properties_.begin());
+        }
+        pinned_ = saved.ranges;
+        std::wstring low, high;
+        if (selected) {
+            const auto& last = pinned_.back();
+            if (last.minimum) low = std::to_wstring(*last.minimum);
+            if (last.maximum) high = std::to_wstring(*last.maximum);
+            pinned_.pop_back();
+        }
+        updatingFilters_ = true;
+        SendMessageW(categories_, LB_SETCURSEL, category - categoryNames_.begin(), 0);
+        SendMessageW(qualityFilter_, CB_SETCURSEL, saved.quality, 0);
+        SendMessageW(propertyFilter_, CB_SETCURSEL, selected, 0);
+        SetWindowTextW(search_, wide(saved.query).c_str());
+        SetWindowTextW(minValue_, low.c_str());
+        SetWindowTextW(maxValue_, high.c_str());
+        updatingFilters_ = false;
+        filter();
+    }
+
+    void manageFilter(int command)
+    {
+        const auto name = trimmed(filterName_);
+        if (name.empty()) throw std::runtime_error("Enter or select a filter name.");
+        const auto key = utf8(name);
+        const auto it = std::ranges::find(savedFilters_, key, &ArchiveFilter::name);
+        const auto existing = it == savedFilters_.end() ? std::nullopt : std::optional{*it};
+        if (!existing && command != saveFilter) throw std::runtime_error("Select a saved filter first.");
+        if (command == loadFilter) {
+            applyFilter(*existing);
+            return;
+        }
+        const bool saving = command == saveFilter;
+        ArchiveFilter draft;
+        if (saving) {
+            const auto category = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
+            draft = {key, utf8(categoryNames_.at(category)), utf8(trimmed(search_)),
+                     static_cast<int>(SendMessageW(qualityFilter_, CB_GETCURSEL, 0, 0)), currentRanges()};
+        }
+        if (existing) {
+            const auto prompt = (saving ? L"Replace saved filter “" : L"Delete saved filter “") + name + L"”?";
+            if (MessageBoxW(window_, prompt.c_str(), L"BetterMule", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+        }
+        bettermule::changeArchiveFilter(path_, key, existing ? &*existing : nullptr, saving ? &draft : nullptr);
+        refreshFilters(saving ? name : L"");
+        SetWindowTextW(status_, saving ? L"Filter saved in this archive." : L"Saved filter deleted.");
     }
 
     void filter()
@@ -1525,46 +1675,43 @@ private:
         const auto selection = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
         const auto quality = SendMessageW(qualityFilter_, CB_GETCURSEL, 0, 0);
         const auto* property = selectedProperty();
-        percent_ = property && property->label.ends_with(L" (%)");
-        if (comparing_ != (property != nullptr)) {
-            comparing_ = property != nullptr;
-            EnableWindow(minValue_, comparing_);
-            EnableWindow(maxValue_, comparing_);
+        const auto count = L"Pinned (" + std::to_wstring(pinned_.size()) + L") ▾";
+        SetWindowTextW(pinnedMenu_, count.c_str());
+        EnableWindow(pinnedMenu_, !pinned_.empty());
+        EnableWindow(minValue_, property != nullptr);
+        EnableWindow(maxValue_, property != nullptr);
+        EnableWindow(pin_, property != nullptr);
+        const bool compare = property || !pinned_.empty();
+        if (comparing_ != compare) {
+            comparing_ = compare;
             gridCapacity_ = gridColumns() * gridRows();
             layoutListColumns();
         }
         rangeError_.clear();
         visible_.clear();
-        std::optional<std::int64_t> minimum, maximum;
-        if (property) {
-            try {
-                const auto low = trimmed(minValue_);
-                const auto high = trimmed(maxValue_);
-                if (!low.empty()) minimum = bettermule::parsePropertyBound(bettermule::desktop::utf8(low));
-                if (!high.empty()) maximum = bettermule::parsePropertyBound(bettermule::desktop::utf8(high));
-                if (minimum && maximum && *minimum > *maximum) rangeError_ = L"Min cannot be greater than Max.";
-            } catch (const std::runtime_error&) {
-                rangeError_ = L"Use whole numbers for Min and Max.";
-            }
-            if (!rangeError_.empty()) {
-                showPage(0);
-                return;
-            }
+        std::vector<PropertyRange> ranges;
+        try {
+            ranges = currentRanges();
+        } catch (const std::runtime_error& error) {
+            rangeError_ = wide(error.what());
+            showPage(0);
+            return;
         }
+        percent_ = compare && bettermule::desktop::propertyLabel(ranges.back().key).ends_with(L" (%)");
         for (std::size_t index = 0; index < rows_.size(); ++index) {
             auto& row = rows_[index];
             if (selection > 0 && static_cast<std::size_t>(selection) != row.category) continue;
             if (quality > 0 && static_cast<unsigned>(quality - 1) != row.quality) continue;
             if (row.searchName.find(query) == std::wstring::npos &&
                 row.cells[0].find(query) == std::wstring::npos && row.cells[5] != query) continue;
-            if (property) {
-                const auto match = bettermule::matchingProperty(row.properties, property->key, minimum, maximum);
+            if (compare) {
+                const auto match = bettermule::matchRanges(row.properties, ranges);
                 if (!match) continue;
                 row.match = *match;
             }
             visible_.push_back(index);
         }
-        if (property) {
+        if (compare) {
             // The archive is ordered by ID, which breaks ties consistently across pages.
             std::ranges::stable_sort(visible_, std::ranges::greater{}, [this](std::size_t i) {
                 return rows_[i].match;
@@ -1592,6 +1739,7 @@ private:
             ? L"Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end) +
               L" of " + std::to_wstring(visible_.size()) + L" matching"
             : std::to_wstring(visible_.size()) + L" of " + std::to_wstring(rows_.size()) + L" items";
+        if (!pinned_.empty() && !selectedProperty()) status += L"  ·  " + bettermule::desktop::propertyLabel(pinned_.back().key);
         if (unreadable_) status += L"  ·  " + std::to_wstring(unreadable_) + L" without property data";
         SetWindowTextW(status_, rangeError_.empty() ? status.c_str() : rangeError_.c_str());
         updatePicks();
@@ -1631,21 +1779,21 @@ private:
         return std::max<LONG>(1, (area.right - scaled(12)) / scaled(104));
     }
 
-    int gridStride() const { return comparing_ ? 122 : 95; }
+    int gridStride() const { return comparing_ ? 122 : 92; }
 
     std::size_t gridRows() const
     {
         RECT area{};
         GetClientRect(grid_, &area);
-        return std::max<LONG>(1, (area.bottom - scaled(12)) / scaled(gridStride()));
+        return std::max<LONG>(1, (area.bottom - scaled(6)) / scaled(gridStride()));
     }
 
     RECT gridCard(std::size_t index) const
     {
         const auto columns = gridColumns();
         const int x = scaled(8 + 104 * static_cast<int>(index % columns));
-        const int y = scaled(8 + gridStride() * static_cast<int>(index / columns));
-        return {x, y, x + scaled(96), y + scaled(gridStride() - 8)};
+        const int y = scaled(6) + scaled(gridStride()) * static_cast<int>(index / columns);
+        return {x, y, x + scaled(96), y + scaled(gridStride()) - scaled(6)};
     }
 
     void renderGrid(std::size_t first, std::size_t end)
@@ -1742,11 +1890,11 @@ private:
 
     std::optional<std::size_t> gridHit(POINT point) const
     {
-        if (point.x < scaled(8) || point.y < scaled(8)) return std::nullopt;
+        if (point.x < scaled(8) || point.y < scaled(6)) return std::nullopt;
         const auto column = (point.x - scaled(8)) / scaled(104);
         const auto columns = gridColumns();
         if (static_cast<std::size_t>(column) >= columns) return std::nullopt;
-        const auto index = ((point.y - scaled(8)) / scaled(gridStride())) * columns + column;
+        const auto index = ((point.y - scaled(6)) / scaled(gridStride())) * columns + column;
         if (index >= gridItems_.size()) return std::nullopt;
         const auto bounds = gridCard(index);
         return PtInRect(&bounds, point) ? std::optional{index} : std::nullopt;
@@ -1948,6 +2096,13 @@ private:
             case clearFilters:
                 if (browsing()) { resetFilters(); filter(); }
                 return 0;
+            case pinRange: if (browsing()) pinProperty(); return 0;
+            case showRanges: if (browsing()) manageRanges(); return 0;
+            case loadFilter:
+            case saveFilter:
+            case deleteFilter:
+                if (browsing()) manageFilter(LOWORD(wParam));
+                return 0;
             case archiveView:
                 listView_ = !listView_;
                 SetWindowTextW(viewChoice_, listView_ ? L"Grid view" : L"List view");
@@ -2015,6 +2170,9 @@ private:
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, previous_{}, next_{};
     HWND grid_{}, viewChoice_{}, qualityFilter_{};
     HWND propertyFilter_{}, minLabel_{}, minValue_{}, maxLabel_{}, maxValue_{}, clearFilters_{};
+    HWND pin_{}, pinnedMenu_{}, filterName_{}, filterLoad_{}, filterSave_{}, filterDelete_{};
+    std::vector<ArchiveFilter> savedFilters_;
+    std::vector<PropertyRange> pinned_;
     std::vector<PropertyChoice> properties_;
     std::wstring rangeError_;
     bool comparing_ = false, percent_ = false, updatingFilters_ = false;
