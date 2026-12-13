@@ -3,7 +3,7 @@
 #pragma once
 
 #include "desktop_ui.hpp"
-#include "save_format.hpp"
+#include "desktop_profiles.hpp"
 #include <commctrl.h>
 #include <algorithm>
 #include <array>
@@ -13,24 +13,6 @@
 #include <vector>
 
 namespace bettermule::desktop {
-
-struct CollectionScope {
-    const wchar_t* label;
-    std::optional<CharacterProfile> profile;
-
-    bool includes(CharacterProfile item) const
-    {
-        return !profile || (item.era == profile->era && item.hardcore == profile->hardcore);
-    }
-};
-
-inline constexpr std::array collectionScopes{
-    CollectionScope{L"All profiles", std::nullopt},
-    CollectionScope{L"Warlock · Softcore", CharacterProfile{3, false}},
-    CollectionScope{L"Warlock · Hardcore", CharacterProfile{3, true}},
-    CollectionScope{L"Expansion · Softcore", CharacterProfile{2, false}},
-    CollectionScope{L"Expansion · Hardcore", CharacterProfile{2, true}},
-};
 
 struct CollectionItem {
     std::wstring name, set, code;
@@ -69,7 +51,7 @@ struct CollectionDialog {
         combo(status, std::array{L"All statuses", L"Owned", L"Missing"});
         combo(kind, std::array{L"All types", L"Unique items", L"Set items"});
         const auto profiles = GetDlgItem(dialog, profile);
-        for (const auto& entry : collectionScopes)
+        for (const auto& entry : profileChoices)
             SendMessageW(profiles, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(entry.label));
         SendMessageW(profiles, CB_SETCURSEL, scope, 0);
         const auto contents = GetDlgItem(dialog, list);
@@ -198,7 +180,7 @@ struct CollectionDialog {
                 }
                 if (id == profile && HIWORD(w) == CBN_SELCHANGE) {
                     const auto selected = SendDlgItemMessageW(dialog, profile, CB_GETCURSEL, 0, 0);
-                    if (selected >= 0 && static_cast<std::size_t>(selected) < collectionScopes.size()) {
+                    if (selected >= 0 && static_cast<std::size_t>(selected) < profileChoices.size()) {
                         state->scope = static_cast<std::size_t>(selected);
                         state->unidentified = state->loadScope(state->scope);
                         state->updateSummary(dialog);

@@ -25,16 +25,18 @@ int main()
         {L"Example Boots", L"Example Set", L"lbt", 5, true, {17}}
     };
     auto collection = allProfiles;
-    std::size_t exportedScope = collectionScopes.size();
+    std::size_t exportedScope = profileChoices.size();
     const auto loadScope = [&](std::size_t index) {
         collection = allProfiles;
-        if (!collectionScopes[index].includes({3, false})) std::erase(collection[0].ids, 11u);
-        if (!collectionScopes[index].includes({3, true})) std::erase(collection[0].ids, 42u);
-        if (!collectionScopes[index].includes({2, false})) collection[2].ids.clear();
+        if (!profileChoices[index].includes({3, false})) std::erase(collection[0].ids, 11u);
+        if (!profileChoices[index].includes({3, true})) std::erase(collection[0].ids, 42u);
+        if (!profileChoices[index].includes({2, false})) collection[2].ids.clear();
         return index == 1 ? std::size_t{2} : std::size_t{0};
     };
-    assert(collectionScopes[0].includes({2, true}));
-    assert(collectionScopes[4].includes({2, true}) && !collectionScopes[4].includes({3, true}));
+    assert(profileChoices[0].includes({2, true}));
+    assert(profileChoices[4].includes({2, true}) && !profileChoices[4].includes({3, true}));
+    for (const auto& entry : std::span{profileChoices}.subspan(1))
+        assert(std::wstring_view{profileName(*entry.profile)} == entry.label);
     CollectionDialog catalogDialog{collection, 0, 0, loadScope, {},
         [&](HWND) { exportedScope = catalogDialog.scope; }, std::nullopt};
     const auto catalogWindow = CreateDialogParamW(GetModuleHandleW(nullptr),

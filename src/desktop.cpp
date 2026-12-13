@@ -51,7 +51,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
-               exportCollection, compareSubset };
+               exportCollection, compareSubset, browseProfile };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -61,6 +61,7 @@ constexpr std::array columnNames{L"Code", L"Value", L"Quality", L"Level", L"Cate
 constexpr std::size_t pageSize = 100;
 
 using bettermule::desktop::qualityNames;
+using bettermule::desktop::profileChoices;
 using bettermule::desktop::readPath;
 using bettermule::desktop::readText;
 using bettermule::desktop::wide;
@@ -78,6 +79,7 @@ struct Row {
     std::vector<bettermule::ItemProperty> properties;
     std::optional<unsigned> namedItemId;
     bettermule::CharacterProfile profile;
+    bool unreadable;
     std::optional<std::int64_t> match = std::nullopt;
 };
 
@@ -203,20 +205,15 @@ public:
         }
         std::unordered_map<std::string_view, std::size_t> categoryIndices;
         std::vector<std::wstring> categories;
-        std::vector<std::wstring> labels;
         categories.reserve(contents.categories.size() + 1);
-        labels.reserve(contents.categories.size() + 1);
         categories.push_back(L"");
-        labels.push_back(L"All items  (" + std::to_wstring(contents.items.size()) + L")");
         for (const auto& category : contents.categories) {
             categoryIndices.emplace(category.name, categories.size());
             categories.push_back(wide(category.name));
-            labels.push_back(categories.back() + L"  (" + std::to_wstring(category.count) + L")");
         }
         std::vector<Row> rows;
         rows.reserve(contents.items.size());
         std::set<std::string> keys;
-        std::size_t unreadable = 0;
         for (auto& item : contents.items) {
             const auto quality = item.quality < qualityNames.size() ? item.quality : 0;
             const auto category = categoryIndices.at(item.category);
@@ -224,6 +221,7 @@ public:
             auto searchName = name;
             std::vector<bettermule::ItemProperty> properties;
             std::optional<unsigned> namedItemId;
+            bool unreadable = false;
             if (archiveTables_) {
                 try {
                     const auto record = bettermule::readArchivedItem(item.record, &*archiveTables_);
@@ -236,7 +234,7 @@ public:
                     }
                 } catch (const std::runtime_error&) {
                     // Keep the stored metadata available for ordinary searches.
-                    ++unreadable;
+                    unreadable = true;
                 }
             }
             std::ranges::transform(searchName, searchName.begin(), [](wchar_t ch) {
@@ -245,7 +243,7 @@ public:
             rows.push_back({{wide(item.code), L"", qualityNames[quality], std::to_wstring(item.level), categories[category],
                              std::to_wstring(item.id), std::to_wstring(item.batch)}, category,
                             static_cast<std::size_t>(item.id), std::move(name), std::move(searchName), quality,
-                             std::move(item.record), std::move(properties), namedItemId, item.profile});
+                             std::move(item.record), std::move(properties), namedItemId, item.profile, unreadable});
         }
 
         const bool sameArchive = path_ == path;
@@ -273,19 +271,15 @@ public:
         visible_.clear();
         path_ = path;
         rows_ = std::move(rows);
-        unreadable_ = unreadable;
         categoryNames_ = std::move(categories);
-        SendMessageW(categories_, LB_RESETCONTENT, 0, 0);
-        for (const auto& label : labels) {
-            SendMessageW(categories_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-        }
-        SendMessageW(categories_, LB_SETCURSEL, static_cast<WPARAM>(selection), 0);
         EnableWindow(refresh_, TRUE);
         EnableWindow(categories_, TRUE);
         EnableWindow(search_, TRUE);
+        EnableWindow(browseProfile_, TRUE);
         EnableWindow(clearFilters_, TRUE);
         SetWindowTextW(pathEntry_, path_.c_str());
         if (!sameArchive) resetFilters();
+        refreshCategoryCounts(static_cast<WPARAM>(selection));
         populateProperties(std::move(keys), sameArchive);
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
@@ -342,9 +336,13 @@ private:
         categoryLabel_ = makeControl(0, L"STATIC", L"Categories", SS_LEFT);
         categories_ = makeControl(WS_EX_CLIENTEDGE, L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | WS_DISABLED |
                                   LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, categoryList);
-        searchLabel_ = makeControl(0, L"STATIC", L"Search items", SS_LEFT);
+        searchLabel_ = makeControl(0, L"STATIC", L"Search", SS_LEFT);
         search_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | WS_DISABLED | ES_AUTOHSCROLL, searchBox);
         SendMessageW(search_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Name, item code, or ID"));
+        browseProfile_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_DISABLED | CBS_DROPDOWNLIST, browseProfile);
+        for (const auto& choice : profileChoices)
+            SendMessageW(browseProfile_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.label));
+        SendMessageW(browseProfile_, CB_SETCURSEL, 0, 0);
         qualityFilter_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, archiveQuality);
         SendMessageW(qualityFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Any quality"));
         for (const auto label : qualityNames) SendMessageW(qualityFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
@@ -398,10 +396,9 @@ private:
         tablesBrowse_ = makeControl(0, L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseImportTables);
         profileLabel_ = makeControl(0, L"STATIC", L"Collection profile", SS_LEFT);
         profile_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, importProfile);
-        for (const auto* label : {L"Select a profile", L"Warlock · Softcore", L"Warlock · Hardcore",
-                                  L"Expansion · Softcore", L"Expansion · Hardcore"}) {
-            SendMessageW(profile_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-        }
+        SendMessageW(profile_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Select a profile"));
+        for (const auto& choice : std::span{profileChoices}.subspan(1))
+            SendMessageW(profile_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.label));
         SendMessageW(profile_, CB_SETCURSEL, 0, 0);
         runImport_ = makeControl(0, L"BUTTON", L"Import items", WS_TABSTOP | BS_PUSHBUTTON, startImport);
         previewImport_ = makeControl(0, L"BUTTON", L"Check files", WS_TABSTOP | BS_PUSHBUTTON, previewImport);
@@ -539,7 +536,8 @@ private:
         const auto nextFont = makeFont(16, FW_NORMAL);
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
         for (const auto control : {open_, refresh_, importButton_, characterButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
-                                    searchLabel_, search_, items_, grid_, viewChoice_, qualityFilter_, status_, previous_, next_, pagePicks_,
+                                    searchLabel_, search_, browseProfile_, items_, grid_, viewChoice_,
+                                    qualityFilter_, status_, previous_, next_, pagePicks_,
                                     sourceLabel_, source_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
@@ -616,8 +614,9 @@ private:
         place(reviewLabel_, 248, 124, right - scaled(364), scaled(30));
         place(subsetPropertyLabel_, 248, 166, scaled(95), scaled(24));
         place(subsetProperty_, 346, 161, std::min(scaled(326), right - scaled(346)), scaled(310));
-        place(searchLabel_, 248, 116, scaled(100), scaled(25));
-        place(search_, 350, 107, right - scaled(572), scaled(31));
+        place(searchLabel_, 248, 116, scaled(52), scaled(25));
+        place(search_, 304, 107, right - scaled(304 + 412), scaled(31));
+        MoveWindow(browseProfile_, right - scaled(404), scaled(107), scaled(182), scaled(180), TRUE);
         MoveWindow(qualityFilter_, right - scaled(214), scaled(107), scaled(112), scaled(260), TRUE);
         MoveWindow(viewChoice_, right - scaled(94), scaled(107), scaled(94), scaled(31), TRUE);
         place(propertyFilter_, 248, 147, right - scaled(248 + 324), scaled(340));
@@ -838,7 +837,7 @@ private:
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
-        for (const auto control : {categoryLabel_, categories_, searchLabel_, search_,
+        for (const auto control : {categoryLabel_, categories_, searchLabel_, search_, browseProfile_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_, qualityFilter_}) {
             ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
@@ -1472,13 +1471,14 @@ private:
         const auto source = readPath(source_);
         const auto directory = readPath(tables_);
         const auto index = SendMessageW(profile_, CB_GETCURSEL, 0, 0);
-        if (destination.empty() || source.empty() || index < 1 || index > 4) {
+        if (destination.empty() || source.empty() ||
+            index < 1 || static_cast<std::size_t>(index) >= profileChoices.size()) {
             throw std::runtime_error("Enter the archive and GoMule paths and select the collection profile.");
         }
         if (!bettermule::desktop::isArchivePath(destination)) {
             throw std::runtime_error("Use an archive filename ending in .sqlite3, .sqlite, or .db.");
         }
-        const bettermule::CharacterProfile profile{index <= 2 ? 3u : 2u, index % 2 == 0};
+        const auto profile = *profileChoices[static_cast<std::size_t>(index)].profile;
         if (!SetTimer(window_, importTimer, 100, nullptr)) {
             throw std::runtime_error("Cannot start the import worker.");
         }
@@ -1588,11 +1588,42 @@ private:
         SetWindowTextW(filterName_, L"");
         SendMessageW(categories_, LB_SETCURSEL, 0, 0);
         SendMessageW(qualityFilter_, CB_SETCURSEL, 0, 0);
+        SendMessageW(browseProfile_, CB_SETCURSEL, 0, 0);
         SendMessageW(propertyFilter_, CB_SETCURSEL, 0, 0);
         updatingFilters_ = true;
         SetWindowTextW(search_, L"");
         updatingFilters_ = false;
         clearBounds();
+    }
+
+    const bettermule::desktop::ProfileChoice& currentBrowseProfile() const
+    {
+        const auto index = SendMessageW(browseProfile_, CB_GETCURSEL, 0, 0);
+        return profileChoices[index == CB_ERR ? 0 : static_cast<std::size_t>(index)];
+    }
+
+    void refreshCategoryCounts(WPARAM selected)
+    {
+        const auto& profile = currentBrowseProfile();
+        std::vector<std::size_t> counts(categoryNames_.size());
+        profileItemCount_ = 0;
+        unreadable_ = 0;
+        for (const auto& row : rows_) {
+            if (!profile.includes(row.profile)) continue;
+            ++profileItemCount_;
+            ++counts[row.category];
+            if (row.unreadable) ++unreadable_;
+        }
+        counts[0] = profileItemCount_;
+        SendMessageW(categories_, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(categories_, LB_RESETCONTENT, 0, 0);
+        for (std::size_t i = 0; i < categoryNames_.size(); ++i) {
+            const auto label = (i == 0 ? L"All items" : categoryNames_[i]) + L"  (" + std::to_wstring(counts[i]) + L")";
+            SendMessageW(categories_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendMessageW(categories_, LB_SETCURSEL, selected, 0);
+        SendMessageW(categories_, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(categories_, nullptr, TRUE);
     }
 
     void refreshFilters(const std::wstring& name)
@@ -1792,6 +1823,7 @@ private:
         });
         const auto selection = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
         const auto quality = SendMessageW(qualityFilter_, CB_GETCURSEL, 0, 0);
+        const auto& profile = currentBrowseProfile();
         const auto* property = selectedProperty();
         const auto count = L"Pinned (" + std::to_wstring(pinned_.size()) + L") ▾";
         SetWindowTextW(pinnedMenu_, count.c_str());
@@ -1814,6 +1846,7 @@ private:
         percent_ = compare && bettermule::desktop::propertyLabel(ranges.back().key).ends_with(L" (%)");
         for (std::size_t index = 0; index < rows_.size(); ++index) {
             auto& row = rows_[index];
+            if (!profile.includes(row.profile)) continue;
             if (selection > 0 && static_cast<std::size_t>(selection) != row.category) continue;
             if (quality > 0 && static_cast<unsigned>(quality - 1) != row.quality) continue;
             if (row.searchName.find(query) == std::wstring::npos &&
@@ -1856,7 +1889,7 @@ private:
         auto status = visible_.size() > size
             ? L"Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end) +
               L" of " + std::to_wstring(visible_.size()) + L" matching"
-            : std::to_wstring(visible_.size()) + L" of " + std::to_wstring(rows_.size()) + L" items";
+            : std::to_wstring(visible_.size()) + L" of " + std::to_wstring(profileItemCount_) + L" items";
         if (copyLookup_) {
             status = std::to_wstring(visible_.size()) + (visible_.size() == 1 ? L" copy in archive" : L" copies in archive");
             if (visible_.size() > size) status += L" · Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end);
@@ -1983,6 +2016,8 @@ private:
             visual.properties = L"Game data is unavailable.";
         }
         visual.summary += L"\r\n" + row.cells[4] + L"  ·  Archive #" + row.cells[5];
+        visual.summary += L"\r\n";
+        visual.summary += bettermule::desktop::profileName(row.profile);
         return visual;
     }
 
@@ -2001,7 +2036,9 @@ private:
             append(std::wstring{L"\ufeffBetterMule item report\r\n"} +
                 (copyLookup_ ? L"Copies of " + copyLookup_->name :
                  reviewingBatch() ? L"Withdrawal batch" : L"Filtered results (all pages)") +
-                L" · " + count + L"\r\n\r\n");
+                L" · " + count + L"\r\n");
+            if (!showingSubset()) append(std::wstring{currentBrowseProfile().label} + L"\r\n");
+            append(L"\r\n");
             for (const auto index : visible_) append(itemVisual(rows_[index]).detailText() + L"\r\n\r\n");
         });
         const auto status = L"Exported report with " + count + L".";
@@ -2014,7 +2051,7 @@ private:
         std::size_t uniqueCopies = 0, setCopies = 0, stored = 0;
     };
 
-    CollectionData collectionData(const bettermule::desktop::CollectionScope& scope) const
+    CollectionData collectionData(const bettermule::desktop::ProfileChoice& scope) const
     {
         CollectionData data;
         // Quality and named ID distinguish entries that share the same base code or display name.
@@ -2069,22 +2106,21 @@ private:
         if (!browsing() || path_.empty()) return;
         resetGridHover();
         using bettermule::desktop::CollectionDialog;
-        using bettermule::desktop::collectionScopes;
-        auto data = collectionData(collectionScopes[collectionScope_]);
+        auto data = collectionData(profileChoices[collectionScope_]);
         const auto selectScope = [&](std::size_t index) {
-            data = collectionData(collectionScopes[index]);
+            data = collectionData(profileChoices[index]);
             collectionScope_ = index;
             return data.unidentified.size();
         };
         CollectionDialog dialog{data.items, data.unidentified.size(), collectionScope_, selectScope, {},
-            [&](HWND owner) { writeCollectionReport(data, collectionScopes[collectionScope_].label, owner); }, std::nullopt};
+            [&](HWND owner) { writeCollectionReport(data, profileChoices[collectionScope_].label, owner); }, std::nullopt};
         const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(CollectionDialog::resource),
                                             window_, CollectionDialog::procedure, reinterpret_cast<LPARAM>(&dialog));
         if (result == -1) throw std::runtime_error("Could not open the collection view.");
         if (result == CollectionDialog::showCopies && dialog.chosen) {
             const auto& item = data.items.at(*dialog.chosen);
             auto title = item.name;
-            if (collectionScope_) title += L" · " + std::wstring{collectionScopes[collectionScope_].label};
+            if (collectionScope_) title += L" · " + std::wstring{profileChoices[collectionScope_].label};
             const auto returnPage = copyLookup_ ? copyLookup_->returnPage : firstVisible_;
             copyLookup_ = CopyLookup{std::move(title), {item.ids.begin(), item.ids.end()}, returnPage, {}};
             showBrowser(true);
@@ -2488,6 +2524,13 @@ private:
             case categoryList: if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
             case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case archiveQuality: if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) filter(); return 0;
+            case browseProfile:
+                if (browsing() && !showingSubset() && HIWORD(wParam) == CBN_SELCHANGE) {
+                    const auto category = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
+                    refreshCategoryCounts(category == LB_ERR ? 0 : static_cast<WPARAM>(category));
+                    filter();
+                }
+                return 0;
             case archiveProperty:
                 if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) {
                     clearBounds();
@@ -2499,7 +2542,11 @@ private:
                 if (browsing() && HIWORD(wParam) == EN_CHANGE) filter();
                 return 0;
             case clearFilters:
-                if (browsing()) { resetFilters(); filter(); }
+                if (browsing() && !path_.empty()) {
+                    resetFilters();
+                    refreshCategoryCounts(0);
+                    filter();
+                }
                 return 0;
             case pinRange: if (browsing()) pinProperty(); return 0;
             case showRanges: if (browsing()) manageRanges(); return 0;
@@ -2573,7 +2620,7 @@ private:
 
     HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{},
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, previous_{}, next_{}, pagePicks_{};
-    HWND grid_{}, viewChoice_{}, qualityFilter_{};
+    HWND grid_{}, viewChoice_{}, qualityFilter_{}, browseProfile_{};
     HWND propertyFilter_{}, minLabel_{}, minValue_{}, maxLabel_{}, maxValue_{}, clearFilters_{};
     HWND pin_{}, pinnedMenu_{}, filterName_{}, filterLoad_{}, filterSave_{}, filterDelete_{};
     std::vector<ArchiveFilter> savedFilters_;
@@ -2581,7 +2628,7 @@ private:
     std::vector<PropertyChoice> properties_;
     std::wstring rangeError_;
     bool comparing_ = false, percent_ = false, updatingFilters_ = false;
-    std::size_t unreadable_ = 0;
+    std::size_t profileItemCount_ = 0, unreadable_ = 0;
     bool listView_ = false;
     std::size_t gridCapacity_ = 1;
     std::optional<std::size_t> hoveredCard_;
