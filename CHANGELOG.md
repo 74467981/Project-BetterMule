@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added profile totals to **Review batch** and a **Profile** column to the archive list.
+
 - Mixed-profile withdrawals can use the matching part of a batch while keeping the remaining items marked for another character or stash.
 
 - Added a profile check to the withdrawal panel for characters and shared stashes. Mixed selections show a count by profile and can be narrowed to the destination profile before placement.

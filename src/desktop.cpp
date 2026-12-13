@@ -57,7 +57,7 @@ constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
 
 constexpr wchar_t windowClass[] = L"BetterMuleArchiveWindow";
-constexpr std::array columnNames{L"Code", L"Value", L"Quality", L"Level", L"Category", L"Item ID", L"Batch"};
+constexpr std::array columnNames{L"Code", L"Value", L"Quality", L"Level", L"Category", L"Item ID", L"Batch", L"Profile"};
 constexpr std::size_t pageSize = 100;
 
 using bettermule::desktop::qualityNames;
@@ -242,7 +242,7 @@ public:
                 return static_cast<wchar_t>(std::towlower(ch));
             });
             rows.push_back({{wide(item.code), L"", qualityNames[quality], std::to_wstring(item.level), categories[category],
-                             std::to_wstring(item.id), std::to_wstring(item.batch)}, category,
+                             std::to_wstring(item.id), std::to_wstring(item.batch), profileName(item.profile)}, category,
                             static_cast<std::size_t>(item.id), std::move(name), std::move(searchName), quality,
                              std::move(item.record), std::move(properties), namedItemId, item.profile, unreadable});
         }
@@ -388,6 +388,7 @@ private:
         report_ = makeControl(0, L"BUTTON", L"Item report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportReport);
         collectionReport_ = makeControl(0, L"BUTTON", L"Collection…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportCollection);
         reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+        reviewProfiles_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         subsetPropertyLabel_ = makeControl(0, L"STATIC", L"Compare by", SS_LEFT);
         subsetProperty_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, compareSubset);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
@@ -524,6 +525,8 @@ private:
             column.pszText = const_cast<wchar_t*>(columnNames[index]);
             ListView_InsertColumn(items_, static_cast<int>(index), &column);
         }
+        std::array<int, columnNames.size()> columnOrder{0, 1, 2, 3, 4, 7, 5, 6};
+        ListView_SetColumnOrderArray(items_, static_cast<int>(columnOrder.size()), columnOrder.data());
         DragAcceptFiles(window_, TRUE);
         updateFonts();
     }
@@ -547,7 +550,7 @@ private:
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
                                     subsetPropertyLabel_, subsetProperty_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
-                                    clearPicks_, reviewPicks_, reviewLabel_, report_, collectionReport_, withdrawalBack_,
+                                    clearPicks_, reviewPicks_, reviewLabel_, reviewProfiles_, report_, collectionReport_, withdrawalBack_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_,
@@ -616,9 +619,10 @@ private:
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
         MoveWindow(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31), TRUE);
         MoveWindow(clearPicks_, scaled(132), tableBottom - scaled(31), scaled(96), scaled(31), TRUE);
-        place(reviewLabel_, 248, 124, right - scaled(364), scaled(30));
-        place(subsetPropertyLabel_, 248, 166, scaled(95), scaled(24));
-        place(subsetProperty_, 346, 161, std::min(scaled(326), right - scaled(346)), scaled(310));
+        place(reviewLabel_, 248, 117, right - scaled(364), scaled(23));
+        place(reviewProfiles_, 248, 141, right - scaled(248), scaled(44));
+        place(subsetPropertyLabel_, 248, 191, scaled(95), scaled(24));
+        place(subsetProperty_, 346, 186, std::min(scaled(326), right - scaled(346)), scaled(310));
         place(searchLabel_, 248, 116, scaled(52), scaled(25));
         place(search_, 304, 107, right - scaled(304 + 412), scaled(31));
         MoveWindow(browseProfile_, right - scaled(404), scaled(107), scaled(182), scaled(180), TRUE);
@@ -737,9 +741,10 @@ private:
         RECT area{};
         GetClientRect(items_, &area);
         const int valueWidth = comparing_ ? scaled(82) : 0;
+        const int profileWidth = scaled(174);
         const std::array widths{scaled(86), valueWidth, scaled(92), scaled(62),
-                                std::max(scaled(100), static_cast<int>(area.right) - scaled(398) - valueWidth),
-                                scaled(80), scaled(60)};
+                                std::max(scaled(90), static_cast<int>(area.right) - scaled(398) - valueWidth - profileWidth),
+                                scaled(80), scaled(60), profileWidth};
         for (std::size_t index = 0; index < widths.size(); ++index) {
             ListView_SetColumnWidth(items_, static_cast<int>(index), widths[index]);
         }
@@ -849,6 +854,7 @@ private:
             ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
         }
         ShowWindow(reviewLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
+        ShowWindow(reviewProfiles_, visible && reviewingBatch() ? SW_SHOW : SW_HIDE);
         ShowWindow(subsetPropertyLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
         ShowWindow(subsetProperty_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
         if (visible && showingSubset()) {
@@ -1988,6 +1994,16 @@ private:
         } else if (reviewingBatch()) {
             status = std::to_wstring(picks_.size()) + L" selected";
             if (visible_.size() > size) status += L" · Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end);
+            std::map<std::wstring_view, std::size_t> counts;
+            for (const auto index : visible_) ++counts[profileName(rows_[index].profile)];
+            std::wstring summary;
+            std::size_t group = 0;
+            for (const auto& [profile, count] : counts) {
+                if (group != 0) summary += group == 2 ? L"\r\n" : L"     |     ";
+                summary += std::wstring{profile} + L"  " + std::to_wstring(count);
+                ++group;
+            }
+            SetWindowTextW(reviewProfiles_, summary.c_str());
         } else {
             if (!pinned_.empty() && !selectedProperty()) status += L"  ·  " + bettermule::desktop::propertyLabel(pinned_.back().key);
             if (unreadable_) status += L"  ·  " + std::to_wstring(unreadable_) + L" without property data";
@@ -2734,7 +2750,7 @@ private:
     std::vector<bettermule::desktop::ItemVisual> gridItems_;
     HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
-    HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, report_{}, collectionReport_{}, withdrawalBack_{},
+    HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, reviewProfiles_{}, report_{}, collectionReport_{}, withdrawalBack_{},
          withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
