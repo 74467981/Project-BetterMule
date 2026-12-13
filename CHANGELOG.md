@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added numeric property comparison for copies opened from the collection catalog. Copies without the selected property remain visible below the measured values.
+
 - Added **Show copies** to the collection window. Jump from a catalog entry to its exact archive copies, then return to the previous filters or batch review.
 
 - Added a collection window with catalog progress, owned and missing filters, search by name or set, and archive IDs for owned copies. Export the full text report from the same window.

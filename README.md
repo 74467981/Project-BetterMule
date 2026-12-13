@@ -96,6 +96,8 @@ Use **Item report…** to save a UTF-8 text report of all filtered results, incl
 
 Use **Collection…** to browse the unique and set catalog across all profiles in the archive. Search by item name, set or base code, and filter by ownership or item type. Selecting an owned entry shows its archive IDs. Choose **Show copies** or double-click the entry to inspect all its copies in the archive. **Back to results** restores the previous browse or batch view and keeps your withdrawal selection. **Export text report** saves the full collection summary, including all missing items, independent of the window filters. The catalog uses the loaded tables and skips disabled, non-spawnable and Chronicle-excluded entries where those flags exist. Progress can vary with the table version and unidentified records.
 
+In the copies view, choose **Compare by** to sort copies by a numeric property in either grid or list view. A dash marks a copy without that property. Those copies remain available at the bottom. Choose **Archive order** to clear the comparison.
+
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 
 ### Compare items by property

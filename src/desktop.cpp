@@ -51,7 +51,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
-               exportCollection };
+               exportCollection, compareCopies };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -77,7 +77,7 @@ struct Row {
     bettermule::SaveBuffer record;
     std::vector<bettermule::ItemProperty> properties;
     std::optional<unsigned> namedItemId;
-    std::int64_t match = 0;
+    std::optional<std::int64_t> match = std::nullopt;
 };
 
 struct PropertyChoice {
@@ -284,6 +284,7 @@ public:
         SetWindowTextW(pathEntry_, path_.c_str());
         if (!sameArchive) resetFilters();
         populateProperties(std::move(keys), sameArchive);
+        if (copyLookup_) populateCopyProperties();
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
         EnableWindow(collectionReport_, TRUE);
@@ -301,6 +302,7 @@ private:
         std::wstring name;
         std::set<std::size_t> ids;
         std::size_t returnPage;
+        std::string compareKey;
     };
 
     bool reviewingBatch() const { return reviewingPicks_ && !copyLookup_; }
@@ -383,6 +385,8 @@ private:
         report_ = makeControl(0, L"BUTTON", L"Item report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportReport);
         collectionReport_ = makeControl(0, L"BUTTON", L"Collection…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportCollection);
         reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+        copyPropertyLabel_ = makeControl(0, L"STATIC", L"Compare by", SS_LEFT);
+        copyProperty_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, compareCopies);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
         source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
         tablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
@@ -535,6 +539,7 @@ private:
                                     sourceLabel_, source_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
+                                    copyPropertyLabel_, copyProperty_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
                                     clearPicks_, reviewPicks_, reviewLabel_, report_, collectionReport_, withdrawalBack_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
@@ -605,6 +610,8 @@ private:
         MoveWindow(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31), TRUE);
         MoveWindow(clearPicks_, scaled(132), tableBottom - scaled(31), scaled(96), scaled(31), TRUE);
         place(reviewLabel_, 248, 124, right - scaled(364), scaled(70));
+        place(copyPropertyLabel_, 248, 166, scaled(95), scaled(24));
+        place(copyProperty_, 346, 161, std::min(scaled(326), right - scaled(346)), scaled(310));
         place(searchLabel_, 248, 116, scaled(100), scaled(25));
         place(search_, 350, 107, right - scaled(572), scaled(31));
         MoveWindow(qualityFilter_, right - scaled(214), scaled(107), scaled(112), scaled(260), TRUE);
@@ -833,6 +840,8 @@ private:
             ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
         }
         ShowWindow(reviewLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
+        ShowWindow(copyPropertyLabel_, visible && copyLookup_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(copyProperty_, visible && copyLookup_ ? SW_SHOW : SW_HIDE);
         if (visible && showingSubset()) {
             const auto title = copyLookup_ ? L"Copies of " + copyLookup_->name :
                 L"Withdrawal batch\r\nAll selected items. Clear marks to remove items from the batch.";
@@ -1716,17 +1725,55 @@ private:
         layoutListColumns();
     }
 
+    void populateCopyProperties()
+    {
+        std::set<std::string> keys;
+        for (const auto& row : rows_) {
+            if (!copyLookup_->ids.contains(row.id)) continue;
+            for (const auto& property : row.properties) keys.insert(property.key);
+        }
+        copyProperties_.clear();
+        for (const auto& key : keys) copyProperties_.push_back({key, bettermule::desktop::propertyLabel(key)});
+        std::ranges::sort(copyProperties_, {}, &PropertyChoice::label);
+        SendMessageW(copyProperty_, CB_RESETCONTENT, 0, 0);
+        SendMessageW(copyProperty_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(
+            keys.empty() ? L"No numeric properties" : L"Archive order"));
+        WPARAM selected = 0;
+        for (const auto& property : copyProperties_) {
+            const auto index = SendMessageW(copyProperty_, CB_ADDSTRING, 0,
+                                            reinterpret_cast<LPARAM>(property.label.c_str()));
+            if (index > 0 && property.key == copyLookup_->compareKey) selected = index;
+        }
+        if (!selected) copyLookup_->compareKey.clear();
+        SendMessageW(copyProperty_, CB_SETCURSEL, selected, 0);
+        EnableWindow(copyProperty_, !keys.empty());
+    }
+
+    void changeCopyComparison()
+    {
+        if (!copyLookup_) return;
+        const auto choice = SendMessageW(copyProperty_, CB_GETCURSEL, 0, 0);
+        copyLookup_->compareKey = choice > 0 ? copyProperties_.at(static_cast<std::size_t>(choice - 1)).key : "";
+        filter();
+    }
+
     void filter(std::size_t first = 0)
     {
         if (path_.empty() || updatingFilters_) return;
         if (showingSubset()) {
             rangeError_.clear();
             visible_.clear();
-            setComparing(false);
+            const auto compare = copyLookup_ && !copyLookup_->compareKey.empty();
+            setComparing(compare);
+            percent_ = compare && bettermule::desktop::propertyLabel(copyLookup_->compareKey).ends_with(L" (%)");
             const auto& ids = copyLookup_ ? copyLookup_->ids : picks_;
             for (std::size_t index = 0; index < rows_.size(); ++index) {
-                if (ids.contains(rows_[index].id)) visible_.push_back(index);
+                auto& row = rows_[index];
+                if (!ids.contains(row.id)) continue;
+                if (compare) row.match = bettermule::matchingProperty(row.properties, copyLookup_->compareKey, {}, {});
+                visible_.push_back(index);
             }
+            if (compare) sortByProperty();
             showPage(first);
             return;
         }
@@ -1769,13 +1816,17 @@ private:
             }
             visible_.push_back(index);
         }
-        if (compare) {
-            // The archive is ordered by ID, which breaks ties consistently across pages.
-            std::ranges::stable_sort(visible_, std::ranges::greater{}, [this](std::size_t i) {
-                return rows_[i].match;
-            });
-        }
+        if (compare) sortByProperty();
         showPage(first);
+    }
+
+    void sortByProperty()
+    {
+        // The archive is ordered by ID, which breaks ties consistently across pages.
+        // Missing values sort below every measured roll, including negative values.
+        std::ranges::stable_sort(visible_, std::ranges::greater{}, [this](std::size_t index) {
+            return rows_[index].match;
+        });
     }
 
     void showPage(std::size_t first)
@@ -1787,7 +1838,7 @@ private:
         gridItems_.clear();
         for (auto index = firstVisible_; index < end; ++index) {
             auto& row = rows_[visible_[index]];
-            row.cells[1] = comparing_ ? std::to_wstring(row.match) + (percent_ ? L"%" : L"") : L"";
+            row.cells[1] = comparing_ ? (row.match ? std::to_wstring(*row.match) + (percent_ ? L"%" : L"") : L"—") : L"";
         }
         if (listView_) renderList(firstVisible_, end);
         else renderGrid(firstVisible_, end);
@@ -2016,7 +2067,8 @@ private:
         if (result == CollectionDialog::showCopies && dialog.chosen) {
             const auto& item = data.items.at(*dialog.chosen);
             const auto returnPage = copyLookup_ ? copyLookup_->returnPage : firstVisible_;
-            copyLookup_ = CopyLookup{item.name, {item.ids.begin(), item.ids.end()}, returnPage};
+            copyLookup_ = CopyLookup{item.name, {item.ids.begin(), item.ids.end()}, returnPage, {}};
+            populateCopyProperties();
             showBrowser(true);
             filter();
             SetFocus(reviewPicks_);
@@ -2144,14 +2196,14 @@ private:
             DrawTextW(dc, item.name.c_str(), -1, &title,
                       DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             if (comparing_) {
-                const auto highest = rows_[visible_.front()].match;
+                const auto highest = rows_[visible_.front()].match.value_or(0);
                 RECT number{title.left, title.bottom, title.right, card.bottom - scaled(7)};
                 SetTextColor(dc, RGB(149, 225, 219));
                 DrawTextW(dc, row.cells[1].c_str(), -1, &number, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-                if (highest > 0 && rows_[visible_.back()].match >= 0) {
+                if (highest > 0 && row.match && *row.match >= 0 && rows_[visible_.back()].match.value_or(0) >= 0) {
                     RECT bar{number.left, number.bottom, number.right, number.bottom + scaled(3)};
                     fill(bar, RGB(53, 78, 91));
-                    const double ratio = static_cast<double>(row.match) / highest;
+                    const double ratio = static_cast<double>(*row.match) / highest;
                     bar.right = bar.left + static_cast<LONG>((bar.right - bar.left) * ratio);
                     fill(bar, RGB(94, 195, 188));
                 }
@@ -2339,6 +2391,9 @@ private:
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case togglePagePicks: changePagePicks(); return 0;
             case togglePickReview: returnFromSubset(); return 0;
+            case compareCopies:
+                if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) changeCopyComparison();
+                return 0;
             case exportReport: writeReport(); return 0;
             case exportCollection: openCollection(); return 0;
             case clearPicks:
@@ -2550,6 +2605,8 @@ private:
     bool renderingPage_ = false;
     bool reviewingPicks_ = false;
     std::optional<CopyLookup> copyLookup_;
+    HWND copyPropertyLabel_{}, copyProperty_{};
+    std::vector<PropertyChoice> copyProperties_;
     std::size_t browsePage_ = 0;
     std::set<std::size_t> picks_;
     std::optional<bettermule::ArchiveBatch> pendingWithdrawal_;
