@@ -1966,6 +1966,34 @@ private:
             return std::tie(left->set, left->name) < std::tie(right->set, right->name);
         });
 
+        struct Progress {
+            std::size_t owned = 0;
+            std::vector<std::wstring> missing;
+            std::size_t total() const { return owned + missing.size(); }
+        };
+        Progress uniqueProgress, setProgress;
+        std::map<std::wstring, Progress> setPieces;
+        if (archiveTables_) {
+            for (const auto quality : {7u, 5u}) {
+                const auto entries = archiveTables_->namedCatalog(quality);
+                for (std::size_t id = 0; id < entries.size(); ++id) {
+                    const auto& item = entries[id];
+                    if (!item.catalogEntry) continue;
+                    const bool owned = groups.contains({quality, static_cast<unsigned>(id)});
+                    auto& progress = quality == 7 ? uniqueProgress : setProgress;
+                    if (owned) ++progress.owned;
+                    else progress.missing.push_back(wide(item.name));
+                    if (quality == 5) {
+                        auto& set = setPieces[item.set.empty() ? L"Unnamed set" : wide(item.set)];
+                        if (owned) ++set.owned;
+                        else set.missing.push_back(wide(item.name));
+                    }
+                }
+            }
+        }
+        std::ranges::sort(uniqueProgress.missing);
+        for (auto& [setName, progress] : setPieces) std::ranges::sort(progress.missing);
+
         bettermule::desktop::writeTextReport(output, [&](const auto& append) {
             append(L"\ufeffBetterMule collection summary\r\n" + path_.filename().wstring() +
                 L"\r\nWhole archive · " + std::to_wstring(rows_.size()) + L" stored items\r\n\r\n");
@@ -1974,6 +2002,15 @@ private:
             append(L"Set items · " + std::to_wstring(setCopies) + L" copies · " +
                 std::to_wstring(sets.size()) + L" identified types\r\n");
             append(L"Unidentified unique or set records · " + std::to_wstring(unresolved.size()) + L"\r\n\r\n");
+            const auto progressLine = [](const Progress& progress) {
+                if (!progress.total()) return std::wstring{L"Catalog unavailable"};
+                return std::to_wstring(progress.owned) + L" of " + std::to_wstring(progress.total()) +
+                    L" owned · " + std::to_wstring(progress.missing.size()) + L" missing";
+            };
+            append(L"Catalog progress · Loaded game tables\r\nUnique items · " + progressLine(uniqueProgress) +
+                L"\r\nSet pieces · " + progressLine(setProgress) + L"\r\n");
+            if (!unresolved.empty()) append(L"Unidentified records may affect the missing counts.\r\n");
+            append(L"\r\n");
             const auto writeGroup = [&](const Group* group) {
                 append(L"  " + group->name + L" × " + std::to_wstring(group->ids.size()) + L"\r\n    Archive IDs");
                 for (const auto id : group->ids) append(L" #" + std::to_wstring(id));
@@ -1989,6 +2026,17 @@ private:
                     previousSet = group->set;
                 }
                 writeGroup(group);
+            }
+            if (!uniqueProgress.missing.empty()) {
+                append(L"\r\nMissing unique items\r\n");
+                for (const auto& item : uniqueProgress.missing) append(L"  " + item + L"\r\n");
+            }
+            if (!setPieces.empty()) {
+                append(L"\r\nSet completion and missing pieces\r\n");
+                for (const auto& [setName, progress] : setPieces) {
+                    append(L"\r\n" + setName + L" · " + progressLine(progress) + L"\r\n");
+                    for (const auto& item : progress.missing) append(L"  " + item + L"\r\n");
+                }
             }
             if (!unresolved.empty()) {
                 append(L"\r\nUnidentified records\r\n");

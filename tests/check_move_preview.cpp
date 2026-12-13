@@ -8,6 +8,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 
 using namespace bettermule;
 using namespace bettermule::desktop;
@@ -15,6 +16,34 @@ namespace fs = std::filesystem;
 
 int main()
 {
+    const auto tables = GameTables::fromStreams([](std::string_view filename) {
+        std::string source;
+        if (filename == "itemstatcost.txt") source = "Stat\tSave Bits\tSave Param Bits\tSave Add\tValShift\nstrength\t8\t0\t0\t0\n";
+        else if (filename == "itemtypes.txt") source = "Code\tEquiv1\tEquiv2\nring\t\t\n";
+        else if (filename == "uniqueitems.txt") {
+            source = "index\tcode\tspawnable\tdisabled\tdisableChronicle\n"
+                     "Active\trin\t1\t\t\n"
+                     "Disabled\trin\t1\t1\t\n"
+                     "Expansion\t\t\t\t\n"
+                     "Nonspawnable\trin\t0\t\t\n"
+                     "Hidden\trin\t1\t\t1\n"
+                     "Bad base\tzzzz\t1\t\t\n"
+                     "Later ID\trin\t1\t\t\n";
+        } else if (filename == "setitems.txt") {
+            source = "index\titem\tset\tenabled\nAvailable\trin\tExample\t1\nExcluded\trin\tExample\t0\n";
+        } else {
+            source = "code\ttype\tquest\tquestdiffcheck\tinvwidth\tinvheight\n";
+            if (filename == "misc.txt") source += "rin\tring\t0\t0\t1\t1\n";
+        }
+        return std::make_unique<std::istringstream>(source);
+    });
+    const auto catalog = tables.namedCatalog(7);
+    assert(catalog.size() == 6 && catalog[0].catalogEntry && catalog[5].catalogEntry);
+    for (unsigned i = 1; i < 5; ++i) assert(!catalog[i].catalogEntry);
+    assert(tables.namedItem(7, 1, "rin")->name == "Disabled");
+    assert(tables.namedItem(7, 5, "rin")->name == "Later ID");
+    assert(tables.namedCatalog(5)[0].catalogEntry && !tables.namedCatalog(5)[1].catalogEntry);
+
     const StackGrid grid{{10, 20, 343, 259}};
     const auto first = grid.cell(0), last = grid.cell(StackGrid::capacity - 1);
     assert(first.left == 10 && first.top == 20 && last.right == 343 && last.bottom == 259);

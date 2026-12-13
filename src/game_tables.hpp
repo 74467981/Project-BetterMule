@@ -7,6 +7,7 @@
 #include <istream>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -43,6 +44,7 @@ struct StatLayout {
 struct NamedItem {
     std::string code, key, name, set;
     unsigned requiredLevel;
+    bool catalogEntry = false;
 };
 
 class GameTables {
@@ -55,6 +57,8 @@ public:
     const std::vector<std::string>* codesForType(const std::string& type) const;
     const StatLayout* stat(unsigned id) const;
     const NamedItem* namedItem(unsigned quality, unsigned id, std::string_view code) const;
+    // Positions are the named item IDs, including excluded rows so existing IDs stay stable.
+    std::span<const NamedItem> namedCatalog(unsigned quality) const;
     void localizeNamedItems(const std::unordered_map<std::string, std::string>& names);
 
 private:

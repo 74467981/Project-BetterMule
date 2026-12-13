@@ -259,13 +259,23 @@ GameTables GameTables::fromStreams(const std::function<std::unique_ptr<std::istr
         if (!index || !base) continue;
         const auto level = table.findColumn("lvl req");
         const auto set = table.findColumn("set");
+        const auto enabled = table.findColumn("enabled");
+        const auto spawnable = table.findColumn("spawnable");
+        const auto disabled = table.findColumn("disabled");
+        const auto disableChronicle = table.findColumn("disableChronicle");
         auto& entries = unique ? result.uniqueItems_ : result.setItems_;
         while (table.next()) {
             const auto key = table.value(*index);
-            if (key == "Expansion" && table.value(*base).empty()) continue;
-            entries.push_back({std::string{table.value(*base)}, std::string{key}, std::string{key},
+            const auto code = std::string{table.value(*base)};
+            if (key == "Expansion" && code.empty()) continue;
+            const bool catalogEntry = !key.empty() && result.items_.contains(code) &&
+                (!enabled || table.value(*enabled) == "1") &&
+                (!spawnable || table.value(*spawnable) == "1") &&
+                (!disabled || table.value(*disabled) != "1") &&
+                (!disableChronicle || table.value(*disableChronicle) != "1");
+            entries.push_back({code, std::string{key}, std::string{key},
                 set ? std::string{table.value(*set)} : std::string{},
-                level ? static_cast<unsigned>(std::max(0, table.number(*level))) : 0u});
+                level ? static_cast<unsigned>(std::max(0, table.number(*level))) : 0u, catalogEntry});
         }
     }
     return result;
@@ -273,9 +283,15 @@ GameTables GameTables::fromStreams(const std::function<std::unique_ptr<std::istr
 
 const NamedItem* GameTables::namedItem(unsigned quality, unsigned id, std::string_view code) const
 {
-    if (quality != 5 && quality != 7) return nullptr;
-    const auto& entries = quality == 5 ? setItems_ : uniqueItems_;
+    const auto entries = namedCatalog(quality);
     return id < entries.size() && entries[id].code == code && !entries[id].key.empty() ? &entries[id] : nullptr;
+}
+
+std::span<const NamedItem> GameTables::namedCatalog(unsigned quality) const
+{
+    if (quality == 5) return setItems_;
+    if (quality == 7) return uniqueItems_;
+    return {};
 }
 
 void GameTables::localizeNamedItems(const std::unordered_map<std::string, std::string>& names)

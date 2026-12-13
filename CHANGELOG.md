@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extended the collection summary with owned and missing catalog counts, missing uniques, and missing pieces per set. Catalog flags exclude entries from progress while preserving the original named item IDs.
+
 - Added a whole-archive collection summary with unique and set copy counts, archive IDs, and a list of records whose named identity could not be resolved. Set pieces are grouped by set.
 
 - Added text reports to save windows. Export the current character view or shared stash tab with item details, locations and stack quantities where applicable.
