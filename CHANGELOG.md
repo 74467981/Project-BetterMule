@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a profile check to the withdrawal panel for characters and shared stashes. Mixed selections show a count by profile and can be narrowed to the destination profile before placement.
+
 - Added a profile filter to archive browsing. Category counts, page selection and search reports reflect the chosen game mode. Item tooltips and reports show the stored profile.
 
 - Added a profile selector to **Collection…**. View combined progress or filter unique and set ownership, exact archive copies and text reports by Expansion or Warlock in Softcore or Hardcore.

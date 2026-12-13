@@ -14,7 +14,7 @@ struct ProfileChoice {
 
     constexpr bool includes(CharacterProfile item) const
     {
-        return !profile || (item.era == profile->era && item.hardcore == profile->hardcore);
+        return !profile || item == *profile;
     }
 };
 

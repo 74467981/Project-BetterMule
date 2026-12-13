@@ -31,6 +31,8 @@ struct StashTab {
 struct CharacterProfile {
     unsigned era;
     bool hardcore;
+
+    bool operator==(const CharacterProfile&) const = default;
 };
 
 struct SharedGoldTab {

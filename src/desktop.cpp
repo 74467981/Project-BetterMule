@@ -51,7 +51,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
-               exportCollection, compareSubset, browseProfile };
+               exportCollection, compareSubset, browseProfile, keepMatchingPicks };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -62,6 +62,7 @@ constexpr std::size_t pageSize = 100;
 
 using bettermule::desktop::qualityNames;
 using bettermule::desktop::profileChoices;
+using bettermule::desktop::profileName;
 using bettermule::desktop::readPath;
 using bettermule::desktop::readText;
 using bettermule::desktop::wide;
@@ -423,6 +424,9 @@ private:
         withdrawalReadTabs_ = makeControl(0, L"BUTTON", L"Read shared tabs", WS_TABSTOP | BS_PUSHBUTTON, discoverTabs);
         withdrawalRun_ = makeControl(0, L"BUTTON", L"Withdraw items", WS_TABSTOP | BS_PUSHBUTTON, executeWithdrawal);
         withdrawalPreview_ = makeControl(0, L"BUTTON", L"Preview placement", WS_TABSTOP | BS_PUSHBUTTON, previewWithdrawal);
+        withdrawalKeepMatching_ = makeControl(0, L"BUTTON", L"Keep matching items", WS_TABSTOP | BS_PUSHBUTTON,
+                                              keepMatchingPicks);
+        ShowWindow(withdrawalKeepMatching_, SW_HIDE);
         withdrawalGrid_ = makeControl(0, L"STATIC", L"Placement preview", SS_OWNERDRAW);
         withdrawalReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
@@ -546,7 +550,8 @@ private:
                                     clearPicks_, reviewPicks_, reviewLabel_, report_, collectionReport_, withdrawalBack_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
-                                    withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
+                                    withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_,
+                                    withdrawalKeepMatching_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_, rulesAppend_,
                                     rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, historyButton_, historyBack_, historyListLabel_,
                                     historyList_, historyOutLabel_, historyOut_, historyExport_, historyStatus_,
@@ -657,6 +662,7 @@ private:
         place(withdrawalTarget_, 193, 234, scaled(168), scaled(122));
         place(withdrawalReadTabs_, 370, 234, scaled(146), scaled(30));
         place(withdrawalTab_, 524, 234, std::min(scaled(260), right - scaled(524)), scaled(260));
+        place(withdrawalKeepMatching_, 22, 277, scaled(184), scaled(32));
         MoveWindow(withdrawalPreview_, right - scaled(303), scaled(277), scaled(148), scaled(32), TRUE);
         MoveWindow(withdrawalRun_, right - scaled(146), scaled(277), scaled(146), scaled(32), TRUE);
         const auto reportHeight = static_cast<int>(area.bottom) - scaled(344);
@@ -1284,7 +1290,7 @@ private:
         const bool deferred = !visible && pendingWithdrawal_.has_value();
         if (deferred) resetWithdrawal();
         withdrawVisible_ = visible;
-        clearWithdrawalPreview();
+        clearWithdrawalFeedback();
         showBrowser(!visible);
         ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
         EnableWindow(pathEntry_, !visible);
@@ -1318,23 +1324,27 @@ private:
 
     void readWithdrawalTabs()
     {
-        clearWithdrawalPreview();
-        auto bytes = bettermule::readSave(readPath(withdrawalFile_));
+        clearWithdrawalFeedback();
+        const auto file = readPath(withdrawalFile_);
+        auto bytes = bettermule::readSave(file);
         const auto tabs = bettermule::readStashTabs(bytes);
+        const auto profile = bettermule::sharedStashProfile(utf8(file.filename().wstring()));
         withdrawalTabs_.clear();
         SendMessageW(withdrawalTab_, CB_RESETCONTENT, 0, 0);
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto& tab = tabs[index];
             if (tab.type > 1 || tab.withdrawOnly || tab.format != 2 || tab.version != 105) continue;
-            if (tab.type == 1 && bettermule::sharedStashProfile(utf8(readPath(withdrawalFile_).filename().wstring())).era != 3) continue;
+            if (tab.type == 1 && profile.era != 3) continue;
             withdrawalTabs_.push_back(index + 1);
             const auto label = L"Tab " + std::to_wstring(index + 1) + (tab.type == 1 ? L" · Rune and gem stacks" : L"");
             SendMessageW(withdrawalTab_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         loadedWithdrawalStash_ = std::move(bytes);
         SendMessageW(withdrawalTab_, CB_SETCURSEL, 0, 0);
-        SetWindowTextW(withdrawalReport_, withdrawalTabs_.empty() ? L"No writable v105 tabs in this save." :
-                        L"Choose a shared stash tab.");
+        if (!withdrawalTabs_.empty() && !checkWithdrawalProfile(profile)) return;
+        const auto report = std::wstring{profileName(profile)} + L"\r\n" +
+            (withdrawalTabs_.empty() ? L"No writable v105 tabs in this save." : L"Choose a shared stash tab.");
+        SetWindowTextW(withdrawalReport_, report.c_str());
     }
 
     struct WithdrawalTarget {
@@ -1342,6 +1352,7 @@ private:
         bettermule::SaveBuffer bytes;
         std::int64_t slot;
         bool shared;
+        bettermule::CharacterProfile profile;
     };
 
     WithdrawalTarget readWithdrawalTarget()
@@ -1356,31 +1367,89 @@ private:
         if (shared) {
             const auto tab = static_cast<std::size_t>(SendMessageW(withdrawalTab_, CB_GETCURSEL, 0, 0));
             if (tab >= withdrawalTabs_.size() || bytes != loadedWithdrawalStash_) {
-                clearWithdrawalPreview();
+                clearWithdrawalFeedback();
                 throw std::runtime_error("Read the shared tabs for this save and choose a destination tab.");
             }
-            return {file, std::move(bytes), static_cast<std::int64_t>(withdrawalTabs_[tab]), true};
+            const auto profile = bettermule::sharedStashProfile(utf8(file.filename().wstring()));
+            return {file, std::move(bytes), static_cast<std::int64_t>(withdrawalTabs_[tab]), true, profile};
         }
         using bettermule::CharacterDestination;
         const auto slot = target == 3 ? CharacterDestination::cube : target == 1 ?
             CharacterDestination::personalStash : CharacterDestination::inventory;
-        return {file, std::move(bytes), static_cast<std::int64_t>(slot), false};
+        const auto profile = bettermule::offlineCharacterProfile(bytes);
+        return {file, std::move(bytes), static_cast<std::int64_t>(slot), false, profile};
     }
 
-    void clearWithdrawalPreview()
+    void clearWithdrawalFeedback()
     {
-        if (!withdrawalPlacement_) return;
+        if (!withdrawalPlacement_ && !mismatchedWithdrawalProfile_) return;
+        const bool hadPlacement = withdrawalPlacement_.has_value();
         withdrawalPlacement_.reset();
         previewedDestination_.clear();
+        mismatchedWithdrawalProfile_.reset();
+        ShowWindow(withdrawalKeepMatching_, SW_HIDE);
         SetWindowTextW(withdrawalReport_, L"Preview placement to check the selected destination.");
-        layout();
+        if (hadPlacement) layout();
+    }
+
+    std::vector<const Row*> incompatiblePicks(bettermule::CharacterProfile profile) const
+    {
+        std::vector<const Row*> incompatible;
+        for (const auto id : picks_) {
+            const auto row = std::ranges::lower_bound(rows_, id, {}, &Row::id);
+            if (row != rows_.end() && row->id == id && row->profile != profile) incompatible.push_back(&*row);
+        }
+        return incompatible;
+    }
+
+    bool checkWithdrawalProfile(bettermule::CharacterProfile profile)
+    {
+        const auto incompatible = incompatiblePicks(profile);
+        if (incompatible.empty()) {
+            if (mismatchedWithdrawalProfile_) clearWithdrawalFeedback();
+            return true;
+        }
+        clearWithdrawalFeedback();
+        mismatchedWithdrawalProfile_ = profile;
+        const auto matching = picks_.size() - incompatible.size();
+        std::wstring report = std::wstring{profileName(profile)} + L" destination\r\n" +
+            std::to_wstring(matching) + L" of " + std::to_wstring(picks_.size()) +
+            L" selected items match the destination profile.\r\n\r\nOther profiles in this batch\r\n";
+        std::map<std::wstring_view, std::size_t> counts;
+        for (const auto* row : incompatible) ++counts[profileName(row->profile)];
+        for (const auto& [label, count] : counts)
+            report += std::wstring{label} + L" · " + std::to_wstring(count) + L"\r\n";
+        report += matching ? L"\r\nKeep matching items clears the other marks. The items stay in the archive." :
+                             L"\r\nChoose a different destination or change the selection in the archive.";
+        SetWindowTextW(withdrawalReport_, report.c_str());
+        ShowWindow(withdrawalKeepMatching_, matching ? SW_SHOW : SW_HIDE);
+        return false;
+    }
+
+    void keepMatchingWithdrawalPicks()
+    {
+        if (!withdrawVisible_ || pendingWithdrawal_ || !mismatchedWithdrawalProfile_) return;
+        const auto target = readWithdrawalTarget();
+        const auto incompatible = incompatiblePicks(target.profile);
+        if (target.profile != *mismatchedWithdrawalProfile_ || incompatible.size() == picks_.size()) {
+            clearWithdrawalFeedback();
+            if (checkWithdrawalProfile(target.profile)) SetFocus(withdrawalPreview_);
+            return;
+        }
+        for (const auto* row : incompatible) picks_.erase(row->id);
+        clearWithdrawalFeedback();
+        const auto report = std::to_wstring(picks_.size()) + L" selected for " + profileName(target.profile) +
+            L". Preview placement to check available room.";
+        SetWindowTextW(withdrawalReport_, report.c_str());
+        SetFocus(withdrawalPreview_);
     }
 
     void showWithdrawalPreview()
     {
         if (!withdrawVisible_ || pendingWithdrawal_ || picks_.empty()) return;
-        clearWithdrawalPreview();
+        clearWithdrawalFeedback();
         auto target = readWithdrawalTarget();
+        if (!checkWithdrawalProfile(target.profile)) return;
         const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_));
         auto preview = bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(), target.slot,
             target.shared, {picks_.begin(), picks_.end()}, &data);
@@ -1406,6 +1475,7 @@ private:
         }
         previewedDestination_ = std::move(target.bytes);
         withdrawalPlacement_ = std::move(preview);
+        report.insert(0, std::wstring{profileName(target.profile)} + L"\r\n");
         SetWindowTextW(withdrawalReport_, report.c_str());
         layout();
         InvalidateRect(withdrawalGrid_, nullptr, FALSE);
@@ -1418,22 +1488,23 @@ private:
 
     void runWithdrawal()
     {
+        if (!withdrawVisible_ || (!pendingWithdrawal_ && picks_.empty())) return;
+        const auto target = pendingWithdrawal_ ? std::nullopt : std::optional{readWithdrawalTarget()};
+        if (target && !checkWithdrawalProfile(target->profile)) return;
         const auto output = newExportFolder(withdrawalOut_);
-        if (!pendingWithdrawal_) {
-            if (picks_.empty()) return;
-            const auto target = readWithdrawalTarget();
-            if (withdrawalPlacement_ && target.bytes != previewedDestination_) {
-                clearWithdrawalPreview();
+        if (target) {
+            if (withdrawalPlacement_ && target->bytes != previewedDestination_) {
+                clearWithdrawalFeedback();
                 throw std::runtime_error("The destination changed. Preview the placement again.");
             }
             const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_));
             std::vector<std::size_t> ids(picks_.begin(), picks_.end());
-            pendingWithdrawal_ = target.shared
-                ? bettermule::withdrawSharedItems(path_, target.bytes, target.file.filename(), target.slot,
+            pendingWithdrawal_ = target->shared
+                ? bettermule::withdrawSharedItems(path_, target->bytes, target->file.filename(), target->slot,
                                                   std::move(ids), &data)
-                : bettermule::withdrawCharacterItems(path_, target.bytes, target.file.filename(),
-                    static_cast<bettermule::CharacterDestination>(target.slot), std::move(ids), &data);
-            clearWithdrawalPreview();
+                : bettermule::withdrawCharacterItems(path_, target->bytes, target->file.filename(),
+                    static_cast<bettermule::CharacterDestination>(target->slot), std::move(ids), &data);
+            clearWithdrawalFeedback();
             EnableWindow(withdrawalPreview_, FALSE);
             for (const auto control : {withdrawalFile_, withdrawalTables_, withdrawalTablesBrowse_, withdrawalTarget_, withdrawalTab_,
                                         withdrawalReadTabs_}) EnableWindow(control, FALSE);
@@ -2458,27 +2529,28 @@ private:
                 return 0;
             case withdrawTarget:
                 if (HIWORD(wParam) == CBN_SELCHANGE) {
-                    clearWithdrawalPreview();
+                    clearWithdrawalFeedback();
                     showSharedWithdrawalControls();
                 }
                 return 0;
             case withdrawTab:
-                if (HIWORD(wParam) == CBN_SELCHANGE) clearWithdrawalPreview();
+                if (HIWORD(wParam) == CBN_SELCHANGE) clearWithdrawalFeedback();
                 return 0;
             case withdrawTables:
-                if (HIWORD(wParam) == EN_CHANGE) clearWithdrawalPreview();
+                if (HIWORD(wParam) == EN_CHANGE) clearWithdrawalFeedback();
                 return 0;
             case withdrawFile:
                 if (HIWORD(wParam) == EN_CHANGE) {
                     loadedWithdrawalStash_.clear();
                     withdrawalTabs_.clear();
                     SendMessageW(withdrawalTab_, CB_RESETCONTENT, 0, 0);
-                    clearWithdrawalPreview();
+                    clearWithdrawalFeedback();
                 }
                 return 0;
             case discoverTabs: readWithdrawalTabs(); return 0;
             case executeWithdrawal: runWithdrawal(); return 0;
             case previewWithdrawal: showWithdrawalPreview(); return 0;
+            case keepMatchingPicks: keepMatchingWithdrawalPicks(); return 0;
             case editRules: openRuleEditor(); return 0;
             case cancelRules:
                 closeRuleEditor();
@@ -2643,8 +2715,9 @@ private:
          withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
-         withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{};
+         withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{}, withdrawalKeepMatching_{};
     std::optional<bettermule::WithdrawalPreview> withdrawalPlacement_;
+    std::optional<bettermule::CharacterProfile> mismatchedWithdrawalProfile_;
     bettermule::SaveBuffer previewedDestination_;
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{};

@@ -129,6 +129,8 @@ To withdraw items, check rows in the archive and click **Withdraw selected**. Th
 
 Choose **Preview placement** to check the whole batch before withdrawing. For ordinary tabs and character storage, the grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
 
+If the batch contains items from other profiles, the withdrawal panel shows how many match and lists the other profiles. **Keep matching items** clears the incompatible marks while leaving those items in the archive. Preview the remaining selection to check space before exporting.
+
 For a Warlock shared stash, choose **Tab N · Rune and gem stacks** to return loose runes and gems together. **Preview placement** shows the final count under each icon and a breakdown of current, incoming and final quantities. Missing stacks are created automatically. BetterMule rejects the whole batch if any item is incompatible or any stack would exceed [99 units](https://www.theamazonbasin.com/wiki/index.php/Reign_of_the_Warlock). This requires v105 tables with `AdvancedStashStackable`. A mixed withdrawal matched D2SSharp byte for byte. In-game verification is pending.
 
 **Withdraw items** places the batch in the destination and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If the destination changed after preview, reload it and preview again. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
