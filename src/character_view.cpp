@@ -746,7 +746,11 @@ private:
     {
         loadedPath_ = file;
         auto title = L"BetterMule · " + file.filename().wstring();
-        if (file == archiveExportPath_) title += L" · Exported copy";
+        if (file == archiveExportPath_) {
+            const auto folder = file.parent_path().parent_path().filename();
+            title += L" · Exported copy";
+            if (!folder.empty()) title += L" (" + folder.wstring() + L")";
+        }
         SetWindowTextW(window_, title.c_str());
     }
 

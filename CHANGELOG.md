@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Open last export** to **Item history** for recovered deposits and withdrawals. Opens the new copy on the recorded shared tab where applicable. Exported windows show the export folder name.
+
 - Added **Open last export** to the withdrawal panel. Inspect the exported save in a separate storage window, with the receiving shared tab selected when opening the copy.
 
 - Added **Choose save…** to archive withdrawals. Pick an open character or shared stash, or browse for a save. An open writable stash tab becomes the default destination.
