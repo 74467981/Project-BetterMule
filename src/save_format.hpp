@@ -28,6 +28,11 @@ struct StashTab {
     bool withdrawOnly;
 };
 
+constexpr bool writableSharedTab(const StashTab& tab)
+{
+    return tab.format == 2 && tab.version == 105 && tab.type <= 1 && !tab.withdrawOnly;
+}
+
 struct CharacterProfile {
     unsigned era;
     bool hardcore;

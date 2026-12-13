@@ -58,7 +58,13 @@ inline constexpr UINT archiveChanged = WM_APP + 1;
 inline constexpr UINT openStorageFile = WM_APP + 2;
 inline constexpr UINT storageClosed = WM_APP + 3;
 inline constexpr UINT storageMatches = WM_APP + 4;
+inline constexpr UINT storageWithdrawalDestination = WM_APP + 6;
 inline constexpr int storageMinWidth = 740, storageMinHeight = 650;
+
+struct StorageWithdrawalDestination {
+    std::filesystem::path file;
+    std::size_t preferredTab = 0;
+};
 
 inline std::filesystem::path chooseFile(HWND owner, const wchar_t* filter)
 {

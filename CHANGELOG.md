@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Choose save…** to archive withdrawals. Pick an open character or shared stash, or browse for a save. An open writable stash tab becomes the default destination.
+
 - Added selection counts to archive browsing so marks hidden by the current filters are visible before withdrawal.
 
 - Added all-results selection and clearing to the **Select page** menu. Both actions work across pages and preserve marks outside the current results.

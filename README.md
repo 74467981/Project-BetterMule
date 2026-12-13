@@ -129,6 +129,8 @@ Choose **Preview categories** to see how many current items would land in each c
 
 To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
 
+Use **Choose save…** to select a loaded character or shared stash from the open storage windows, or browse for a save. BetterMule sets the destination type and reads the shared tabs. If the stash is already open on a writable tab, that tab is preselected.
+
 Choose **Preview placement** to check the whole batch before withdrawing. For ordinary tabs and character storage, the grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
 
 If the batch contains items from other profiles, the withdrawal panel shows how many match and lists the other profiles. Choose **Use matching items** to preview and withdraw only the compatible items for this destination. The other items stay marked. After the export, enter the next destination and a new export folder, or return to the archive to review the remaining marks.

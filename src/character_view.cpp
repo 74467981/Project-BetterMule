@@ -1269,8 +1269,7 @@ private:
             } else if (view->shared_ && (!shared_ || view == this)) {
                 for (std::size_t i = 0; i < view->shared_->tabs.size(); ++i) {
                     const auto& tab = view->shared_->tabs[i];
-                    if (tab.version != 105 || tab.format != 2 || tab.type > 1 || tab.withdrawOnly ||
-                        i + 1 == sourceTab) continue;
+                    if (!writableSharedTab(tab) || i + 1 == sourceTab) continue;
                     targets.push_back({view, file, i + 1, Page::inventory, prefix + L"Tab " +
                         std::to_wstring(i + 1) + (tab.type ? L" · Rune and gem stacks" : L"")});
                 }
@@ -1520,6 +1519,22 @@ private:
             std::error_code error;
             return !loadedPath_.empty() && fs::equivalent(loadedPath_,
                 *reinterpret_cast<const fs::path*>(lParam), error);
+        }
+        case storageWithdrawalDestination: {
+            if (pending_ || loadedPath_.empty() || readPath(file_) != loadedPath_) return FALSE;
+            auto& destination = *reinterpret_cast<StorageWithdrawalDestination*>(lParam);
+            if (snapshot_) {
+                destination = {loadedPath_, 0};
+                return TRUE;
+            }
+            if (!shared_) return FALSE;
+            const auto first = std::ranges::find_if(shared_->tabs, writableSharedTab);
+            if (first == shared_->tabs.end()) return FALSE;
+            const auto current = selectedSharedTab();
+            const auto preferred = current < shared_->tabs.size() && writableSharedTab(shared_->tabs[current])
+                ? current : static_cast<std::size_t>(first - shared_->tabs.begin());
+            destination = {loadedPath_, preferred + 1};
+            return TRUE;
         }
         case WM_NOTIFY: {
             const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);

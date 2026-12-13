@@ -106,6 +106,11 @@ int main()
     assert(first.left == 10 && first.top == 20 && last.right == 343 && last.bottom == 259);
     assert(first.right == grid.cell(1).left && first.bottom == grid.cell(StackGrid::columns).top);
     assert(StackGrid::pages(0) == 1 && StackGrid::pages(30) == 1 && StackGrid::pages(31) == 2);
+    static_assert(writableSharedTab({0, 68, 2, 105, 0, false}));
+    static_assert(writableSharedTab({0, 68, 2, 105, 1, false}));
+    static_assert(!writableSharedTab({0, 68, 2, 105, 1, true}));
+    static_assert(!writableSharedTab({0, 68, 2, 105, 2, false}));
+    static_assert(!writableSharedTab({0, 68, 1, 99, 0, false}));
     ItemPress press{{25, 30}, 42};
     assert(!press.moved({25, 30}, 0, 0) && !press.moved({28, 33}, 4, 4));
     assert(press.moved({21, 30}, 4, 4) && press.moved({25, 30}, 4, 4));
