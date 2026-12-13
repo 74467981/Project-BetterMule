@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added text reports to save windows. Export the current character view or shared stash tab with item details, locations and stack quantities where applicable.
+
 - Added UTF-8 text reports for archive search results and withdrawal batches. Reports include all pages in the current scope and decoded item properties where available.
 
 - Added **Review batch** to inspect and trim a withdrawal selection across pages and filters. Returning to results restores the previous filters and page.

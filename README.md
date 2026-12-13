@@ -162,6 +162,8 @@ Choose **Mercenary** to inspect hireling equipment or **Corpses** to inspect the
 
 Hover over a stored item to see its base name, quality, level, defense, durability, socket contents, and decoded stat values when present. Right-click a grid item to keep those details in the scrolling pane while you look at other items. Storage items occupy their actual footprint.
 
+Use **Export report…** in a storage window to save a text report of the current view. Character storage lists inventory, personal stash and cube contents. Equipment and belt uses the active weapon set selector, and corpse reports use the selected body. Shared stash reports cover the current tab. On stacked tabs, the report includes quantities and all pages of the current category.
+
 On a v105 character or a writable normal v105 shared stash tab, left-click eligible items to toggle their selection for sorting. **Clear selection** clears the marked items in the current window. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
 Use **Select…** to add eligible items from the inventory, personal stash, cube contents, all three character containers or the current shared tab. The menu shows how many items each choice will add. Bulk selection skips the Cube itself, and you can click individual items to adjust the marked batch before depositing or moving it.

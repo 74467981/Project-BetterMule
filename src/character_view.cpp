@@ -9,6 +9,7 @@
 #include "item_view.hpp"
 #include "move_dialog.hpp"
 #include "storage_interaction.hpp"
+#include "text_report.hpp"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -40,6 +41,7 @@ constexpr int moveItems = 219;
 constexpr int previousStacks = 220, nextStacks = 221, fullStack = 222;
 constexpr int browseTables = 223;
 constexpr int bulkSelect = 224;
+constexpr int exportStorageReport = 225;
 constexpr UINT_PTR hoverTimer = 1;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
@@ -246,6 +248,7 @@ private:
         artworkPath_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 211, WS_EX_CLIENTEDGE);
         SendMessageW(artworkPath_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Automatic · D2R artwork"));
         artworkApply_ = control(L"BUTTON", L"Apply artwork", WS_TABSTOP | BS_PUSHBUTTON, loadArtwork);
+        report_ = control(L"BUTTON", L"Export report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportStorageReport);
         characterPageLabel_ = control(L"STATIC", L"Character view", SS_LEFT);
         characterPage_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, characterViewChoice);
         SendMessageW(characterPage_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Storage"));
@@ -306,7 +309,7 @@ private:
         for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, tablesBrowse_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stackBack_, stackNext_, stackPageLabel_, stackAll_,
                                  details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
-                                 bulk_, move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_,
+                                 bulk_, move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_, report_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
                                  detailsLabel_, corpseLabel_, corpse_}) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
@@ -334,8 +337,9 @@ private:
         place(tables_, fieldLeft, scale(55), right - fieldLeft - scale(101), scale(31));
         place(tablesBrowse_, right - scale(92), scale(55), scale(92), scale(31));
         place(artworkLabel_, left, scale(101), scale(144), scale(26));
-        place(artworkPath_, fieldLeft, scale(94), right - fieldLeft - scale(135), scale(31));
-        place(artworkApply_, right - scale(126), scale(94), scale(126), scale(31));
+        place(artworkPath_, fieldLeft, scale(94), right - fieldLeft - scale(267), scale(31));
+        place(artworkApply_, right - scale(258), scale(94), scale(126), scale(31));
+        place(report_, right - scale(124), scale(94), scale(124), scale(31));
         const int top = scale(shared_ || characterLoaded_ ? 208 : 169);
         cell_ = std::max(1, std::min({(right - left - scale(25)) / 20,
                                      (static_cast<int>(area.bottom) - top - scale(22)) / 10, scale(45)}));
@@ -866,11 +870,8 @@ private:
         layout();
     }
 
-    void showStacks(std::size_t page = 0)
+    std::vector<std::size_t> filteredStacks() const
     {
-        hideTooltip();
-        tiles_.clear();
-        std::size_t total = 0;
         std::vector<std::size_t> filtered;
         const auto selection = SendMessageW(stackCategory_, CB_GETCURSEL, 0, 0);
         const auto* runes = shared_->tables.codesForType("rune");
@@ -880,9 +881,18 @@ private:
             const bool rune = runes && std::ranges::find(*runes, record.code) != runes->end();
             const bool gem = gems && std::ranges::find(*gems, record.code) != gems->end();
             if ((selection == 1 && !rune) || (selection == 2 && !gem) || (selection == 3 && (rune || gem))) continue;
-            total += record.stackSize.value_or(1);
             filtered.push_back(index);
         }
+        return filtered;
+    }
+
+    void showStacks(std::size_t page = 0)
+    {
+        hideTooltip();
+        tiles_.clear();
+        const auto filtered = filteredStacks();
+        std::size_t total = 0;
+        for (auto index : filtered) total += stackRecords_[index].stackSize.value_or(1);
         stackPages_ = StackGrid::pages(filtered.size());
         stackPage_ = std::min(page, stackPages_ - 1);
         const auto start = stackPage_ * StackGrid::capacity;
@@ -907,6 +917,73 @@ private:
         SetWindowTextW(quantity_, L"1");
         updateDepositControls();
         InvalidateRect(window_, &stackGrid_.bounds, FALSE);
+    }
+
+    std::wstring comboLabel(HWND combo) const
+    {
+        const auto index = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+        if (index == CB_ERR) return {};
+        const auto length = SendMessageW(combo, CB_GETLBTEXTLEN, index, 0);
+        if (length == CB_ERR) return {};
+        std::wstring label(static_cast<std::size_t>(length) + 1, L'\0');
+        if (SendMessageW(combo, CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(label.data())) == CB_ERR) return {};
+        label.resize(static_cast<std::size_t>(length));
+        return label;
+    }
+
+    void writeStorageReport()
+    {
+        if (pending_ || loadedPath_.empty() || view_ == View::note) return;
+        if (readPath(file_) != loadedPath_) throw std::runtime_error("Load the selected save before exporting a report.");
+        const auto path = chooseReportFile(window_, L"Export the current save view",
+            loadedPath_.stem().wstring() + L"-items.txt");
+        if (path.empty()) return;
+
+        auto scope = comboLabel(shared_ ? tabChoice_ : characterPage_);
+        if (view_ == View::stacks) scope += L" · " + comboLabel(stackCategory_);
+        if (view_ == View::equipment) scope += L" · " + comboLabel(weaponSet_);
+        if (view_ == View::corpses && otherEquipment()) scope += L" · " + comboLabel(corpse_);
+        std::size_t entries = 0;
+        writeTextReport(path, [&](const auto& append) {
+            append(L"\ufeffBetterMule save report\r\n" + loadedPath_.filename().wstring() + L"\r\n" + scope + L"\r\n\r\n");
+            const auto entry = [&](const std::wstring& location, const ItemVisual& item) {
+                append(location + L"\r\n" + item.detailText() + L"\r\n\r\n");
+                ++entries;
+            };
+            const auto cell = [](const Tile& tile) {
+                return L" · Column " + std::to_wstring(tile.x + 1) + L", row " + std::to_wstring(tile.y + 1);
+            };
+
+            if (view_ == View::character || view_ == View::sharedGrid) {
+                constexpr std::array containers{L"Inventory", L"Personal stash", L"Horadric Cube"};
+                for (const auto& tile : tiles_) {
+                    entry((shared_ ? L"Shared stash" : containers[tile.grid]) + cell(tile), tile);
+                }
+            } else if (view_ == View::stacks) {
+                for (const auto index : filteredStacks()) {
+                    const auto& item = stackRecords_[index];
+                    entry(L"Quantity " + std::to_wstring(item.stackSize.value_or(1)), describeItem(item, shared_->tables));
+                }
+            } else if (view_ == View::equipment) {
+                for (int row = 0; row < ListView_GetItemCount(equipment_); ++row) {
+                    if (const auto* tile = equipmentTile(row)) {
+                        std::array<wchar_t, 64> slot{};
+                        ListView_GetItemText(equipment_, row, 0, slot.data(), static_cast<int>(slot.size()));
+                        entry(slot.data(), *tile);
+                    }
+                }
+                for (const auto& tile : belt_) entry(L"Belt" + cell(tile), tile);
+            } else if (const auto* section = otherEquipment()) {
+                if (!section->partial.empty()) append(section->partial + L"\r\n\r\n");
+                for (const auto& [location, tile] : section->rows) entry(location, tile);
+            } else if (!otherGearError_.empty()) {
+                append(otherGearError_ + L"\r\n\r\n");
+            }
+            append(L"Entries " + std::to_wstring(entries) + L"\r\n");
+        });
+        const auto message = L"Exported report with " + std::to_wstring(entries) +
+            (entries == 1 ? L" entry.\r\n" : L" entries.\r\n") + path.wstring();
+        SetWindowTextW(details_, message.c_str());
     }
 
     std::optional<std::size_t> selectedStack() const
@@ -1074,6 +1151,7 @@ private:
         SetWindowTextW(deposit_, button.c_str());
         EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
         EnableWindow(move_, !pending_ && (marked > 0 || stack.has_value()));
+        EnableWindow(report_, !pending_ && (characterLoaded_ || shared_.has_value()) && view_ != View::note);
         EnableWindow(bulk_, !pending_ && canDeposit() && view_ != View::stacks &&
             std::ranges::any_of(tiles_, [](const Tile& tile) {
                 return canMarkStoredItem(tile, std::nullopt);
@@ -1381,6 +1459,7 @@ private:
         case WM_COMMAND:
             hideTooltip();
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
+            if (LOWORD(wParam) == exportStorageReport) { writeStorageReport(); return 0; }
             if (LOWORD(wParam) == browseTables) { browseGameFolder(window_, tables_); return 0; }
             if (LOWORD(wParam) == browseSave) {
                 const auto path = chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
@@ -1518,7 +1597,7 @@ private:
          output_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
          corpseLabel_{}, corpse_{};
-    HWND bulk_{}, move_{};
+    HWND bulk_{}, move_{}, report_{};
     HFONT font_{};
     ItemPopup tooltip_;
     HWND hoverControl_{};

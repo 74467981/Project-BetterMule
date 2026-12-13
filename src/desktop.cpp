@@ -16,6 +16,7 @@
 #include "desktop_ui.hpp"
 #include "item_view.hpp"
 #include "storage_artwork.hpp"
+#include "text_report.hpp"
 #include <windowsx.h>
 
 #include <algorithm>
@@ -1898,48 +1899,17 @@ private:
     {
         if (!browsing() || visible_.empty() || !rangeError_.empty()) return;
         resetGridHover();
-        std::wstring name(32768, L'\0');
-        const auto suggested = reviewingPicks_ ? L"BetterMule-batch.txt" : L"BetterMule-results.txt";
-        std::copy_n(suggested, std::wcslen(suggested), name.begin());
-        OPENFILENAMEW dialog{};
-        dialog.lStructSize = sizeof(dialog);
-        dialog.hwndOwner = window_;
-        dialog.lpstrTitle = reviewingPicks_ ? L"Export withdrawal batch" : L"Export filtered results (all pages)";
-        dialog.lpstrFilter = L"Text report (*.txt)\0*.txt\0";
-        dialog.lpstrDefExt = L"txt";
-        dialog.lpstrFile = name.data();
-        dialog.nMaxFile = static_cast<DWORD>(name.size());
-        dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-        if (!GetSaveFileNameW(&dialog)) {
-            if (CommDlgExtendedError()) throw std::runtime_error("Cannot show the report export dialog.");
-            return;
-        }
-        const auto file = CreateFileW(name.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
-                                      FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) {
-            if (GetLastError() == ERROR_FILE_EXISTS) throw std::runtime_error("Choose a new report filename.");
-            throw std::runtime_error("Cannot create the report in that folder.");
-        }
-        const auto append = [&](std::wstring_view part) {
-            const auto bytes = utf8(part);
-            DWORD written = 0;
-            if (!WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
-                written != bytes.size()) throw std::runtime_error("Could not write the report.");
-        };
+        const auto path = bettermule::desktop::chooseReportFile(window_,
+            reviewingPicks_ ? L"Export withdrawal batch" : L"Export filtered results (all pages)",
+            reviewingPicks_ ? L"BetterMule-batch.txt" : L"BetterMule-results.txt");
+        if (path.empty()) return;
         const auto count = std::to_wstring(visible_.size()) + (visible_.size() == 1 ? L" item" : L" items");
-        try {
+        bettermule::desktop::writeTextReport(path, [&](const auto& append) {
             append(std::wstring{L"\ufeffBetterMule item report\r\n"} +
                 (reviewingPicks_ ? L"Withdrawal batch" : L"Filtered results (all pages)") +
                 L" · " + count + L"\r\n\r\n");
             for (const auto index : visible_) append(itemVisual(rows_[index]).detailText() + L"\r\n\r\n");
-            if (!FlushFileBuffers(file)) throw std::runtime_error("Could not save the report.");
-        } catch (...) {
-            FILE_DISPOSITION_INFO disposition{TRUE};
-            SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
-            CloseHandle(file);
-            throw;
-        }
-        CloseHandle(file);
+        });
         const auto status = L"Exported report with " + count + L".";
         SetWindowTextW(status_, status.c_str());
     }

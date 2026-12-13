@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include "move_dialog.hpp"
 #include "storage_interaction.hpp"
+#include "text_report.hpp"
 #include <cassert>
 #include <chrono>
 #include <fstream>
@@ -41,6 +42,26 @@ int main()
     const auto root = fs::temp_directory_path() /
         ("BetterMule-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(root)) return 1;
+    const auto reportPath = root / L"Партия.txt";
+    writeTextReport(reportPath, [](const auto& append) { append(L"\ufeffRing · Fire resistance 30%\r\n"); });
+    const auto reportBytes = readSave(reportPath);
+    assert(std::string(reportBytes.begin(), reportBytes.end()) == "\xef\xbb\xbfRing \xc2\xb7 Fire resistance 30%\r\n");
+    bool duplicateRejected = false;
+    try { writeTextReport(reportPath, [](const auto&) {}); }
+    catch (const std::runtime_error&) { duplicateRejected = true; }
+    assert(duplicateRejected && readSave(reportPath) == reportBytes);
+    const auto failedReport = root / "failed.txt";
+    bool partialRejected = false;
+    try {
+        writeTextReport(failedReport, [](const auto& append) {
+            append(L"Partial report");
+            throw std::runtime_error("Simulated report failure");
+        });
+    } catch (const std::runtime_error&) {
+        partialRejected = true;
+    }
+    assert(partialRejected && !fs::exists(failedReport));
+    fs::remove(reportPath);
     const auto input = root / "source.d2s";
     std::ofstream(input, std::ios::binary) << "original";
     DirectMove plan;
