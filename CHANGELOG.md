@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a whole-archive collection summary with unique and set copy counts, archive IDs, and a list of records whose named identity could not be resolved. Set pieces are grouped by set.
+
 - Added text reports to save windows. Export the current character view or shared stash tab with item details, locations and stack quantities where applicable.
 
 - Added UTF-8 text reports for archive search results and withdrawal batches. Reports include all pages in the current scope and decoded item properties where available.

@@ -92,7 +92,9 @@ Paste an archive path into **Archive file** and choose **Open file**. The archiv
 
 Use **Select page** to mark the current page of filtered results in either view. Once every item on that page is selected, **Clear page** clears those marks. Selections from other pages and filters stay in the batch. **Review batch** shows every selected item together. Click a card or uncheck a row to remove it from the batch. **Back to results** restores the filters and browsing position.
 
-Use **Export report…** to save a UTF-8 text report of all filtered results, including other pages. In **Review batch**, it exports the entire withdrawal batch instead. Each entry includes the item name, code, quality, level, category, archive ID and decoded properties where available. Choose a new filename to keep earlier reports.
+Use **Item report…** to save a UTF-8 text report of all filtered results, including other pages. In **Review batch**, it exports the entire withdrawal batch instead. Each entry includes the item name, code, quality, level, category, archive ID and decoded properties where available. Choose a new filename to keep earlier reports.
+
+Use **Collection…** for a text summary of the unique and set items currently in the whole archive. The report groups copies by item identity and groups set pieces by set. It lists archive IDs for exact searches and shows unrecognized records separately. It counts items across all profiles in the archive and covers owned items.
 
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 
@@ -322,7 +324,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 | Character and stash management | Direct v105 batch moves between characters, between a character and shared storage, and between tabs of one stash, including rune and gem stacks. Equipment, belt, corpse and mercenary views are read-only. |
 | Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles and game-format overflow export remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
-| Gold and reports | Bank transfers for character wallets, personal stashes, and shared stashes, with separate profile balances and recoverable exports. Flavie-style collection reports and text exports remain. |
+| Gold and reports | Gold bank with separate profile balances and recoverable exports. Text reports for save views and archive results, plus an owned unique and set summary. Catalog completion tracking remains planned. |
 
 See [CHANGELOG.md](CHANGELOG.md) for milestones. The format work uses [D2SSharp](https://github.com/ResurrectedTrader/D2SSharp) as a reference. BetterMule was developed with AI assistance.
 

@@ -25,10 +25,12 @@
 #include <cwctype>
 #include <future>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -47,7 +49,8 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                appendRule, previewRules, editRuleText, editRuleTables,
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
-               browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport };
+               browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
+               exportCollection };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -72,6 +75,7 @@ struct Row {
     unsigned quality;
     bettermule::SaveBuffer record;
     std::vector<bettermule::ItemProperty> properties;
+    std::optional<unsigned> namedItemId;
     std::int64_t match = 0;
 };
 
@@ -217,12 +221,14 @@ public:
             auto name = wide(archiveTables_ ? archiveTables_->itemName(item.code) : item.code);
             auto searchName = name;
             std::vector<bettermule::ItemProperty> properties;
+            std::optional<unsigned> namedItemId;
             if (archiveTables_) {
                 try {
                     const auto record = bettermule::readArchivedItem(item.record, &*archiveTables_);
                     properties = bettermule::itemProperties(record, *archiveTables_);
                     for (const auto& property : properties) keys.insert(property.key);
                     if (const auto* named = bettermule::desktop::resolveNamedItem(record, *archiveTables_)) {
+                        namedItemId = record.namedItemId;
                         name = wide(named->name);
                         searchName += L"\n" + name + L"\n" + wide(named->set);
                     }
@@ -237,7 +243,7 @@ public:
             rows.push_back({{wide(item.code), L"", qualityNames[quality], std::to_wstring(item.level), categories[category],
                              std::to_wstring(item.id), std::to_wstring(item.batch)}, category,
                             static_cast<std::size_t>(item.id), std::move(name), std::move(searchName), quality,
-                            std::move(item.record), std::move(properties)});
+                             std::move(item.record), std::move(properties), namedItemId});
         }
 
         const bool sameArchive = path_ == path;
@@ -276,6 +282,7 @@ public:
         populateProperties(std::move(keys), sameArchive);
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
+        EnableWindow(collectionReport_, TRUE);
         EnableWindow(goldButton_, TRUE);
         EnableWindow(backupButton_, TRUE);
         if (browsing()) {
@@ -360,7 +367,8 @@ private:
         withdraw_ = makeControl(0, L"BUTTON", L"Withdraw selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, withdrawPane);
         clearPicks_ = makeControl(0, L"BUTTON", L"Clear all", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearPicks);
         reviewPicks_ = makeControl(0, L"BUTTON", L"Review batch", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, togglePickReview);
-        report_ = makeControl(0, L"BUTTON", L"Export report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportReport);
+        report_ = makeControl(0, L"BUTTON", L"Item report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportReport);
+        collectionReport_ = makeControl(0, L"BUTTON", L"Collection…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportCollection);
         reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
         source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
@@ -515,7 +523,7 @@ private:
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
-                                    clearPicks_, reviewPicks_, reviewLabel_, report_, withdrawalBack_,
+                                    clearPicks_, reviewPicks_, reviewLabel_, report_, collectionReport_, withdrawalBack_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_, withdrawalReport_,
@@ -577,7 +585,8 @@ private:
         MoveWindow(backupButton_, scaled(22), tableBottom - scaled(253), scaled(206), scaled(31), TRUE);
         MoveWindow(goldButton_, scaled(22), tableBottom - scaled(216), scaled(206), scaled(31), TRUE);
         MoveWindow(historyButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31), TRUE);
-        MoveWindow(report_, scaled(22), tableBottom - scaled(142), scaled(206), scaled(31), TRUE);
+        MoveWindow(report_, scaled(22), tableBottom - scaled(142), scaled(100), scaled(31), TRUE);
+        MoveWindow(collectionReport_, scaled(128), tableBottom - scaled(142), scaled(100), scaled(31), TRUE);
         MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
         MoveWindow(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31), TRUE);
@@ -801,7 +810,7 @@ private:
     {
         for (const auto control : {open_, refresh_, characterButton_,
                                     viewChoice_, status_, previous_, next_, pagePicks_, withdraw_, clearPicks_, reviewPicks_,
-                                    rulesButton_, historyButton_, report_,
+                                    rulesButton_, historyButton_, report_, collectionReport_,
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
@@ -1914,6 +1923,83 @@ private:
         SetWindowTextW(status_, status.c_str());
     }
 
+    void writeCollectionReport()
+    {
+        if (!browsing() || path_.empty()) return;
+        resetGridHover();
+        const auto output = bettermule::desktop::chooseReportFile(window_,
+            L"Export collection summary (all archive items)", L"BetterMule-collection.txt");
+        if (output.empty()) return;
+
+        struct Group {
+            std::wstring name, set;
+            std::vector<std::size_t> ids;
+        };
+        // The quality and in-game item ID distinguish entries that share the same base code or display name.
+        std::map<std::pair<unsigned, unsigned>, Group> groups;
+        std::vector<const Row*> unresolved;
+        std::size_t uniqueCopies = 0, setCopies = 0;
+        for (const auto& row : rows_) {
+            if (row.quality != 5 && row.quality != 7) continue;
+            (row.quality == 5 ? setCopies : uniqueCopies)++;
+            const auto code = utf8(row.cells[0]);
+            const auto* named = archiveTables_ && row.namedItemId
+                ? archiveTables_->namedItem(row.quality, *row.namedItemId, code) : nullptr;
+            if (!named) {
+                unresolved.push_back(&row);
+                continue;
+            }
+            auto& group = groups[{row.quality, *row.namedItemId}];
+            if (group.ids.empty()) {
+                group.name = row.name;
+                group.set = wide(named->set);
+            }
+            group.ids.push_back(row.id);
+        }
+
+        std::vector<const Group*> uniques, sets;
+        for (const auto& [identity, group] : groups) {
+            (identity.first == 7 ? uniques : sets).push_back(&group);
+        }
+        std::ranges::stable_sort(uniques, {}, [](const Group* group) { return group->name; });
+        std::ranges::stable_sort(sets, [](const Group* left, const Group* right) {
+            return std::tie(left->set, left->name) < std::tie(right->set, right->name);
+        });
+
+        bettermule::desktop::writeTextReport(output, [&](const auto& append) {
+            append(L"\ufeffBetterMule collection summary\r\n" + path_.filename().wstring() +
+                L"\r\nWhole archive · " + std::to_wstring(rows_.size()) + L" stored items\r\n\r\n");
+            append(L"Unique items · " + std::to_wstring(uniqueCopies) + L" copies · " +
+                std::to_wstring(uniques.size()) + L" identified types\r\n");
+            append(L"Set items · " + std::to_wstring(setCopies) + L" copies · " +
+                std::to_wstring(sets.size()) + L" identified types\r\n");
+            append(L"Unidentified unique or set records · " + std::to_wstring(unresolved.size()) + L"\r\n\r\n");
+            const auto writeGroup = [&](const Group* group) {
+                append(L"  " + group->name + L" × " + std::to_wstring(group->ids.size()) + L"\r\n    Archive IDs");
+                for (const auto id : group->ids) append(L" #" + std::to_wstring(id));
+                append(L"\r\n");
+            };
+            append(L"Unique items\r\n");
+            for (const auto* group : uniques) writeGroup(group);
+            append(L"\r\nSet items\r\n");
+            std::optional<std::wstring> previousSet;
+            for (const auto* group : sets) {
+                if (!previousSet || group->set != *previousSet) {
+                    append(L"\r\n" + (group->set.empty() ? L"Unnamed set" : group->set) + L"\r\n");
+                    previousSet = group->set;
+                }
+                writeGroup(group);
+            }
+            if (!unresolved.empty()) {
+                append(L"\r\nUnidentified records\r\n");
+                for (const auto* row : unresolved) {
+                    append(L"  " + row->cells[2] + L" · " + row->cells[0] + L" · Archive #" + row->cells[5] + L"\r\n");
+                }
+            }
+        });
+        SetWindowTextW(status_, L"Exported collection summary.");
+    }
+
     void renderGrid(std::size_t first, std::size_t end)
     {
         for (auto index = first; index < end; ++index) {
@@ -2144,6 +2230,7 @@ private:
             case togglePagePicks: changePagePicks(); return 0;
             case togglePickReview: toggleReview(); return 0;
             case exportReport: writeReport(); return 0;
+            case exportCollection: writeCollectionReport(); return 0;
             case clearPicks:
                 picks_.clear();
                 if (reviewingPicks_) filter();
@@ -2322,7 +2409,7 @@ private:
     std::vector<bettermule::desktop::ItemVisual> gridItems_;
     HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
-    HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, report_{}, withdrawalBack_{},
+    HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, report_{}, collectionReport_{}, withdrawalBack_{},
          withdrawalFileLabel_{}, withdrawalFile_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
