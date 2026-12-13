@@ -25,18 +25,24 @@ int main()
         {L"Example Boots", L"Example Set", L"lbt", 5, true, {17}}
     };
     bool catalogExported = false;
-    CollectionDialog catalogDialog{collection, 0, {}, [&](HWND) { catalogExported = true; }};
+    CollectionDialog catalogDialog{collection, 0, {}, [&](HWND) { catalogExported = true; }, std::nullopt};
     const auto catalogWindow = CreateDialogParamW(GetModuleHandleW(nullptr),
         MAKEINTRESOURCEW(CollectionDialog::resource), nullptr, CollectionDialog::procedure,
         reinterpret_cast<LPARAM>(&catalogDialog));
     assert(catalogWindow);
     const auto list = GetDlgItem(catalogWindow, CollectionDialog::list);
+    const auto copies = GetDlgItem(catalogWindow, CollectionDialog::showCopies);
     assert(ListView_GetItemCount(list) == 3);
+    assert(!IsWindowEnabled(copies));
+    ListView_SetItemState(list, 0, LVIS_SELECTED, LVIS_SELECTED);
+    assert(IsWindowEnabled(copies));
     SetDlgItemTextW(catalogWindow, CollectionDialog::query, L"example set");
     assert(ListView_GetItemCount(list) == 2);
     SendDlgItemMessageW(catalogWindow, CollectionDialog::status, CB_SETCURSEL, 2, 0);
     SendMessageW(catalogWindow, WM_COMMAND, MAKEWPARAM(CollectionDialog::status, CBN_SELCHANGE), 0);
     assert(ListView_GetItemCount(list) == 1 && catalogDialog.shown.front() == 1);
+    ListView_SetItemState(list, 0, LVIS_SELECTED, LVIS_SELECTED);
+    assert(!IsWindowEnabled(copies));
     SendMessageW(catalogWindow, WM_COMMAND, CollectionDialog::exportText, 0);
     assert(catalogExported && ListView_GetItemCount(list) == 1);
     DestroyWindow(catalogWindow);

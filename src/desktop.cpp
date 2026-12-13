@@ -248,7 +248,10 @@ public:
         }
 
         const bool sameArchive = path_ == path;
-        if (!sameArchive) reviewingPicks_ = false;
+        if (!sameArchive) {
+            reviewingPicks_ = false;
+            copyLookup_.reset();
+        }
         std::set<std::size_t> retained;
         if (sameArchive) {
             for (const auto& row : rows) {
@@ -294,6 +297,15 @@ public:
     }
 
 private:
+    struct CopyLookup {
+        std::wstring name;
+        std::set<std::size_t> ids;
+        std::size_t returnPage;
+    };
+
+    bool reviewingBatch() const { return reviewingPicks_ && !copyLookup_; }
+    bool showingSubset() const { return reviewingPicks_ || copyLookup_.has_value(); }
+
     bool browsing() const
     {
         return !importVisible_ && !withdrawVisible_ && !rulesVisible_ && !historyVisible_ && !goldVisible_ &&
@@ -818,9 +830,14 @@ private:
         for (const auto control : {categoryLabel_, categories_, searchLabel_, search_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_, qualityFilter_}) {
-            ShowWindow(control, visible && !reviewingPicks_ ? SW_SHOW : SW_HIDE);
+            ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
         }
-        ShowWindow(reviewLabel_, visible && reviewingPicks_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(reviewLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
+        if (visible && showingSubset()) {
+            const auto title = copyLookup_ ? L"Copies of " + copyLookup_->name :
+                L"Withdrawal batch\r\nAll selected items. Clear marks to remove items from the batch.";
+            SetWindowTextW(reviewLabel_, title.c_str());
+        }
         gridPopup_.hide();
         ShowWindow(grid_, visible && !listView_ ? SW_SHOW : SW_HIDE);
         ShowWindow(items_, visible && listView_ ? SW_SHOW : SW_HIDE);
@@ -1702,12 +1719,13 @@ private:
     void filter(std::size_t first = 0)
     {
         if (path_.empty() || updatingFilters_) return;
-        if (reviewingPicks_) {
+        if (showingSubset()) {
             rangeError_.clear();
             visible_.clear();
             setComparing(false);
+            const auto& ids = copyLookup_ ? copyLookup_->ids : picks_;
             for (std::size_t index = 0; index < rows_.size(); ++index) {
-                if (picks_.contains(rows_[index].id)) visible_.push_back(index);
+                if (ids.contains(rows_[index].id)) visible_.push_back(index);
             }
             showPage(first);
             return;
@@ -1779,7 +1797,10 @@ private:
             ? L"Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end) +
               L" of " + std::to_wstring(visible_.size()) + L" matching"
             : std::to_wstring(visible_.size()) + L" of " + std::to_wstring(rows_.size()) + L" items";
-        if (reviewingPicks_) {
+        if (copyLookup_) {
+            status = std::to_wstring(visible_.size()) + (visible_.size() == 1 ? L" copy in archive" : L" copies in archive");
+            if (visible_.size() > size) status += L" · Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end);
+        } else if (reviewingBatch()) {
             status = std::to_wstring(picks_.size()) + L" selected";
             if (visible_.size() > size) status += L" · Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end);
         } else {
@@ -1843,7 +1864,7 @@ private:
             if (remove) picks_.erase(id);
             else picks_.insert(id);
         }
-        if (reviewingPicks_) {
+        if (reviewingBatch()) {
             filter(firstVisible_);
             return;
         }
@@ -1910,13 +1931,16 @@ private:
         if (!browsing() || visible_.empty() || !rangeError_.empty()) return;
         resetGridHover();
         const auto path = bettermule::desktop::chooseReportFile(window_,
-            reviewingPicks_ ? L"Export withdrawal batch" : L"Export filtered results (all pages)",
-            reviewingPicks_ ? L"BetterMule-batch.txt" : L"BetterMule-results.txt");
+            copyLookup_ ? L"Export copies in the archive" :
+            reviewingBatch() ? L"Export withdrawal batch" : L"Export filtered results (all pages)",
+            copyLookup_ ? L"BetterMule-copies.txt" :
+            reviewingBatch() ? L"BetterMule-batch.txt" : L"BetterMule-results.txt");
         if (path.empty()) return;
         const auto count = std::to_wstring(visible_.size()) + (visible_.size() == 1 ? L" item" : L" items");
         bettermule::desktop::writeTextReport(path, [&](const auto& append) {
             append(std::wstring{L"\ufeffBetterMule item report\r\n"} +
-                (reviewingPicks_ ? L"Withdrawal batch" : L"Filtered results (all pages)") +
+                (copyLookup_ ? L"Copies of " + copyLookup_->name :
+                 reviewingBatch() ? L"Withdrawal batch" : L"Filtered results (all pages)") +
                 L" · " + count + L"\r\n\r\n");
             for (const auto index : visible_) append(itemVisual(rows_[index]).detailText() + L"\r\n\r\n");
         });
@@ -1985,10 +2009,18 @@ private:
         const auto data = collectionData();
         using bettermule::desktop::CollectionDialog;
         CollectionDialog dialog{data.items, data.unidentified.size(), {},
-            [&](HWND owner) { writeCollectionReport(data, owner); }};
+            [&](HWND owner) { writeCollectionReport(data, owner); }, std::nullopt};
         const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(CollectionDialog::resource),
                                             window_, CollectionDialog::procedure, reinterpret_cast<LPARAM>(&dialog));
         if (result == -1) throw std::runtime_error("Could not open the collection view.");
+        if (result == CollectionDialog::showCopies && dialog.chosen) {
+            const auto& item = data.items.at(*dialog.chosen);
+            const auto returnPage = copyLookup_ ? copyLookup_->returnPage : firstVisible_;
+            copyLookup_ = CopyLookup{item.name, {item.ids.begin(), item.ids.end()}, returnPage};
+            showBrowser(true);
+            filter();
+            SetFocus(reviewPicks_);
+        }
     }
 
     void writeCollectionReport(const CollectionData& data, HWND owner)
@@ -2136,7 +2168,8 @@ private:
             GetClientRect(grid_, &viewport);
             SetTextColor(dc, RGB(178, 191, 212));
             const auto* message = path_.empty() ? L"Open an archive or import a GoMule collection." :
-                                  reviewingPicks_ ? L"No items in the withdrawal batch." :
+                                  copyLookup_ ? L"No copies remain in the archive." :
+                                  reviewingBatch() ? L"No items in the withdrawal batch." :
                                   rows_.empty() ? L"This archive is empty." : L"No items match these filters.";
             DrawTextW(dc, rangeError_.empty() ? message : rangeError_.c_str(), -1, &viewport,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -2198,7 +2231,7 @@ private:
                 if (const auto hit = self.gridHit({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)})) {
                     const auto id = self.rows_[self.visible_[self.firstVisible_ + *hit]].id;
                     if (!self.picks_.erase(id)) self.picks_.insert(id);
-                    if (self.reviewingPicks_) {
+                    if (self.reviewingBatch()) {
                         self.filter(self.firstVisible_);
                         return 0;
                     }
@@ -2223,8 +2256,8 @@ private:
         SetWindowTextW(withdraw_, text.c_str());
         EnableWindow(withdraw_, count != 0);
         EnableWindow(clearPicks_, count != 0);
-        EnableWindow(reviewPicks_, count != 0 || reviewingPicks_);
-        SetWindowTextW(reviewPicks_, reviewingPicks_ ? L"Back to results" : L"Review batch");
+        EnableWindow(reviewPicks_, count != 0 || showingSubset());
+        SetWindowTextW(reviewPicks_, showingSubset() ? L"Back to results" : L"Review batch");
         EnableWindow(pagePicks_, firstVisible_ < pageEnd() && rangeError_.empty());
         SetWindowTextW(pagePicks_, pageIsPicked() ? L"Clear page" : L"Select page");
     }
@@ -2239,7 +2272,7 @@ private:
         if ((change.uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2)) picks_.insert(id);
         else picks_.erase(id);
         updatePicks();
-        if (reviewingPicks_) PostMessageW(window_, refreshPickReview, 0, 0);
+        if (reviewingBatch()) PostMessageW(window_, refreshPickReview, 0, 0);
     }
 
     void toggleReview()
@@ -2247,18 +2280,28 @@ private:
         if (!browsing() || (!reviewingPicks_ && picks_.empty())) return;
         if (!reviewingPicks_) browsePage_ = firstVisible_;
         reviewingPicks_ = !reviewingPicks_;
-        if (reviewingPicks_) {
-            SetWindowTextW(reviewLabel_, L"Withdrawal batch\r\nAll selected items. Clear marks to remove items from the batch.");
-        }
         showBrowser(true);
         filter(reviewingPicks_ ? 0 : browsePage_);
+    }
+
+    void returnFromSubset()
+    {
+        if (!browsing()) return;
+        if (!copyLookup_) {
+            toggleReview();
+            return;
+        }
+        const auto page = copyLookup_->returnPage;
+        copyLookup_.reset();
+        showBrowser(true);
+        filter(page);
     }
 
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam)
     {
         switch (message) {
         case refreshPickReview:
-            if (reviewingPicks_ && browsing()) filter(firstVisible_);
+            if (reviewingBatch() && browsing()) filter(firstVisible_);
             return 0;
         case WM_CREATE:
             createControls();
@@ -2284,7 +2327,7 @@ private:
             switch (LOWORD(wParam)) {
             case openArchive: if (browsing()) openPath(); return 0;
             case refreshArchive: if (browsing() && !path_.empty()) load(path_); return 0;
-            case focusSearch: if (browsing() && !reviewingPicks_ && !path_.empty()) SetFocus(search_); return 0;
+            case focusSearch: if (browsing() && !showingSubset() && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
             case characterPreview: showStorageMenu(); return 0;
@@ -2295,12 +2338,12 @@ private:
             case browseRuleTables: bettermule::desktop::browseGameFolder(window_, rulesTables_); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case togglePagePicks: changePagePicks(); return 0;
-            case togglePickReview: toggleReview(); return 0;
+            case togglePickReview: returnFromSubset(); return 0;
             case exportReport: writeReport(); return 0;
             case exportCollection: openCollection(); return 0;
             case clearPicks:
                 picks_.clear();
-                if (reviewingPicks_) filter();
+                if (reviewingBatch()) filter();
                 else if (listView_) showPage(firstVisible_);
                 else { InvalidateRect(grid_, nullptr, FALSE); updatePicks(); }
                 return 0;
@@ -2506,6 +2549,7 @@ private:
     bool withdrawVisible_ = false;
     bool renderingPage_ = false;
     bool reviewingPicks_ = false;
+    std::optional<CopyLookup> copyLookup_;
     std::size_t browsePage_ = 0;
     std::set<std::size_t> picks_;
     std::optional<bettermule::ArchiveBatch> pendingWithdrawal_;

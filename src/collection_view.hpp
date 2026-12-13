@@ -8,6 +8,7 @@
 #include <array>
 #include <cwctype>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace bettermule::desktop {
@@ -22,10 +23,12 @@ struct CollectionItem {
 struct CollectionDialog {
     static constexpr int resource = 310, exportText = 316;
     static constexpr int summary = 311, query = 312, status = 313, kind = 314, list = 315, detail = 317;
+    static constexpr int showCopies = 318;
     const std::vector<CollectionItem>& items;
     std::size_t unidentified;
     std::vector<std::size_t> shown;
     std::function<void(HWND)> exportReport;
+    std::optional<std::size_t> chosen;
 
     static std::wstring lower(std::wstring text)
     {
@@ -105,14 +108,19 @@ struct CollectionDialog {
         }
         SendMessageW(contents, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(contents, nullptr, TRUE);
+        EnableWindow(GetDlgItem(dialog, showCopies), FALSE);
         const auto note = std::to_wstring(shown.size()) + (shown.size() == 1 ? L" matching entry" : L" matching entries");
         SetDlgItemTextW(dialog, detail, note.c_str());
     }
 
     void showItem(HWND dialog, int row) const
     {
-        if (row < 0 || static_cast<std::size_t>(row) >= shown.size()) return;
+        if (row < 0 || static_cast<std::size_t>(row) >= shown.size()) {
+            EnableWindow(GetDlgItem(dialog, showCopies), FALSE);
+            return;
+        }
         const auto& item = items[shown[row]];
+        EnableWindow(GetDlgItem(dialog, showCopies), !item.ids.empty());
         if (item.ids.empty()) {
             SetDlgItemTextW(dialog, detail, L"No identified copy in this archive.");
             return;
@@ -120,6 +128,14 @@ struct CollectionDialog {
         std::wstring ids = L"Archive IDs";
         for (const auto id : item.ids) ids += L"  #" + std::to_wstring(id);
         SetDlgItemTextW(dialog, detail, ids.c_str());
+    }
+
+    void chooseCopies(HWND dialog)
+    {
+        const auto row = ListView_GetNextItem(GetDlgItem(dialog, list), -1, LVNI_SELECTED);
+        if (row < 0 || static_cast<std::size_t>(row) >= shown.size() || items[shown[row]].ids.empty()) return;
+        chosen = shown[row];
+        EndDialog(dialog, showCopies);
     }
 
     static INT_PTR CALLBACK procedure(HWND dialog, UINT message, WPARAM w, LPARAM l)
@@ -136,6 +152,10 @@ struct CollectionDialog {
                 const auto id = LOWORD(w);
                 if (id == IDCANCEL) {
                     EndDialog(dialog, id);
+                    return TRUE;
+                }
+                if (id == showCopies) {
+                    state->chooseCopies(dialog);
                     return TRUE;
                 }
                 if (id == exportText) {
@@ -158,6 +178,10 @@ struct CollectionDialog {
                     const auto* selection = reinterpret_cast<const NMLISTVIEW*>(l);
                     if ((selection->uNewState & LVIS_SELECTED) && !(selection->uOldState & LVIS_SELECTED))
                         state->showItem(dialog, selection->iItem);
+                    else if ((selection->uOldState & LVIS_SELECTED) && !(selection->uNewState & LVIS_SELECTED))
+                        state->showItem(dialog, ListView_GetNextItem(GetDlgItem(dialog, list), -1, LVNI_SELECTED));
+                } else if (header->code == NM_DBLCLK && reinterpret_cast<const NMITEMACTIVATE*>(l)->iItem >= 0) {
+                    state->chooseCopies(dialog);
                 } else if (header->code == NM_CUSTOMDRAW) {
                     auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(l);
                     if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
