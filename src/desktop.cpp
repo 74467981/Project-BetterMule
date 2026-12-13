@@ -77,6 +77,7 @@ struct Row {
     bettermule::SaveBuffer record;
     std::vector<bettermule::ItemProperty> properties;
     std::optional<unsigned> namedItemId;
+    bettermule::CharacterProfile profile;
     std::optional<std::int64_t> match = std::nullopt;
 };
 
@@ -244,7 +245,7 @@ public:
             rows.push_back({{wide(item.code), L"", qualityNames[quality], std::to_wstring(item.level), categories[category],
                              std::to_wstring(item.id), std::to_wstring(item.batch)}, category,
                             static_cast<std::size_t>(item.id), std::move(name), std::move(searchName), quality,
-                             std::move(item.record), std::move(properties), namedItemId});
+                             std::move(item.record), std::move(properties), namedItemId, item.profile});
         }
 
         const bool sameArchive = path_ == path;
@@ -252,6 +253,7 @@ public:
             reviewingPicks_ = false;
             copyLookup_.reset();
             batchCompareKey_.clear();
+            collectionScope_ = 0;
         }
         std::set<std::size_t> retained;
         if (sameArchive) {
@@ -2009,15 +2011,17 @@ private:
     struct CollectionData {
         std::vector<bettermule::desktop::CollectionItem> items;
         std::vector<const Row*> unidentified;
-        std::size_t uniqueCopies = 0, setCopies = 0;
+        std::size_t uniqueCopies = 0, setCopies = 0, stored = 0;
     };
 
-    CollectionData collectionData() const
+    CollectionData collectionData(const bettermule::desktop::CollectionScope& scope) const
     {
         CollectionData data;
         // Quality and named ID distinguish entries that share the same base code or display name.
         std::map<std::pair<unsigned, unsigned>, bettermule::desktop::CollectionItem> entries;
         for (const auto& row : rows_) {
+            if (!scope.includes(row.profile)) continue;
+            ++data.stored;
             if (row.quality != 5 && row.quality != 7) continue;
             (row.quality == 5 ? data.setCopies : data.uniqueCopies)++;
             if (!row.namedItemId || !archiveTables_) {
@@ -2064,27 +2068,35 @@ private:
     {
         if (!browsing() || path_.empty()) return;
         resetGridHover();
-        const auto data = collectionData();
         using bettermule::desktop::CollectionDialog;
-        CollectionDialog dialog{data.items, data.unidentified.size(), {},
-            [&](HWND owner) { writeCollectionReport(data, owner); }, std::nullopt};
+        using bettermule::desktop::collectionScopes;
+        auto data = collectionData(collectionScopes[collectionScope_]);
+        const auto selectScope = [&](std::size_t index) {
+            data = collectionData(collectionScopes[index]);
+            collectionScope_ = index;
+            return data.unidentified.size();
+        };
+        CollectionDialog dialog{data.items, data.unidentified.size(), collectionScope_, selectScope, {},
+            [&](HWND owner) { writeCollectionReport(data, collectionScopes[collectionScope_].label, owner); }, std::nullopt};
         const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(CollectionDialog::resource),
                                             window_, CollectionDialog::procedure, reinterpret_cast<LPARAM>(&dialog));
         if (result == -1) throw std::runtime_error("Could not open the collection view.");
         if (result == CollectionDialog::showCopies && dialog.chosen) {
             const auto& item = data.items.at(*dialog.chosen);
+            auto title = item.name;
+            if (collectionScope_) title += L" · " + std::wstring{collectionScopes[collectionScope_].label};
             const auto returnPage = copyLookup_ ? copyLookup_->returnPage : firstVisible_;
-            copyLookup_ = CopyLookup{item.name, {item.ids.begin(), item.ids.end()}, returnPage, {}};
+            copyLookup_ = CopyLookup{std::move(title), {item.ids.begin(), item.ids.end()}, returnPage, {}};
             showBrowser(true);
             filter();
             SetFocus(reviewPicks_);
         }
     }
 
-    void writeCollectionReport(const CollectionData& data, HWND owner)
+    void writeCollectionReport(const CollectionData& data, std::wstring_view scope, HWND owner)
     {
         const auto output = bettermule::desktop::chooseReportFile(owner,
-            L"Export collection summary (all archive items)", L"BetterMule-collection.txt");
+            L"Export collection summary", L"BetterMule-collection.txt");
         if (output.empty()) return;
         struct Progress {
             std::size_t owned = 0, identified = 0;
@@ -2109,7 +2121,7 @@ private:
 
         bettermule::desktop::writeTextReport(output, [&](const auto& append) {
             append(L"\ufeffBetterMule collection summary\r\n" + path_.filename().wstring() +
-                L"\r\nWhole archive · " + std::to_wstring(rows_.size()) + L" stored items\r\n\r\n");
+                L"\r\n" + std::wstring{scope} + L" · " + std::to_wstring(data.stored) + L" stored items\r\n\r\n");
             append(L"Unique items · " + std::to_wstring(data.uniqueCopies) + L" copies · " +
                 std::to_wstring(uniqueProgress.identified) + L" identified types\r\n");
             append(L"Set items · " + std::to_wstring(data.setCopies) + L" copies · " +
@@ -2611,6 +2623,7 @@ private:
     bool renderingPage_ = false;
     bool reviewingPicks_ = false;
     std::optional<CopyLookup> copyLookup_;
+    std::size_t collectionScope_ = 0;
     std::string batchCompareKey_;
     HWND subsetPropertyLabel_{}, subsetProperty_{};
     std::vector<PropertyChoice> subsetProperties_;

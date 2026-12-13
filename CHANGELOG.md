@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a profile selector to **Collection…**. View combined progress or filter unique and set ownership, exact archive copies and text reports by Expansion or Warlock in Softcore or Hardcore.
+
 - Added numeric comparison to **Review batch** so a selection can compare different item types. The comparison updates as items are removed and keeps the remaining selection available.
 
 - Added numeric property comparison for copies opened from the collection catalog. Copies without the selected property remain visible below the measured values.

@@ -19,13 +19,24 @@ int main()
 {
     INITCOMMONCONTROLSEX common{sizeof(common), ICC_LISTVIEW_CLASSES};
     assert(InitCommonControlsEx(&common));
-    const std::vector<CollectionItem> collection{
+    const std::vector<CollectionItem> allProfiles{
         {L"Example Ring", L"", L"rin", 7, true, {11, 42}},
         {L"Example Gloves", L"Example Set", L"lgl", 5, true, {}},
         {L"Example Boots", L"Example Set", L"lbt", 5, true, {17}}
     };
-    bool catalogExported = false;
-    CollectionDialog catalogDialog{collection, 0, {}, [&](HWND) { catalogExported = true; }, std::nullopt};
+    auto collection = allProfiles;
+    std::size_t exportedScope = collectionScopes.size();
+    const auto loadScope = [&](std::size_t index) {
+        collection = allProfiles;
+        if (!collectionScopes[index].includes({3, false})) std::erase(collection[0].ids, 11u);
+        if (!collectionScopes[index].includes({3, true})) std::erase(collection[0].ids, 42u);
+        if (!collectionScopes[index].includes({2, false})) collection[2].ids.clear();
+        return index == 1 ? std::size_t{2} : std::size_t{0};
+    };
+    assert(collectionScopes[0].includes({2, true}));
+    assert(collectionScopes[4].includes({2, true}) && !collectionScopes[4].includes({3, true}));
+    CollectionDialog catalogDialog{collection, 0, 0, loadScope, {},
+        [&](HWND) { exportedScope = catalogDialog.scope; }, std::nullopt};
     const auto catalogWindow = CreateDialogParamW(GetModuleHandleW(nullptr),
         MAKEINTRESOURCEW(CollectionDialog::resource), nullptr, CollectionDialog::procedure,
         reinterpret_cast<LPARAM>(&catalogDialog));
@@ -44,7 +55,20 @@ int main()
     ListView_SetItemState(list, 0, LVIS_SELECTED, LVIS_SELECTED);
     assert(!IsWindowEnabled(copies));
     SendMessageW(catalogWindow, WM_COMMAND, CollectionDialog::exportText, 0);
-    assert(catalogExported && ListView_GetItemCount(list) == 1);
+    assert(exportedScope == 0 && ListView_GetItemCount(list) == 1);
+    SendDlgItemMessageW(catalogWindow, CollectionDialog::profile, CB_SETCURSEL, 1, 0);
+    SendMessageW(catalogWindow, WM_COMMAND, MAKEWPARAM(CollectionDialog::profile, CBN_SELCHANGE), 0);
+    assert(ListView_GetItemCount(list) == 2 && !IsWindowEnabled(copies));
+    assert(readText(GetDlgItem(catalogWindow, CollectionDialog::summary)).find(L"Unidentified records  2") !=
+           std::wstring::npos);
+    SendMessageW(catalogWindow, WM_COMMAND, CollectionDialog::exportText, 0);
+    assert(exportedScope == 1);
+    SetDlgItemTextW(catalogWindow, CollectionDialog::query, L"Example Ring");
+    SendDlgItemMessageW(catalogWindow, CollectionDialog::status, CB_SETCURSEL, 1, 0);
+    SendMessageW(catalogWindow, WM_COMMAND, MAKEWPARAM(CollectionDialog::status, CBN_SELCHANGE), 0);
+    ListView_SetItemState(list, 0, LVIS_SELECTED, LVIS_SELECTED);
+    assert(readText(GetDlgItem(catalogWindow, CollectionDialog::detail)) == L"Archive IDs  #11");
+    assert(IsWindowEnabled(copies));
     DestroyWindow(catalogWindow);
 
     const auto tables = GameTables::fromStreams([](std::string_view filename) {

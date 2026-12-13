@@ -75,6 +75,7 @@ struct ArchiveEntry {
     unsigned quality;
     unsigned level;
     std::string category;
+    CharacterProfile profile;
     SaveBuffer record; // Present when loading item details alongside the metadata.
 };
 

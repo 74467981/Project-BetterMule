@@ -1075,18 +1075,20 @@ std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::
         return {};
     }
     // Keep metadata and the bytes used for property searches in the same read snapshot.
-    std::string sql = "SELECT id, deposit_id, source_index, code, quality, level, ";
+    std::string sql = "SELECT entry.id, deposit_id, source_index, code, quality, level, "
+                      "deposits.era, deposits.hardcore, ";
     if (version >= 5) {
         sql += "category";
-        if (includeRecords) sql += ", (SELECT record FROM items WHERE items.id = sorted_archive.id)";
-        sql += " FROM sorted_archive WHERE (?1 = '' OR category = ?1)";
+        if (includeRecords) sql += ", (SELECT record FROM items WHERE items.id = entry.id)";
+        sql += " FROM sorted_archive AS entry JOIN deposits ON deposits.id = entry.deposit_id "
+               "WHERE (?1 = '' OR category = ?1)";
     } else {
         sql += "'Unsorted'";
         if (includeRecords) sql += ", record";
-        sql += " FROM items";
-        if (version > 1) sql += " WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id)";
+        sql += " FROM items AS entry JOIN deposits ON deposits.id = entry.deposit_id";
+        if (version > 1) sql += " WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = entry.id)";
     }
-    sql += " ORDER BY id";
+    sql += " ORDER BY entry.id";
     Statement query(db, sql.c_str());
     if (version >= 5) {
         query.bind(1, category);
@@ -1095,8 +1097,9 @@ std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::
     while (query.next()) {
         result.push_back({query.integer(0), query.integer(1), static_cast<std::size_t>(query.integer(2)),
                           query.string(3), static_cast<unsigned>(query.integer(4)),
-                          static_cast<unsigned>(query.integer(5)), query.string(6),
-                          includeRecords ? query.bytes(7) : SaveBuffer{}});
+                          static_cast<unsigned>(query.integer(5)), query.string(8),
+                          {static_cast<unsigned>(query.integer(6)), query.integer(7) != 0},
+                          includeRecords ? query.bytes(9) : SaveBuffer{}});
     }
     return result;
 }

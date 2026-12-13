@@ -3,6 +3,7 @@
 #pragma once
 
 #include "desktop_ui.hpp"
+#include "save_format.hpp"
 #include <commctrl.h>
 #include <algorithm>
 #include <array>
@@ -12,6 +13,24 @@
 #include <vector>
 
 namespace bettermule::desktop {
+
+struct CollectionScope {
+    const wchar_t* label;
+    std::optional<CharacterProfile> profile;
+
+    bool includes(CharacterProfile item) const
+    {
+        return !profile || (item.era == profile->era && item.hardcore == profile->hardcore);
+    }
+};
+
+inline constexpr std::array collectionScopes{
+    CollectionScope{L"All profiles", std::nullopt},
+    CollectionScope{L"Warlock · Softcore", CharacterProfile{3, false}},
+    CollectionScope{L"Warlock · Hardcore", CharacterProfile{3, true}},
+    CollectionScope{L"Expansion · Softcore", CharacterProfile{2, false}},
+    CollectionScope{L"Expansion · Hardcore", CharacterProfile{2, true}},
+};
 
 struct CollectionItem {
     std::wstring name, set, code;
@@ -23,9 +42,11 @@ struct CollectionItem {
 struct CollectionDialog {
     static constexpr int resource = 310, exportText = 316;
     static constexpr int summary = 311, query = 312, status = 313, kind = 314, list = 315, detail = 317;
-    static constexpr int showCopies = 318;
+    static constexpr int showCopies = 318, profile = 319;
     const std::vector<CollectionItem>& items;
     std::size_t unidentified;
+    std::size_t scope;
+    std::function<std::size_t(std::size_t)> loadScope;
     std::vector<std::size_t> shown;
     std::function<void(HWND)> exportReport;
     std::optional<std::size_t> chosen;
@@ -47,6 +68,10 @@ struct CollectionDialog {
         };
         combo(status, std::array{L"All statuses", L"Owned", L"Missing"});
         combo(kind, std::array{L"All types", L"Unique items", L"Set items"});
+        const auto profiles = GetDlgItem(dialog, profile);
+        for (const auto& entry : collectionScopes)
+            SendMessageW(profiles, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(entry.label));
+        SendMessageW(profiles, CB_SETCURSEL, scope, 0);
         const auto contents = GetDlgItem(dialog, list);
         ListView_SetExtendedListViewStyle(contents, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
         constexpr std::array labels{L"Item", L"Set", L"Status", L"Copies"};
@@ -60,6 +85,12 @@ struct CollectionDialog {
             column.cx = width.right;
             ListView_InsertColumn(contents, i, &column);
         }
+        updateSummary(dialog);
+        refresh(dialog);
+    }
+
+    void updateSummary(HWND dialog) const
+    {
         std::wstring stats;
         for (const auto quality : {7u, 5u}) {
             std::size_t owned = 0, total = 0;
@@ -74,7 +105,6 @@ struct CollectionDialog {
         }
         if (unidentified) stats += L"    ·    Unidentified records  " + std::to_wstring(unidentified);
         SetDlgItemTextW(dialog, summary, stats.c_str());
-        refresh(dialog);
     }
 
     void refresh(HWND dialog)
@@ -84,8 +114,8 @@ struct CollectionDialog {
         const auto typeFilter = SendDlgItemMessageW(dialog, kind, CB_GETCURSEL, 0, 0);
         const auto contents = GetDlgItem(dialog, list);
         SendMessageW(contents, WM_SETREDRAW, FALSE, 0);
-        ListView_DeleteAllItems(contents);
         shown.clear();
+        ListView_DeleteAllItems(contents);
         for (std::size_t index = 0; index < items.size(); ++index) {
             const auto& item = items[index];
             const bool owned = !item.ids.empty();
@@ -122,7 +152,7 @@ struct CollectionDialog {
         const auto& item = items[shown[row]];
         EnableWindow(GetDlgItem(dialog, showCopies), !item.ids.empty());
         if (item.ids.empty()) {
-            SetDlgItemTextW(dialog, detail, L"No identified copy in this archive.");
+            SetDlgItemTextW(dialog, detail, L"No identified copy in this profile selection.");
             return;
         }
         std::wstring ids = L"Archive IDs";
@@ -163,6 +193,16 @@ struct CollectionDialog {
                         if (state->exportReport) state->exportReport(dialog);
                     } catch (const std::exception& error) {
                         MessageBoxW(dialog, wide(error.what()).c_str(), L"Collection report", MB_OK | MB_ICONERROR);
+                    }
+                    return TRUE;
+                }
+                if (id == profile && HIWORD(w) == CBN_SELCHANGE) {
+                    const auto selected = SendDlgItemMessageW(dialog, profile, CB_GETCURSEL, 0, 0);
+                    if (selected >= 0 && static_cast<std::size_t>(selected) < collectionScopes.size()) {
+                        state->scope = static_cast<std::size_t>(selected);
+                        state->unidentified = state->loadScope(state->scope);
+                        state->updateSummary(dialog);
+                        state->refresh(dialog);
                     }
                     return TRUE;
                 }
