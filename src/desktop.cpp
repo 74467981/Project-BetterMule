@@ -12,6 +12,7 @@
 #include <shellapi.h>
 
 #include "archive.hpp"
+#include "collection_view.hpp"
 #include "desktop_game_data.hpp"
 #include "desktop_ui.hpp"
 #include "item_view.hpp"
@@ -1923,85 +1924,107 @@ private:
         SetWindowTextW(status_, status.c_str());
     }
 
-    void writeCollectionReport()
+    struct CollectionData {
+        std::vector<bettermule::desktop::CollectionItem> items;
+        std::vector<const Row*> unidentified;
+        std::size_t uniqueCopies = 0, setCopies = 0;
+    };
+
+    CollectionData collectionData() const
+    {
+        CollectionData data;
+        // Quality and named ID distinguish entries that share the same base code or display name.
+        std::map<std::pair<unsigned, unsigned>, bettermule::desktop::CollectionItem> entries;
+        for (const auto& row : rows_) {
+            if (row.quality != 5 && row.quality != 7) continue;
+            (row.quality == 5 ? data.setCopies : data.uniqueCopies)++;
+            if (!row.namedItemId || !archiveTables_) {
+                data.unidentified.push_back(&row);
+                continue;
+            }
+            const auto code = utf8(row.cells[0]);
+            const auto* named = archiveTables_->namedItem(row.quality, *row.namedItemId, code);
+            if (!named) {
+                data.unidentified.push_back(&row);
+                continue;
+            }
+            auto& item = entries[{row.quality, *row.namedItemId}];
+            if (item.ids.empty()) {
+                item.name = row.name;
+                item.set = wide(named->set);
+                item.code = row.cells[0];
+                item.quality = row.quality;
+                item.catalog = named->catalogEntry;
+            }
+            item.ids.push_back(row.id);
+        }
+        if (archiveTables_) {
+            for (const auto quality : {7u, 5u}) {
+                const auto catalog = archiveTables_->namedCatalog(quality);
+                for (std::size_t id = 0; id < catalog.size(); ++id) {
+                    const auto& item = catalog[id];
+                    if (!item.catalogEntry) continue;
+                    entries.try_emplace({quality, static_cast<unsigned>(id)}, bettermule::desktop::CollectionItem{
+                        wide(item.name), wide(item.set), wide(item.code), quality, true, {}});
+                }
+            }
+        }
+        data.items.reserve(entries.size());
+        for (auto& [identity, item] : entries) data.items.push_back(std::move(item));
+        std::ranges::stable_sort(data.items, [](const auto& left, const auto& right) {
+            if (left.quality != right.quality) return left.quality > right.quality;
+            return std::tie(left.set, left.name) < std::tie(right.set, right.name);
+        });
+        return data;
+    }
+
+    void openCollection()
     {
         if (!browsing() || path_.empty()) return;
         resetGridHover();
-        const auto output = bettermule::desktop::chooseReportFile(window_,
+        const auto data = collectionData();
+        using bettermule::desktop::CollectionDialog;
+        CollectionDialog dialog{data.items, data.unidentified.size(), {},
+            [&](HWND owner) { writeCollectionReport(data, owner); }};
+        const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(CollectionDialog::resource),
+                                            window_, CollectionDialog::procedure, reinterpret_cast<LPARAM>(&dialog));
+        if (result == -1) throw std::runtime_error("Could not open the collection view.");
+    }
+
+    void writeCollectionReport(const CollectionData& data, HWND owner)
+    {
+        const auto output = bettermule::desktop::chooseReportFile(owner,
             L"Export collection summary (all archive items)", L"BetterMule-collection.txt");
         if (output.empty()) return;
-
-        struct Group {
-            std::wstring name, set;
-            std::vector<std::size_t> ids;
-        };
-        // The quality and in-game item ID distinguish entries that share the same base code or display name.
-        std::map<std::pair<unsigned, unsigned>, Group> groups;
-        std::vector<const Row*> unresolved;
-        std::size_t uniqueCopies = 0, setCopies = 0;
-        for (const auto& row : rows_) {
-            if (row.quality != 5 && row.quality != 7) continue;
-            (row.quality == 5 ? setCopies : uniqueCopies)++;
-            const auto code = utf8(row.cells[0]);
-            const auto* named = archiveTables_ && row.namedItemId
-                ? archiveTables_->namedItem(row.quality, *row.namedItemId, code) : nullptr;
-            if (!named) {
-                unresolved.push_back(&row);
-                continue;
-            }
-            auto& group = groups[{row.quality, *row.namedItemId}];
-            if (group.ids.empty()) {
-                group.name = row.name;
-                group.set = wide(named->set);
-            }
-            group.ids.push_back(row.id);
-        }
-
-        std::vector<const Group*> uniques, sets;
-        for (const auto& [identity, group] : groups) {
-            (identity.first == 7 ? uniques : sets).push_back(&group);
-        }
-        std::ranges::stable_sort(uniques, {}, [](const Group* group) { return group->name; });
-        std::ranges::stable_sort(sets, [](const Group* left, const Group* right) {
-            return std::tie(left->set, left->name) < std::tie(right->set, right->name);
-        });
-
         struct Progress {
-            std::size_t owned = 0;
+            std::size_t owned = 0, identified = 0;
             std::vector<std::wstring> missing;
             std::size_t total() const { return owned + missing.size(); }
         };
         Progress uniqueProgress, setProgress;
         std::map<std::wstring, Progress> setPieces;
-        if (archiveTables_) {
-            for (const auto quality : {7u, 5u}) {
-                const auto entries = archiveTables_->namedCatalog(quality);
-                for (std::size_t id = 0; id < entries.size(); ++id) {
-                    const auto& item = entries[id];
-                    if (!item.catalogEntry) continue;
-                    const bool owned = groups.contains({quality, static_cast<unsigned>(id)});
-                    auto& progress = quality == 7 ? uniqueProgress : setProgress;
-                    if (owned) ++progress.owned;
-                    else progress.missing.push_back(wide(item.name));
-                    if (quality == 5) {
-                        auto& set = setPieces[item.set.empty() ? L"Unnamed set" : wide(item.set)];
-                        if (owned) ++set.owned;
-                        else set.missing.push_back(wide(item.name));
-                    }
-                }
+        for (const auto& item : data.items) {
+            auto& progress = item.quality == 7 ? uniqueProgress : setProgress;
+            const bool owned = !item.ids.empty();
+            if (owned) ++progress.identified;
+            if (!item.catalog) continue;
+            if (owned) ++progress.owned;
+            else progress.missing.push_back(item.name);
+            if (item.quality == 5) {
+                auto& set = setPieces[item.set.empty() ? L"Unnamed set" : item.set];
+                if (owned) ++set.owned;
+                else set.missing.push_back(item.name);
             }
         }
-        std::ranges::sort(uniqueProgress.missing);
-        for (auto& [setName, progress] : setPieces) std::ranges::sort(progress.missing);
 
         bettermule::desktop::writeTextReport(output, [&](const auto& append) {
             append(L"\ufeffBetterMule collection summary\r\n" + path_.filename().wstring() +
                 L"\r\nWhole archive · " + std::to_wstring(rows_.size()) + L" stored items\r\n\r\n");
-            append(L"Unique items · " + std::to_wstring(uniqueCopies) + L" copies · " +
-                std::to_wstring(uniques.size()) + L" identified types\r\n");
-            append(L"Set items · " + std::to_wstring(setCopies) + L" copies · " +
-                std::to_wstring(sets.size()) + L" identified types\r\n");
-            append(L"Unidentified unique or set records · " + std::to_wstring(unresolved.size()) + L"\r\n\r\n");
+            append(L"Unique items · " + std::to_wstring(data.uniqueCopies) + L" copies · " +
+                std::to_wstring(uniqueProgress.identified) + L" identified types\r\n");
+            append(L"Set items · " + std::to_wstring(data.setCopies) + L" copies · " +
+                std::to_wstring(setProgress.identified) + L" identified types\r\n");
+            append(L"Unidentified unique or set records · " + std::to_wstring(data.unidentified.size()) + L"\r\n\r\n");
             const auto progressLine = [](const Progress& progress) {
                 if (!progress.total()) return std::wstring{L"Catalog unavailable"};
                 return std::to_wstring(progress.owned) + L" of " + std::to_wstring(progress.total()) +
@@ -2009,23 +2032,20 @@ private:
             };
             append(L"Catalog progress · Loaded game tables\r\nUnique items · " + progressLine(uniqueProgress) +
                 L"\r\nSet pieces · " + progressLine(setProgress) + L"\r\n");
-            if (!unresolved.empty()) append(L"Unidentified records may affect the missing counts.\r\n");
-            append(L"\r\n");
-            const auto writeGroup = [&](const Group* group) {
-                append(L"  " + group->name + L" × " + std::to_wstring(group->ids.size()) + L"\r\n    Archive IDs");
-                for (const auto id : group->ids) append(L" #" + std::to_wstring(id));
-                append(L"\r\n");
-            };
-            append(L"Unique items\r\n");
-            for (const auto* group : uniques) writeGroup(group);
-            append(L"\r\nSet items\r\n");
-            std::optional<std::wstring> previousSet;
-            for (const auto* group : sets) {
-                if (!previousSet || group->set != *previousSet) {
-                    append(L"\r\n" + (group->set.empty() ? L"Unnamed set" : group->set) + L"\r\n");
-                    previousSet = group->set;
+            if (!data.unidentified.empty()) append(L"Unidentified records may affect the missing counts.\r\n");
+            for (const auto quality : {7u, 5u}) {
+                append(quality == 7 ? L"\r\nUnique items\r\n" : L"\r\nSet items\r\n");
+                std::optional<std::wstring> previousSet;
+                for (const auto& item : data.items) {
+                    if (item.quality != quality || item.ids.empty()) continue;
+                    if (quality == 5 && (!previousSet || item.set != *previousSet)) {
+                        append(L"\r\n" + (item.set.empty() ? L"Unnamed set" : item.set) + L"\r\n");
+                        previousSet = item.set;
+                    }
+                    append(L"  " + item.name + L" × " + std::to_wstring(item.ids.size()) + L"\r\n    Archive IDs");
+                    for (const auto id : item.ids) append(L" #" + std::to_wstring(id));
+                    append(L"\r\n");
                 }
-                writeGroup(group);
             }
             if (!uniqueProgress.missing.empty()) {
                 append(L"\r\nMissing unique items\r\n");
@@ -2038,11 +2058,10 @@ private:
                     for (const auto& item : progress.missing) append(L"  " + item + L"\r\n");
                 }
             }
-            if (!unresolved.empty()) {
+            if (!data.unidentified.empty()) {
                 append(L"\r\nUnidentified records\r\n");
-                for (const auto* row : unresolved) {
+                for (const auto* row : data.unidentified)
                     append(L"  " + row->cells[2] + L" · " + row->cells[0] + L" · Archive #" + row->cells[5] + L"\r\n");
-                }
             }
         });
         SetWindowTextW(status_, L"Exported collection summary.");
@@ -2278,7 +2297,7 @@ private:
             case togglePagePicks: changePagePicks(); return 0;
             case togglePickReview: toggleReview(); return 0;
             case exportReport: writeReport(); return 0;
-            case exportCollection: writeCollectionReport(); return 0;
+            case exportCollection: openCollection(); return 0;
             case clearPicks:
                 picks_.clear();
                 if (reviewingPicks_) filter();

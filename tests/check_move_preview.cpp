@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #define NOMINMAX
+#include "collection_view.hpp"
 #include "move_dialog.hpp"
 #include "storage_interaction.hpp"
 #include "text_report.hpp"
@@ -16,6 +17,30 @@ namespace fs = std::filesystem;
 
 int main()
 {
+    INITCOMMONCONTROLSEX common{sizeof(common), ICC_LISTVIEW_CLASSES};
+    assert(InitCommonControlsEx(&common));
+    const std::vector<CollectionItem> collection{
+        {L"Example Ring", L"", L"rin", 7, true, {11, 42}},
+        {L"Example Gloves", L"Example Set", L"lgl", 5, true, {}},
+        {L"Example Boots", L"Example Set", L"lbt", 5, true, {17}}
+    };
+    bool catalogExported = false;
+    CollectionDialog catalogDialog{collection, 0, {}, [&](HWND) { catalogExported = true; }};
+    const auto catalogWindow = CreateDialogParamW(GetModuleHandleW(nullptr),
+        MAKEINTRESOURCEW(CollectionDialog::resource), nullptr, CollectionDialog::procedure,
+        reinterpret_cast<LPARAM>(&catalogDialog));
+    assert(catalogWindow);
+    const auto list = GetDlgItem(catalogWindow, CollectionDialog::list);
+    assert(ListView_GetItemCount(list) == 3);
+    SetDlgItemTextW(catalogWindow, CollectionDialog::query, L"example set");
+    assert(ListView_GetItemCount(list) == 2);
+    SendDlgItemMessageW(catalogWindow, CollectionDialog::status, CB_SETCURSEL, 2, 0);
+    SendMessageW(catalogWindow, WM_COMMAND, MAKEWPARAM(CollectionDialog::status, CBN_SELCHANGE), 0);
+    assert(ListView_GetItemCount(list) == 1 && catalogDialog.shown.front() == 1);
+    SendMessageW(catalogWindow, WM_COMMAND, CollectionDialog::exportText, 0);
+    assert(catalogExported && ListView_GetItemCount(list) == 1);
+    DestroyWindow(catalogWindow);
+
     const auto tables = GameTables::fromStreams([](std::string_view filename) {
         std::string source;
         if (filename == "itemstatcost.txt") source = "Stat\tSave Bits\tSave Param Bits\tSave Add\tValShift\nstrength\t8\t0\t0\t0\n";
