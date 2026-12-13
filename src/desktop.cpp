@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cwctype>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -51,7 +52,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
-               exportCollection, compareSubset, browseProfile, useMatchingPicks };
+               exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -389,6 +390,8 @@ private:
         collectionReport_ = makeControl(0, L"BUTTON", L"Collection…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportCollection);
         reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         reviewProfiles_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
+        clearProfilePicks_ = makeControl(0, L"BUTTON", L"Clear profile…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+                                         clearProfilePicks);
         subsetPropertyLabel_ = makeControl(0, L"STATIC", L"Compare by", SS_LEFT);
         subsetProperty_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, compareSubset);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
@@ -550,7 +553,8 @@ private:
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
                                     subsetPropertyLabel_, subsetProperty_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
-                                    clearPicks_, reviewPicks_, reviewLabel_, reviewProfiles_, report_, collectionReport_, withdrawalBack_,
+                                    clearPicks_, reviewPicks_, reviewLabel_, reviewProfiles_, clearProfilePicks_,
+                                    report_, collectionReport_, withdrawalBack_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_,
@@ -622,7 +626,8 @@ private:
         place(reviewLabel_, 248, 117, right - scaled(364), scaled(23));
         place(reviewProfiles_, 248, 141, right - scaled(248), scaled(44));
         place(subsetPropertyLabel_, 248, 191, scaled(95), scaled(24));
-        place(subsetProperty_, 346, 186, std::min(scaled(326), right - scaled(346)), scaled(310));
+        place(subsetProperty_, 346, 186, std::min(scaled(326), right - scaled(499)), scaled(310));
+        MoveWindow(clearProfilePicks_, right - scaled(145), scaled(183), scaled(145), scaled(31), TRUE);
         place(searchLabel_, 248, 116, scaled(52), scaled(25));
         place(search_, 304, 107, right - scaled(304 + 412), scaled(31));
         MoveWindow(browseProfile_, right - scaled(404), scaled(107), scaled(182), scaled(180), TRUE);
@@ -855,6 +860,7 @@ private:
         }
         ShowWindow(reviewLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
         ShowWindow(reviewProfiles_, visible && reviewingBatch() ? SW_SHOW : SW_HIDE);
+        ShowWindow(clearProfilePicks_, visible && reviewingBatch() ? SW_SHOW : SW_HIDE);
         ShowWindow(subsetPropertyLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
         ShowWindow(subsetProperty_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
         if (visible && showingSubset()) {
@@ -1994,11 +2000,9 @@ private:
         } else if (reviewingBatch()) {
             status = std::to_wstring(picks_.size()) + L" selected";
             if (visible_.size() > size) status += L" · Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end);
-            std::map<std::wstring_view, std::size_t> counts;
-            for (const auto index : visible_) ++counts[profileName(rows_[index].profile)];
             std::wstring summary;
             std::size_t group = 0;
-            for (const auto& [profile, count] : counts) {
+            for (const auto& [profile, count] : markedProfileCounts()) {
                 if (group != 0) summary += group == 2 ? L"\r\n" : L"     |     ";
                 summary += std::wstring{profile} + L"  " + std::to_wstring(count);
                 ++group;
@@ -2470,10 +2474,49 @@ private:
         SetWindowTextW(withdraw_, text.c_str());
         EnableWindow(withdraw_, count != 0);
         EnableWindow(clearPicks_, count != 0);
+        EnableWindow(clearProfilePicks_, count != 0 && reviewingBatch());
         EnableWindow(reviewPicks_, count != 0 || showingSubset());
         SetWindowTextW(reviewPicks_, showingSubset() ? L"Back to results" : L"Review batch");
         EnableWindow(pagePicks_, firstVisible_ < pageEnd() && rangeError_.empty());
         SetWindowTextW(pagePicks_, pageIsPicked() ? L"Clear page" : L"Select page");
+    }
+
+    std::map<std::wstring_view, std::size_t> markedProfileCounts() const
+    {
+        std::map<std::wstring_view, std::size_t> counts;
+        for (const auto index : visible_) {
+            const auto& row = rows_[index];
+            if (picks_.contains(row.id)) ++counts[profileName(row.profile)];
+        }
+        return counts;
+    }
+
+    void clearProfileSelection()
+    {
+        if (!browsing() || !reviewingBatch() || picks_.empty()) return;
+        resetGridHover();
+        const auto counts = markedProfileCounts();
+        if (counts.empty()) return;
+        const auto menu = CreatePopupMenu();
+        if (!menu) throw std::runtime_error("Cannot show profiles for this batch.");
+        UINT command = 1;
+        for (const auto& [profile, count] : counts) {
+            const auto label = std::wstring{profile} + L" (" + std::to_wstring(count) + L")";
+            AppendMenuW(menu, MF_STRING, command++, label.c_str());
+        }
+        RECT anchor{};
+        GetWindowRect(clearProfilePicks_, &anchor);
+        const auto choice = TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                                           anchor.right, anchor.bottom, 0, window_, nullptr);
+        DestroyMenu(menu);
+        if (choice <= 0 || static_cast<std::size_t>(choice) > counts.size()) return;
+        const auto profile = std::next(counts.begin(), choice - 1)->first;
+        for (const auto index : visible_) {
+            const auto& row = rows_[index];
+            if (profile == profileName(row.profile)) picks_.erase(row.id);
+        }
+        filter(firstVisible_);
+        if (picks_.empty()) SetFocus(reviewPicks_);
     }
 
     void changePick(const NMLISTVIEW& change)
@@ -2558,6 +2601,7 @@ private:
                 return 0;
             case exportReport: writeReport(); return 0;
             case exportCollection: openCollection(); return 0;
+            case clearProfilePicks: clearProfileSelection(); return 0;
             case clearPicks:
                 picks_.clear();
                 if (reviewingBatch()) filter();
@@ -2755,6 +2799,7 @@ private:
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
          withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{}, withdrawalUseMatching_{};
+    HWND clearProfilePicks_{};
     std::optional<bettermule::WithdrawalPreview> withdrawalPlacement_;
     std::optional<bettermule::CharacterProfile> mismatchedWithdrawalProfile_;
     std::optional<bettermule::CharacterProfile> withdrawalProfileScope_;

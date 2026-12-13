@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Clear profile…** to remove all marks for one game profile in **Review batch**, including on other pages.
+
 - Added profile totals to **Review batch** and a **Profile** column to the archive list.
 
 - Mixed-profile withdrawals can use the matching part of a batch while keeping the remaining items marked for another character or stash.
