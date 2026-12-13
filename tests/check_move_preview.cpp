@@ -148,6 +148,17 @@ int main()
     const auto root = fs::temp_directory_path() /
         ("BetterMule-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(root)) return 1;
+    constexpr auto exportName = L"BetterMule-withdrawal";
+    assert(suggestExportFolder(root, exportName) == root / exportName);
+    const auto occupiedFolder = root / exportName;
+    const auto occupiedFile = root / L"BetterMule-withdrawal-2";
+    fs::create_directory(occupiedFolder);
+    std::ofstream(occupiedFile) << "existing";
+    const auto suggested = suggestExportFolder(root, exportName);
+    assert(suggested == root / L"BetterMule-withdrawal-3" && !fs::exists(suggested));
+    assert(fs::is_directory(occupiedFolder) && fs::file_size(occupiedFile) == 8);
+    fs::remove(occupiedFile);
+    fs::remove(occupiedFolder);
     const auto reportPath = root / L"Партия.txt";
     writeTextReport(reportPath, [](const auto& append) { append(L"\ufeffRing · Fire resistance 30%\r\n"); });
     const auto reportBytes = readSave(reportPath);

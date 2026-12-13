@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a parent-folder picker for withdrawals and item history exports. Suggests a fresh subfolder without creating it until export.
+
 - Added **Open last export** to **Item history** for recovered deposits and withdrawals. Opens the new copy on the recorded shared tab where applicable. Exported windows show the export folder name.
 
 - Added **Open last export** to the withdrawal panel. Inspect the exported save in a separate storage window, with the receiving shared tab selected when opening the copy.

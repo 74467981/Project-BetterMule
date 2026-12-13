@@ -87,7 +87,8 @@ inline std::filesystem::path chooseFile(HWND owner, const wchar_t* filter)
     return {};
 }
 
-inline void browseGameFolder(HWND owner, HWND entry)
+inline std::filesystem::path chooseFolder(HWND owner, const wchar_t* title,
+                                          const std::filesystem::path& initial = {})
 {
     const auto init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (FAILED(init)) throw std::runtime_error("Cannot initialize the Windows folder picker.");
@@ -99,23 +100,47 @@ inline void browseGameFolder(HWND owner, HWND entry)
     }
     const std::unique_ptr<IFileOpenDialog, void(*)(IFileOpenDialog*)> dialog(rawDialog,
         [](IFileOpenDialog* item) { item->Release(); });
-    if (FAILED(dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)) ||
-        FAILED(dialog->SetTitle(L"Choose the D2R installation or exported tables folder"))) {
+    if (FAILED(dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR)) ||
+        FAILED(dialog->SetTitle(title))) {
         throw std::runtime_error("Cannot configure the Windows folder picker.");
     }
+    if (!initial.empty()) {
+        IShellItem* folder = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial.c_str(), nullptr, IID_PPV_ARGS(&folder)))) {
+            dialog->SetFolder(folder);
+            folder->Release();
+        }
+    }
     const auto result = dialog->Show(owner);
-    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
+    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return {};
     IShellItem* rawItem = nullptr;
     if (FAILED(result) || FAILED(dialog->GetResult(&rawItem))) {
-        throw std::runtime_error("Cannot read the selected game folder.");
+        throw std::runtime_error("Cannot read the selected folder.");
     }
     const std::unique_ptr<IShellItem, void(*)(IShellItem*)> item(rawItem, [](IShellItem* value) { value->Release(); });
     PWSTR path = nullptr;
     if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-        throw std::runtime_error("Cannot read the selected game folder path.");
+        throw std::runtime_error("Cannot read the selected folder path.");
     }
     const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> selected(path, CoTaskMemFree);
-    SetWindowTextW(entry, selected.get());
+    return std::filesystem::path{selected.get()};
+}
+
+inline void browseGameFolder(HWND owner, HWND entry)
+{
+    const auto selected = chooseFolder(owner, L"Choose the D2R installation or exported tables folder");
+    if (!selected.empty()) SetWindowTextW(entry, selected.c_str());
+}
+
+inline std::filesystem::path suggestExportFolder(const std::filesystem::path& parent, std::wstring_view name)
+{
+    namespace fs = std::filesystem;
+    if (!fs::is_directory(parent)) throw std::runtime_error("Choose an existing parent folder.");
+    auto candidate = parent / name;
+    for (std::size_t suffix = 2; fs::exists(fs::symlink_status(candidate)); ++suffix) {
+        candidate = parent / (std::wstring{name} + L"-" + std::to_wstring(suffix));
+    }
+    return candidate;
 }
 
 inline bool isStoragePath(const std::filesystem::path& path)

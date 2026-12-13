@@ -54,7 +54,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
                exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks,
-               chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy };
+               chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -435,6 +435,8 @@ private:
         withdrawalTablesBrowse_ = makeControl(0, L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseWithdrawalTables);
         withdrawalOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
         withdrawalOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawOutput);
+        withdrawalOutBrowse_ = makeControl(0, L"BUTTON", L"Choose parent…", WS_TABSTOP | BS_PUSHBUTTON,
+                                           browseWithdrawalOutput);
         withdrawalTargetLabel_ = makeControl(0, L"STATIC", L"Place items in", SS_LEFT);
         withdrawalTarget_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, withdrawTarget);
         for (const auto* label : {L"Inventory", L"Personal stash", L"Shared stash", L"Horadric Cube"}) {
@@ -502,6 +504,7 @@ private:
         }
         historyOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
         historyOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
+        historyOutBrowse_ = makeControl(0, L"BUTTON", L"Choose parent…", WS_TABSTOP | BS_PUSHBUTTON, browseHistoryOutput);
         historyExport_ = makeControl(0, L"BUTTON", L"Export save copy", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
                                       exportHistory);
         historyOpenCopy_ = makeControl(0, L"BUTTON", L"Open last export", WS_TABSTOP | BS_PUSHBUTTON, openHistoryCopy);
@@ -574,12 +577,14 @@ private:
                                     clearPicks_, reviewPicks_, reviewLabel_, reviewProfiles_, clearProfilePicks_,
                                     report_, collectionReport_, withdrawalBack_, withdrawalOpenCopy_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalChooseFile_, withdrawalTablesLabel_,
-                                    withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
+                                    withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_,
+                                    withdrawalOutBrowse_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_,
                                     withdrawalUseMatching_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_, rulesAppend_,
                                     rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, historyButton_, historyBack_, historyListLabel_,
-                                    historyList_, historyOutLabel_, historyOut_, historyExport_, historyOpenCopy_, historyStatus_,
+                                    historyList_, historyOutLabel_, historyOut_, historyOutBrowse_,
+                                    historyExport_, historyOpenCopy_, historyStatus_,
                                     historyKindLabel_, historyKind_,
                                     goldButton_, goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
                                     goldAmountLabel_, goldAmount_, goldDeposit_, goldWithdraw_, goldOutLabel_, goldOut_,
@@ -687,7 +692,8 @@ private:
         place(withdrawalTables_, 193, 150, right - scaled(294), scaled(31));
         MoveWindow(withdrawalTablesBrowse_, right - scaled(92), scaled(150), scaled(92), scaled(31), TRUE);
         place(withdrawalOutLabel_, 22, 200, scaled(168), scaled(25));
-        place(withdrawalOut_, 193, 192, right - scaled(193), scaled(31));
+        place(withdrawalOut_, 193, 192, right - scaled(329), scaled(31));
+        MoveWindow(withdrawalOutBrowse_, right - scaled(128), scaled(192), scaled(128), scaled(31), TRUE);
         place(withdrawalTargetLabel_, 22, 242, scaled(168), scaled(25));
         place(withdrawalTarget_, 193, 234, scaled(168), scaled(122));
         place(withdrawalReadTabs_, 370, 234, scaled(146), scaled(30));
@@ -727,7 +733,8 @@ private:
         place(historyListLabel_, 22, 150, scaled(220), scaled(25));
         place(historyList_, 22, 176, right - scaled(22), tableBottom - scaled(252));
         MoveWindow(historyOutLabel_, scaled(22), tableBottom - scaled(60), scaled(168), scaled(25), TRUE);
-        MoveWindow(historyOut_, scaled(193), tableBottom - scaled(67), right - scaled(349), scaled(31), TRUE);
+        MoveWindow(historyOut_, scaled(193), tableBottom - scaled(67), right - scaled(485), scaled(31), TRUE);
+        MoveWindow(historyOutBrowse_, right - scaled(284), tableBottom - scaled(67), scaled(128), scaled(31), TRUE);
         MoveWindow(historyExport_, right - scaled(146), tableBottom - scaled(67), scaled(146), scaled(31), TRUE);
         MoveWindow(historyStatus_, scaled(22), tableBottom - scaled(23), right - scaled(22), scaled(66), TRUE);
         ListView_SetColumnWidth(historyList_, 0, scaled(83));
@@ -909,7 +916,7 @@ private:
     void showHistoryControls(bool visible)
     {
         for (const auto control : {historyBack_, historyKindLabel_, historyKind_, historyListLabel_, historyList_, historyOutLabel_, historyOut_,
-                                    historyExport_, historyStatus_}) {
+                                    historyOutBrowse_, historyExport_, historyStatus_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
         ShowWindow(historyOpenCopy_, visible && lastHistoryExport_ ? SW_SHOW : SW_HIDE);
@@ -1207,6 +1214,18 @@ private:
         return output;
     }
 
+    void chooseExportParent(HWND field, std::wstring_view name)
+    {
+        auto initial = readPath(field).parent_path();
+        if (initial.empty()) initial = lastExportParent_.empty() ? path_.parent_path() : lastExportParent_;
+        if (!initial.empty()) initial = fs::absolute(initial);
+        auto parent = bettermule::desktop::chooseFolder(window_, L"Choose the parent folder for a new export", initial);
+        if (parent.empty()) return;
+        const auto candidate = bettermule::desktop::suggestExportFolder(parent, name);
+        lastExportParent_ = std::move(parent);
+        SetWindowTextW(field, candidate.c_str());
+    }
+
     static fs::path publishArchiveCopy(const bettermule::ArchiveExport& saved, const fs::path& output)
     {
         const std::array copies{bettermule::SaveCopy{saved.filename, saved.character}};
@@ -1341,7 +1360,8 @@ private:
         ShowWindow(importButton_, visible ? SW_HIDE : SW_SHOW);
         EnableWindow(pathEntry_, !visible);
         for (const auto control : {withdrawalBack_, withdrawalFileLabel_, withdrawalFile_, withdrawalChooseFile_, withdrawalTablesLabel_,
-                                    withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_, withdrawalTargetLabel_,
+                                    withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_,
+                                    withdrawalOutBrowse_, withdrawalTargetLabel_,
                                     withdrawalTarget_, withdrawalRun_, withdrawalPreview_, withdrawalReport_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
@@ -1353,6 +1373,7 @@ private:
             EnableWindow(withdrawalRun_, TRUE);
             EnableWindow(withdrawalPreview_, TRUE);
             EnableWindow(withdrawalChooseFile_, TRUE);
+            EnableWindow(withdrawalOutBrowse_, TRUE);
             SetFocus(withdrawalFile_);
         } else if (deferred) {
             load(path_);
@@ -1651,6 +1672,7 @@ private:
         EnableWindow(withdrawalRun_, !picks_.empty());
         EnableWindow(withdrawalPreview_, !picks_.empty());
         EnableWindow(withdrawalChooseFile_, !picks_.empty());
+        EnableWindow(withdrawalOutBrowse_, !picks_.empty());
         if (!picks_.empty()) {
             SetWindowTextW(withdrawalFile_, L"");
             SetFocus(withdrawalFile_);
@@ -2753,6 +2775,13 @@ private:
             case browseImportTables: bettermule::desktop::browseGameFolder(window_, tables_); return 0;
             case browseWithdrawalTables: bettermule::desktop::browseGameFolder(window_, withdrawalTables_); return 0;
             case chooseWithdrawalFile: chooseWithdrawalDestination(); return 0;
+            case browseWithdrawalOutput:
+                if (withdrawVisible_ && (pendingWithdrawal_ || !picks_.empty()))
+                    chooseExportParent(withdrawalOut_, L"BetterMule-withdrawal");
+                return 0;
+            case browseHistoryOutput:
+                if (historyVisible_) chooseExportParent(historyOut_, L"BetterMule-recovery");
+                return 0;
             case openWithdrawalCopy: openLastWithdrawalCopy(); return 0;
             case browseRuleTables: bettermule::desktop::browseGameFolder(window_, rulesTables_); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
@@ -2966,7 +2995,7 @@ private:
          profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
     HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, reviewProfiles_{}, report_{}, collectionReport_{}, withdrawalBack_{},
          withdrawalFileLabel_{}, withdrawalFile_{}, withdrawalChooseFile_{}, withdrawalOpenCopy_{},
-         withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{},
+         withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{}, withdrawalOutBrowse_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
          withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{}, withdrawalUseMatching_{};
     HWND clearProfilePicks_{};
@@ -2977,7 +3006,7 @@ private:
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{};
     std::array<HWND, 6> ruleLabels_{}, ruleFields_{};
-    HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{},
+    HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{}, historyOutBrowse_{},
          historyExport_{}, historyOpenCopy_{}, historyStatus_{}, historyKindLabel_{}, historyKind_{};
     bool historyVisible_ = false;
     HWND backupButton_{}, backupBack_{}, backupFolderLabel_{}, backupFolder_{}, backupRun_{}, backupStatus_{};
@@ -2989,6 +3018,7 @@ private:
     };
     std::vector<HistoryBatch> historyBatches_;
     std::optional<ExportedCopy> lastHistoryExport_;
+    fs::path lastExportParent_;
     HWND goldButton_{}, goldBack_{}, goldFileLabel_{}, goldFile_{}, goldRead_{}, goldTabLabel_{}, goldTab_{},
          goldAmountLabel_{}, goldAmount_{}, goldDeposit_{}, goldWithdraw_{}, goldOutLabel_{}, goldOut_{},
          goldHistoryLabel_{}, goldHistory_{}, goldRecover_{}, goldBalanceLabel_{}, goldBalance_{}, goldStatus_{};
