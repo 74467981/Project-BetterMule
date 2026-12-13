@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added numeric comparison to **Review batch** so a selection can compare different item types. The comparison updates as items are removed and keeps the remaining selection available.
+
 - Added numeric property comparison for copies opened from the collection catalog. Copies without the selected property remain visible below the measured values.
 
 - Added **Show copies** to the collection window. Jump from a catalog entry to its exact archive copies, then return to the previous filters or batch review.

@@ -51,7 +51,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                archiveProperty, propertyMinimum, propertyMaximum, clearFilters,
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
-               exportCollection, compareCopies };
+               exportCollection, compareSubset };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -251,6 +251,7 @@ public:
         if (!sameArchive) {
             reviewingPicks_ = false;
             copyLookup_.reset();
+            batchCompareKey_.clear();
         }
         std::set<std::size_t> retained;
         if (sameArchive) {
@@ -284,7 +285,6 @@ public:
         SetWindowTextW(pathEntry_, path_.c_str());
         if (!sameArchive) resetFilters();
         populateProperties(std::move(keys), sameArchive);
-        if (copyLookup_) populateCopyProperties();
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
         EnableWindow(collectionReport_, TRUE);
@@ -307,6 +307,8 @@ private:
 
     bool reviewingBatch() const { return reviewingPicks_ && !copyLookup_; }
     bool showingSubset() const { return reviewingPicks_ || copyLookup_.has_value(); }
+    const std::set<std::size_t>& subsetIds() const { return copyLookup_ ? copyLookup_->ids : picks_; }
+    std::string& subsetCompareKey() { return copyLookup_ ? copyLookup_->compareKey : batchCompareKey_; }
 
     bool browsing() const
     {
@@ -385,8 +387,8 @@ private:
         report_ = makeControl(0, L"BUTTON", L"Item report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportReport);
         collectionReport_ = makeControl(0, L"BUTTON", L"Collection…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportCollection);
         reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
-        copyPropertyLabel_ = makeControl(0, L"STATIC", L"Compare by", SS_LEFT);
-        copyProperty_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, compareCopies);
+        subsetPropertyLabel_ = makeControl(0, L"STATIC", L"Compare by", SS_LEFT);
+        subsetProperty_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, compareSubset);
         sourceLabel_ = makeControl(0, L"STATIC", L"GoMule file or folder", SS_LEFT);
         source_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, importSource);
         tablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
@@ -539,7 +541,7 @@ private:
                                     sourceLabel_, source_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
-                                    copyPropertyLabel_, copyProperty_,
+                                    subsetPropertyLabel_, subsetProperty_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
                                     clearPicks_, reviewPicks_, reviewLabel_, report_, collectionReport_, withdrawalBack_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalTablesLabel_,
@@ -609,9 +611,9 @@ private:
         MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
         MoveWindow(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31), TRUE);
         MoveWindow(clearPicks_, scaled(132), tableBottom - scaled(31), scaled(96), scaled(31), TRUE);
-        place(reviewLabel_, 248, 124, right - scaled(364), scaled(70));
-        place(copyPropertyLabel_, 248, 166, scaled(95), scaled(24));
-        place(copyProperty_, 346, 161, std::min(scaled(326), right - scaled(346)), scaled(310));
+        place(reviewLabel_, 248, 124, right - scaled(364), scaled(30));
+        place(subsetPropertyLabel_, 248, 166, scaled(95), scaled(24));
+        place(subsetProperty_, 346, 161, std::min(scaled(326), right - scaled(346)), scaled(310));
         place(searchLabel_, 248, 116, scaled(100), scaled(25));
         place(search_, 350, 107, right - scaled(572), scaled(31));
         MoveWindow(qualityFilter_, right - scaled(214), scaled(107), scaled(112), scaled(260), TRUE);
@@ -840,11 +842,11 @@ private:
             ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
         }
         ShowWindow(reviewLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
-        ShowWindow(copyPropertyLabel_, visible && copyLookup_ ? SW_SHOW : SW_HIDE);
-        ShowWindow(copyProperty_, visible && copyLookup_ ? SW_SHOW : SW_HIDE);
+        ShowWindow(subsetPropertyLabel_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
+        ShowWindow(subsetProperty_, visible && showingSubset() ? SW_SHOW : SW_HIDE);
         if (visible && showingSubset()) {
             const auto title = copyLookup_ ? L"Copies of " + copyLookup_->name :
-                L"Withdrawal batch\r\nAll selected items. Clear marks to remove items from the batch.";
+                L"Withdrawal batch · Clear marks to remove items";
             SetWindowTextW(reviewLabel_, title.c_str());
         }
         gridPopup_.hide();
@@ -1725,55 +1727,60 @@ private:
         layoutListColumns();
     }
 
-    void populateCopyProperties()
+    void populateSubsetProperties()
     {
+        auto& compareKey = subsetCompareKey();
         std::set<std::string> keys;
-        for (const auto& row : rows_) {
-            if (!copyLookup_->ids.contains(row.id)) continue;
-            for (const auto& property : row.properties) keys.insert(property.key);
+        for (const auto index : visible_) {
+            for (const auto& property : rows_[index].properties) keys.insert(property.key);
         }
-        copyProperties_.clear();
-        for (const auto& key : keys) copyProperties_.push_back({key, bettermule::desktop::propertyLabel(key)});
-        std::ranges::sort(copyProperties_, {}, &PropertyChoice::label);
-        SendMessageW(copyProperty_, CB_RESETCONTENT, 0, 0);
-        SendMessageW(copyProperty_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(
+        subsetProperties_.clear();
+        for (const auto& key : keys) subsetProperties_.push_back({key, bettermule::desktop::propertyLabel(key)});
+        std::ranges::sort(subsetProperties_, {}, &PropertyChoice::label);
+        SendMessageW(subsetProperty_, CB_RESETCONTENT, 0, 0);
+        SendMessageW(subsetProperty_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(
             keys.empty() ? L"No numeric properties" : L"Archive order"));
         WPARAM selected = 0;
-        for (const auto& property : copyProperties_) {
-            const auto index = SendMessageW(copyProperty_, CB_ADDSTRING, 0,
+        for (const auto& property : subsetProperties_) {
+            const auto index = SendMessageW(subsetProperty_, CB_ADDSTRING, 0,
                                             reinterpret_cast<LPARAM>(property.label.c_str()));
-            if (index > 0 && property.key == copyLookup_->compareKey) selected = index;
+            if (index > 0 && property.key == compareKey) selected = index;
         }
-        if (!selected) copyLookup_->compareKey.clear();
-        SendMessageW(copyProperty_, CB_SETCURSEL, selected, 0);
-        EnableWindow(copyProperty_, !keys.empty());
+        if (!selected) compareKey.clear();
+        SendMessageW(subsetProperty_, CB_SETCURSEL, selected, 0);
+        EnableWindow(subsetProperty_, !keys.empty());
     }
 
-    void changeCopyComparison()
+    void changeSubsetComparison()
     {
-        if (!copyLookup_) return;
-        const auto choice = SendMessageW(copyProperty_, CB_GETCURSEL, 0, 0);
-        copyLookup_->compareKey = choice > 0 ? copyProperties_.at(static_cast<std::size_t>(choice - 1)).key : "";
-        filter();
+        if (!showingSubset()) return;
+        const auto choice = SendMessageW(subsetProperty_, CB_GETCURSEL, 0, 0);
+        subsetCompareKey() = choice > 0 ? subsetProperties_.at(static_cast<std::size_t>(choice - 1)).key : "";
+        filter(0, false);
     }
 
-    void filter(std::size_t first = 0)
+    void filter(std::size_t first = 0, bool refreshSubsetProperties = true)
     {
         if (path_.empty() || updatingFilters_) return;
         if (showingSubset()) {
             rangeError_.clear();
             visible_.clear();
-            const auto compare = copyLookup_ && !copyLookup_->compareKey.empty();
-            setComparing(compare);
-            percent_ = compare && bettermule::desktop::propertyLabel(copyLookup_->compareKey).ends_with(L" (%)");
-            const auto& ids = copyLookup_ ? copyLookup_->ids : picks_;
+            const auto& ids = subsetIds();
             for (std::size_t index = 0; index < rows_.size(); ++index) {
-                auto& row = rows_[index];
-                if (!ids.contains(row.id)) continue;
-                if (compare) row.match = bettermule::matchingProperty(row.properties, copyLookup_->compareKey, {}, {});
-                visible_.push_back(index);
+                if (ids.contains(rows_[index].id)) visible_.push_back(index);
             }
-            if (compare) sortByProperty();
+            if (refreshSubsetProperties) populateSubsetProperties();
+            const auto& key = subsetCompareKey();
+            const bool compare = !key.empty();
+            setComparing(compare);
+            percent_ = compare && bettermule::desktop::propertyLabel(key).ends_with(L" (%)");
+            if (compare) {
+                for (const auto index : visible_) {
+                    auto& row = rows_[index];
+                    row.match = bettermule::matchingProperty(row.properties, key, {}, {});
+                }
+                sortByProperty();
+            }
             showPage(first);
             return;
         }
@@ -2068,7 +2075,6 @@ private:
             const auto& item = data.items.at(*dialog.chosen);
             const auto returnPage = copyLookup_ ? copyLookup_->returnPage : firstVisible_;
             copyLookup_ = CopyLookup{item.name, {item.ids.begin(), item.ids.end()}, returnPage, {}};
-            populateCopyProperties();
             showBrowser(true);
             filter();
             SetFocus(reviewPicks_);
@@ -2391,8 +2397,8 @@ private:
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case togglePagePicks: changePagePicks(); return 0;
             case togglePickReview: returnFromSubset(); return 0;
-            case compareCopies:
-                if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) changeCopyComparison();
+            case compareSubset:
+                if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) changeSubsetComparison();
                 return 0;
             case exportReport: writeReport(); return 0;
             case exportCollection: openCollection(); return 0;
@@ -2605,8 +2611,9 @@ private:
     bool renderingPage_ = false;
     bool reviewingPicks_ = false;
     std::optional<CopyLookup> copyLookup_;
-    HWND copyPropertyLabel_{}, copyProperty_{};
-    std::vector<PropertyChoice> copyProperties_;
+    std::string batchCompareKey_;
+    HWND subsetPropertyLabel_{}, subsetProperty_{};
+    std::vector<PropertyChoice> subsetProperties_;
     std::size_t browsePage_ = 0;
     std::set<std::size_t> picks_;
     std::optional<bettermule::ArchiveBatch> pendingWithdrawal_;
