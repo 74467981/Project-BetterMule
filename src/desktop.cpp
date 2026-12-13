@@ -1216,14 +1216,9 @@ private:
 
     void chooseExportParent(HWND field, std::wstring_view name)
     {
-        auto initial = readPath(field).parent_path();
-        if (initial.empty()) initial = lastExportParent_.empty() ? path_.parent_path() : lastExportParent_;
-        if (!initial.empty()) initial = fs::absolute(initial);
-        auto parent = bettermule::desktop::chooseFolder(window_, L"Choose the parent folder for a new export", initial);
-        if (parent.empty()) return;
-        const auto candidate = bettermule::desktop::suggestExportFolder(parent, name);
-        lastExportParent_ = std::move(parent);
-        SetWindowTextW(field, candidate.c_str());
+        const auto defaultParent = lastExportParent_.empty() ? path_.parent_path() : lastExportParent_;
+        auto parent = bettermule::desktop::chooseExportParent(window_, field, name, defaultParent);
+        if (!parent.empty()) lastExportParent_ = std::move(parent);
     }
 
     static fs::path publishArchiveCopy(const bettermule::ArchiveExport& saved, const fs::path& output)

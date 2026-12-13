@@ -143,6 +143,18 @@ inline std::filesystem::path suggestExportFolder(const std::filesystem::path& pa
     return candidate;
 }
 
+inline std::filesystem::path chooseExportParent(HWND owner, HWND entry, std::wstring_view name,
+                                                const std::filesystem::path& defaultParent)
+{
+    namespace fs = std::filesystem;
+    auto initial = readPath(entry).parent_path();
+    if (initial.empty()) initial = defaultParent;
+    if (!initial.empty()) initial = fs::absolute(initial);
+    auto parent = chooseFolder(owner, L"Choose the parent folder for a new export", initial);
+    if (!parent.empty()) SetWindowTextW(entry, suggestExportFolder(parent, name).c_str());
+    return parent;
+}
+
 inline bool isStoragePath(const std::filesystem::path& path)
 {
     const auto extension = path.extension().wstring();

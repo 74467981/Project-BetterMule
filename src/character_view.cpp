@@ -42,6 +42,7 @@ constexpr int previousStacks = 220, nextStacks = 221, fullStack = 222;
 constexpr int browseTables = 223;
 constexpr int bulkSelect = 224;
 constexpr int exportStorageReport = 225;
+constexpr int browseStorageOutput = 226;
 constexpr UINT_PTR hoverTimer = 1;
 constexpr std::array widths{10, 10, 3};
 constexpr std::array heights{4, 10, 4};
@@ -291,6 +292,7 @@ private:
         archive_ = control(L"EDIT", initialArchive_.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 208, WS_EX_CLIENTEDGE);
         outputLabel_ = control(L"STATIC", L"New export folder", SS_LEFT);
         output_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 209, WS_EX_CLIENTEDGE);
+        outputBrowse_ = control(L"BUTTON", L"Choose parent…", WS_TABSTOP | BS_PUSHBUTTON, browseStorageOutput);
         deposit_ = control(L"BUTTON", L"Deposit selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, depositItems);
         move_ = control(L"BUTTON", L"Move to...", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, moveItems);
         bulk_ = control(L"BUTTON", L"Select…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, bulkSelect);
@@ -308,7 +310,7 @@ private:
                                       DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
         for (const auto child : {fileLabel_, file_, browse_, tablesLabel_, tables_, tablesBrowse_, load_, tabLabel_, tabChoice_,
                                  stackCategory_, stackBack_, stackNext_, stackPageLabel_, stackAll_,
-                                 details_, archiveLabel_, archive_, outputLabel_, output_, deposit_, clearMarks_,
+                                 details_, archiveLabel_, archive_, outputLabel_, output_, outputBrowse_, deposit_, clearMarks_,
                                  bulk_, move_, quantityLabel_, quantity_, artworkLabel_, artworkPath_, artworkApply_, report_,
                                  characterPageLabel_, characterPage_, weaponSetLabel_, weaponSet_, equipment_,
                                  detailsLabel_, corpseLabel_, corpse_}) {
@@ -370,7 +372,7 @@ private:
         ShowWindow(quantityLabel_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(quantity_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(stackAll_, stackDeposit ? SW_SHOW : SW_HIDE);
-        for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, deposit_}) {
+        for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, outputBrowse_, deposit_}) {
             ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
         }
         ShowWindow(clearMarks_, depositing && !stackDeposit ? SW_SHOW : SW_HIDE);
@@ -397,7 +399,8 @@ private:
                 place(archiveLabel_, split, fieldsTop, right - split, scale(23));
                 place(archive_, split, fieldsTop + scale(23), right - split, scale(30));
                 place(outputLabel_, split, fieldsTop + scale(59), right - split, scale(23));
-                place(output_, split, fieldsTop + scale(82), right - split, scale(30));
+                place(output_, split, fieldsTop + scale(82), right - split - scale(132), scale(30));
+                place(outputBrowse_, right - scale(124), fieldsTop + scale(82), scale(124), scale(30));
                 place(deposit_, split, fieldsTop + scale(124), scale(180), scale(32));
                 place(clearMarks_, split + scale(188), fieldsTop + scale(124), scale(120), scale(32));
             }
@@ -426,7 +429,8 @@ private:
                 place(archiveLabel_, side, fieldsTop, width, scale(23));
                 place(archive_, side, fieldsTop + scale(23), width, scale(30));
                 place(outputLabel_, side, fieldsTop + scale(59), width, scale(23));
-                place(output_, side, fieldsTop + scale(82), width, scale(30));
+                place(output_, side, fieldsTop + scale(82), width - scale(132), scale(30));
+                place(outputBrowse_, side + width - scale(124), fieldsTop + scale(82), scale(124), scale(30));
                 const int clearWidth = std::min(scale(120), width / 2);
                 place(deposit_, side, fieldsTop + scale(124), width - clearWidth - scale(6), scale(32));
                 place(clearMarks_, side + width - clearWidth, fieldsTop + scale(124), clearWidth, scale(32));
@@ -1386,6 +1390,16 @@ private:
         }
     }
 
+    void chooseStorageExportParent()
+    {
+        if (!pending_ && !canDeposit()) return;
+        auto initial = lastExportParent_;
+        if (initial.empty()) initial = readPath(archive_).parent_path();
+        if (initial.empty()) initial = loadedPath_.parent_path();
+        auto parent = chooseExportParent(window_, output_, L"BetterMule-storage-export", initial);
+        if (!parent.empty()) lastExportParent_ = std::move(parent);
+    }
+
     void deposit()
     {
         const auto tab = shared_ ? selectedSharedTab() : 0;
@@ -1436,6 +1450,7 @@ private:
         const auto saved = std::move(*pending_);
         pending_.reset();
         updateDepositControls();
+        archiveExportPath_ = newSave;
         SetWindowTextW(file_, newSave.c_str());
         SetWindowTextW(output_, L"");
         load(tab, category);
@@ -1465,6 +1480,7 @@ private:
             hideTooltip();
             if (LOWORD(wParam) == loadCharacter) { load(); return 0; }
             if (LOWORD(wParam) == exportStorageReport) { writeStorageReport(); return 0; }
+            if (LOWORD(wParam) == browseStorageOutput) { chooseStorageExportParent(); return 0; }
             if (LOWORD(wParam) == browseTables) { browseGameFolder(window_, tables_); return 0; }
             if (LOWORD(wParam) == browseSave) {
                 const auto path = chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
@@ -1622,7 +1638,7 @@ private:
 
     HWND window_{}, fileLabel_{}, file_{}, browse_{}, tablesLabel_{}, tables_{}, tablesBrowse_{}, load_{}, details_{},
          tabLabel_{}, tabChoice_{}, stackCategory_{}, archiveLabel_{}, archive_{}, outputLabel_{},
-         output_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
+         output_{}, outputBrowse_{}, deposit_{}, clearMarks_{}, quantityLabel_{}, quantity_{}, artworkLabel_{}, artworkPath_{}, artworkApply_{},
          characterPageLabel_{}, characterPage_{}, weaponSetLabel_{}, weaponSet_{}, equipment_{}, detailsLabel_{},
          corpseLabel_{}, corpse_{};
     HWND bulk_{}, move_{}, report_{};
@@ -1643,7 +1659,7 @@ private:
     std::vector<EquipmentSection> corpses_;
     std::optional<EquipmentSection> mercenary_;
     std::wstring otherGearError_;
-    fs::path loadedPath_, loadedInstallation_, archiveExportPath_;
+    fs::path loadedPath_, loadedInstallation_, archiveExportPath_, lastExportParent_;
     std::optional<SharedPreview> shared_;
     std::optional<CharacterSnapshot> snapshot_;
     std::optional<PendingDeposit> pending_;

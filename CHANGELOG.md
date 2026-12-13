@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Choose parent…** to storage windows. A successful deposit labels the loaded save as an exported copy.
+
 - Added a parent-folder picker for withdrawals and item history exports. Suggests a fresh subfolder without creating it until export.
 
 - Added **Open last export** to **Item history** for recovered deposits and withdrawals. Opens the new copy on the recorded shared tab where applicable. Exported windows show the export folder name.
