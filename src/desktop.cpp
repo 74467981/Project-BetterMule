@@ -378,6 +378,7 @@ private:
         }
         status_ = makeControl(0, L"STATIC", L"Open or drop an offline save or archive.",
                               SS_LEFT | SS_NOPREFIX);
+        markStatus_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
         items_ = makeControl(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT |
                              LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, itemList);
         ShowWindow(items_, SW_HIDE);
@@ -548,7 +549,7 @@ private:
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
         for (const auto control : {open_, refresh_, importButton_, characterButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
                                     searchLabel_, search_, browseProfile_, items_, grid_, viewChoice_,
-                                    qualityFilter_, status_, previous_, next_, pagePicks_,
+                                    qualityFilter_, status_, markStatus_, previous_, next_, pagePicks_,
                                     sourceLabel_, source_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_,
@@ -656,6 +657,7 @@ private:
         }
         MoveWindow(status_, tableLeft, tableBottom + scaled(13), std::max(0, right - tableLeft - scaled(319)),
                    scaled(24), TRUE);
+        MoveWindow(markStatus_, scaled(22), tableBottom + scaled(6), scaled(206), scaled(42), TRUE);
         MoveWindow(pagePicks_, right - scaled(313), tableBottom + scaled(10), scaled(136), scaled(30), TRUE);
         MoveWindow(previous_, right - scaled(168), tableBottom + scaled(10), scaled(84), scaled(30), TRUE);
         MoveWindow(next_, right - scaled(75), tableBottom + scaled(10), scaled(75), scaled(30), TRUE);
@@ -854,7 +856,7 @@ private:
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
-        for (const auto control : {categoryLabel_, categories_, searchLabel_, search_, browseProfile_,
+        for (const auto control : {categoryLabel_, categories_, searchLabel_, search_, browseProfile_, markStatus_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_, qualityFilter_}) {
             ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
@@ -1940,6 +1942,7 @@ private:
         setComparing(compare);
         rangeError_.clear();
         visible_.clear();
+        matchingPicks_ = 0;
         std::vector<PropertyRange> ranges;
         try {
             ranges = currentRanges();
@@ -1962,6 +1965,7 @@ private:
                 row.match = *match;
             }
             visible_.push_back(index);
+            if (picks_.contains(row.id)) ++matchingPicks_;
         }
         if (compare) sortByProperty();
         showPage(first);
@@ -2068,7 +2072,12 @@ private:
 
     void setResultMarks(std::size_t first, std::size_t end, bool marked)
     {
-        bettermule::desktop::setArchiveResultMarks(picks_, rows_, std::span{visible_}.subspan(first, end - first), marked);
+        const auto changed = bettermule::desktop::setArchiveResultMarks(
+            picks_, rows_, std::span{visible_}.subspan(first, end - first), marked);
+        if (!showingSubset()) {
+            if (marked) matchingPicks_ += changed;
+            else matchingPicks_ -= changed;
+        }
         if (reviewingBatch()) {
             filter(firstVisible_);
             return;
@@ -2091,16 +2100,18 @@ private:
     {
         if (!browsing() || !rangeError_.empty() || visible_.empty()) return;
         resetGridHover();
-        const auto selected = std::ranges::count_if(visible_, [this](std::size_t index) {
-            return picks_.contains(rows_[index].id);
-        });
+        const auto selected = showingSubset()
+            ? static_cast<std::size_t>(std::ranges::count_if(visible_, [this](std::size_t index) {
+                return picks_.contains(rows_[index].id);
+            }))
+            : matchingPicks_;
         const auto total = visible_.size();
         const auto markLabel = L"Select all results (" + std::to_wstring(total) + L")";
         const auto clearLabel = L"Clear marks in results (" + std::to_wstring(selected) + L")";
         const auto menu = CreatePopupMenu();
         if (!menu) throw std::runtime_error("Cannot show selection actions.");
         constexpr UINT mark = 1, clear = 2;
-        AppendMenuW(menu, MF_STRING | (static_cast<std::size_t>(selected) == total ? MF_GRAYED : 0), mark, markLabel.c_str());
+        AppendMenuW(menu, MF_STRING | (selected == total ? MF_GRAYED : 0), mark, markLabel.c_str());
         AppendMenuW(menu, MF_STRING | (selected == 0 ? MF_GRAYED : 0), clear, clearLabel.c_str());
         RECT anchor{};
         GetWindowRect(pagePicks_, &anchor);
@@ -2474,7 +2485,7 @@ private:
             case WM_LBUTTONDOWN:
                 if (const auto hit = self.gridHit({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)})) {
                     const auto id = self.rows_[self.visible_[self.firstVisible_ + *hit]].id;
-                    if (!self.picks_.erase(id)) self.picks_.insert(id);
+                    self.setVisibleMark(id, !self.picks_.contains(id));
                     if (self.reviewingBatch()) {
                         self.filter(self.firstVisible_);
                         return 0;
@@ -2505,6 +2516,24 @@ private:
         SetWindowTextW(reviewPicks_, showingSubset() ? L"Back to results" : L"Review batch");
         EnableWindow(pagePicks_, firstVisible_ < pageEnd() && rangeError_.empty());
         SetWindowTextW(pagePicks_, pageIsPicked() ? L"Clear page" : L"Select page");
+        if (!showingSubset()) {
+            std::wstring summary;
+            if (count) {
+                summary = L"Marked in results  " + std::to_wstring(matchingPicks_);
+                const auto outside = count - matchingPicks_;
+                if (outside) summary += L"\r\nOutside results  " + std::to_wstring(outside);
+            }
+            SetWindowTextW(markStatus_, summary.c_str());
+        }
+    }
+
+    void setVisibleMark(std::size_t id, bool marked)
+    {
+        const auto changed = marked ? picks_.insert(id).second : picks_.erase(id);
+        if (!showingSubset()) {
+            if (marked) matchingPicks_ += changed;
+            else matchingPicks_ -= changed;
+        }
     }
 
     std::map<std::wstring_view, std::size_t> markedProfileCounts() const
@@ -2552,8 +2581,7 @@ private:
         const auto index = firstVisible_ + static_cast<std::size_t>(change.iItem);
         if (index >= visible_.size()) return;
         const auto id = rows_[visible_[index]].id;
-        if ((change.uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2)) picks_.insert(id);
-        else picks_.erase(id);
+        setVisibleMark(id, (change.uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
         updatePicks();
         if (reviewingBatch()) PostMessageW(window_, refreshPickReview, 0, 0);
     }
@@ -2630,6 +2658,7 @@ private:
             case clearProfilePicks: clearProfileSelection(); return 0;
             case clearPicks:
                 picks_.clear();
+                matchingPicks_ = 0;
                 if (reviewingBatch()) filter();
                 else if (listView_) showPage(firstVisible_);
                 else { InvalidateRect(grid_, nullptr, FALSE); updatePicks(); }
@@ -2804,7 +2833,7 @@ private:
     }
 
     HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{},
-         categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, previous_{}, next_{}, pagePicks_{};
+         categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, markStatus_{}, previous_{}, next_{}, pagePicks_{};
     HWND grid_{}, viewChoice_{}, qualityFilter_{}, browseProfile_{};
     HWND propertyFilter_{}, minLabel_{}, minValue_{}, maxLabel_{}, maxValue_{}, clearFilters_{};
     HWND pin_{}, pinnedMenu_{}, filterName_{}, filterLoad_{}, filterSave_{}, filterDelete_{};
@@ -2864,6 +2893,7 @@ private:
     std::vector<PropertyChoice> subsetProperties_;
     std::size_t browsePage_ = 0;
     std::set<std::size_t> picks_;
+    std::size_t matchingPicks_ = 0;
     std::optional<bettermule::ArchiveBatch> pendingWithdrawal_;
     bettermule::SaveBuffer loadedWithdrawalStash_;
     std::vector<std::size_t> withdrawalTabs_;

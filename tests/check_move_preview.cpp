@@ -131,11 +131,13 @@ int main()
     for (std::size_t i = 0; i < archiveRows.size(); ++i) archiveRows[i].id = i + 1;
     for (std::size_t i = 0; i < results.size(); ++i) results[i] = results.size() - i;
     std::set<std::size_t> marks{1, 104};
-    setArchiveResultMarks(marks, archiveRows, std::span{results}.first(100), true);
+    assert(setArchiveResultMarks(marks, archiveRows, std::span{results}.first(100), true) == 100);
     assert(marks.size() == 102 && !marks.contains(2) && !marks.contains(3));
-    setArchiveResultMarks(marks, archiveRows, results, true);
+    assert(setArchiveResultMarks(marks, archiveRows, results, true) == 2);
     assert(marks.size() == 104 && marks.contains(2) && marks.contains(3));
-    setArchiveResultMarks(marks, archiveRows, results, false);
+    assert(setArchiveResultMarks(marks, archiveRows, results, true) == 0);
+    assert(setArchiveResultMarks(marks, archiveRows, results, false) == 102);
+    assert(setArchiveResultMarks(marks, archiveRows, results, false) == 0);
     assert((marks == std::set<std::size_t>{1, 104}));
 
     const auto root = fs::temp_directory_path() /

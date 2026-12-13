@@ -62,14 +62,15 @@ std::size_t markStoredItems(Tiles& tiles, std::optional<unsigned> grid)
 }
 
 template<typename Rows>
-void setArchiveResultMarks(std::set<std::size_t>& marks, const Rows& rows,
-                           std::span<const std::size_t> results, bool marked)
+std::size_t setArchiveResultMarks(std::set<std::size_t>& marks, const Rows& rows,
+                                  std::span<const std::size_t> results, bool marked)
 {
+    std::size_t changed = 0;
     for (const auto index : results) {
         const auto id = rows[index].id;
-        if (marked) marks.insert(id);
-        else marks.erase(id);
+        changed += marked ? marks.insert(id).second : marks.erase(id);
     }
+    return changed;
 }
 
 } // namespace bettermule::desktop
