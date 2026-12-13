@@ -66,6 +66,12 @@ struct StorageWithdrawalDestination {
     std::size_t preferredTab = 0;
 };
 
+struct StorageOpenRequest {
+    const std::filesystem::path& file;
+    std::size_t preferredTab = 0;
+    bool archiveExport = false;
+};
+
 inline std::filesystem::path chooseFile(HWND owner, const wchar_t* filter)
 {
     std::wstring filename(32768, L'\0');

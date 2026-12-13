@@ -745,7 +745,9 @@ private:
     void setLoadedPath(const fs::path& file)
     {
         loadedPath_ = file;
-        SetWindowTextW(window_, (L"BetterMule · " + file.filename().wstring()).c_str());
+        auto title = L"BetterMule · " + file.filename().wstring();
+        if (file == archiveExportPath_) title += L" · Exported copy";
+        SetWindowTextW(window_, title.c_str());
     }
 
     void load(std::size_t preferredTab = 0, LRESULT preferredStackCategory = 0)
@@ -786,7 +788,7 @@ private:
                 if (tab.withdrawOnly) label += L" (withdraw-only)";
                 SendMessageW(tabChoice_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
             }
-            SendMessageW(tabChoice_, CB_SETCURSEL, preferredTab, 0);
+            SendMessageW(tabChoice_, CB_SETCURSEL, preferredTab < shared_->tabs.size() ? preferredTab : 0, 0);
             showSharedTab();
             setLoadedPath(file);
             loadedInstallation_ = installation;
@@ -1462,7 +1464,10 @@ private:
             if (LOWORD(wParam) == browseTables) { browseGameFolder(window_, tables_); return 0; }
             if (LOWORD(wParam) == browseSave) {
                 const auto path = chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
-                if (!path.empty()) SendMessageW(window_, openStorageFile, 0, reinterpret_cast<LPARAM>(&path));
+                if (!path.empty()) {
+                    const StorageOpenRequest request{path};
+                    SendMessageW(window_, openStorageFile, 0, reinterpret_cast<LPARAM>(&request));
+                }
                 return 0;
             }
             if (LOWORD(wParam) == loadArtwork) { applyArtwork(); return 0; }
@@ -1507,14 +1512,18 @@ private:
             if (pending_) throw std::runtime_error("Export the pending archive batch first.");
             if (!copied) throw std::runtime_error("Drop one save file at a time.");
             const fs::path file{path.c_str()};
-            SendMessageW(window_, openStorageFile, 0, reinterpret_cast<LPARAM>(&file));
+            const StorageOpenRequest request{file};
+            SendMessageW(window_, openStorageFile, 0, reinterpret_cast<LPARAM>(&request));
             return 0;
         }
-        case openStorageFile:
+        case openStorageFile: {
             if (pending_) throw std::runtime_error("Export the pending archive batch first.");
-            SetWindowTextW(file_, reinterpret_cast<const fs::path*>(lParam)->c_str());
-            load();
+            const auto& request = *reinterpret_cast<const StorageOpenRequest*>(lParam);
+            if (request.archiveExport) archiveExportPath_ = request.file;
+            SetWindowTextW(file_, request.file.c_str());
+            load(request.preferredTab ? request.preferredTab - 1 : 0);
             return 0;
+        }
         case storageMatches: {
             std::error_code error;
             return !loadedPath_.empty() && fs::equivalent(loadedPath_,
@@ -1630,7 +1639,7 @@ private:
     std::vector<EquipmentSection> corpses_;
     std::optional<EquipmentSection> mercenary_;
     std::wstring otherGearError_;
-    fs::path loadedPath_, loadedInstallation_;
+    fs::path loadedPath_, loadedInstallation_, archiveExportPath_;
     std::optional<SharedPreview> shared_;
     std::optional<CharacterSnapshot> snapshot_;
     std::optional<PendingDeposit> pending_;
