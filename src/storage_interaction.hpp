@@ -6,6 +6,8 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <set>
+#include <span>
 
 namespace bettermule::desktop {
 
@@ -57,6 +59,17 @@ std::size_t markStoredItems(Tiles& tiles, std::optional<unsigned> grid)
         ++added;
     }
     return added;
+}
+
+template<typename Rows>
+void setArchiveResultMarks(std::set<std::size_t>& marks, const Rows& rows,
+                           std::span<const std::size_t> results, bool marked)
+{
+    for (const auto index : results) {
+        const auto id = rows[index].id;
+        if (marked) marks.insert(id);
+        else marks.erase(id);
+    }
 }
 
 } // namespace bettermule::desktop

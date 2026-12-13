@@ -17,6 +17,7 @@
 #include "desktop_ui.hpp"
 #include "item_view.hpp"
 #include "storage_artwork.hpp"
+#include "storage_interaction.hpp"
 #include "text_report.hpp"
 #include <windowsx.h>
 
@@ -382,7 +383,7 @@ private:
         ShowWindow(items_, SW_HIDE);
         previous_ = makeControl(0, L"BUTTON", L"Previous", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, previousPage);
         next_ = makeControl(0, L"BUTTON", L"Next", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, nextPage);
-        pagePicks_ = makeControl(0, L"BUTTON", L"Select page", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, togglePagePicks);
+        pagePicks_ = makeControl(0, L"BUTTON", L"Select page", WS_TABSTOP | BS_SPLITBUTTON | WS_DISABLED, togglePagePicks);
         withdraw_ = makeControl(0, L"BUTTON", L"Withdraw selected", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, withdrawPane);
         clearPicks_ = makeControl(0, L"BUTTON", L"Clear all", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, clearPicks);
         reviewPicks_ = makeControl(0, L"BUTTON", L"Review batch", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, togglePickReview);
@@ -653,9 +654,9 @@ private:
             gridCapacity_ = capacity;
             if (!listView_ && browsing() && !path_.empty()) showPage(firstVisible_);
         }
-        MoveWindow(status_, tableLeft, tableBottom + scaled(13), std::max(0, right - tableLeft - scaled(289)),
+        MoveWindow(status_, tableLeft, tableBottom + scaled(13), std::max(0, right - tableLeft - scaled(319)),
                    scaled(24), TRUE);
-        MoveWindow(pagePicks_, right - scaled(283), tableBottom + scaled(10), scaled(106), scaled(30), TRUE);
+        MoveWindow(pagePicks_, right - scaled(313), tableBottom + scaled(10), scaled(136), scaled(30), TRUE);
         MoveWindow(previous_, right - scaled(168), tableBottom + scaled(10), scaled(84), scaled(30), TRUE);
         MoveWindow(next_, right - scaled(75), tableBottom + scaled(10), scaled(75), scaled(30), TRUE);
 
@@ -2062,13 +2063,12 @@ private:
     void changePagePicks()
     {
         if (!browsing() || !rangeError_.empty() || firstVisible_ >= pageEnd()) return;
-        const bool remove = pageIsPicked();
-        const auto end = pageEnd();
-        for (auto index = firstVisible_; index < end; ++index) {
-            const auto id = rows_[visible_[index]].id;
-            if (remove) picks_.erase(id);
-            else picks_.insert(id);
-        }
+        setResultMarks(firstVisible_, pageEnd(), !pageIsPicked());
+    }
+
+    void setResultMarks(std::size_t first, std::size_t end, bool marked)
+    {
+        bettermule::desktop::setArchiveResultMarks(picks_, rows_, std::span{visible_}.subspan(first, end - first), marked);
         if (reviewingBatch()) {
             filter(firstVisible_);
             return;
@@ -2076,14 +2076,40 @@ private:
         if (listView_) {
             renderingPage_ = true;
             SendMessageW(items_, WM_SETREDRAW, FALSE, 0);
-            for (auto index = firstVisible_; index < end; ++index) {
-                ListView_SetCheckState(items_, static_cast<int>(index - firstVisible_), !remove);
+            const auto pageLast = pageEnd();
+            for (auto index = firstVisible_; index < pageLast; ++index) {
+                ListView_SetCheckState(items_, static_cast<int>(index - firstVisible_), picks_.contains(rows_[visible_[index]].id));
             }
             SendMessageW(items_, WM_SETREDRAW, TRUE, 0);
             renderingPage_ = false;
         }
         InvalidateRect(listView_ ? items_ : grid_, nullptr, FALSE);
         updatePicks();
+    }
+
+    void showResultMarksMenu()
+    {
+        if (!browsing() || !rangeError_.empty() || visible_.empty()) return;
+        resetGridHover();
+        const auto selected = std::ranges::count_if(visible_, [this](std::size_t index) {
+            return picks_.contains(rows_[index].id);
+        });
+        const auto total = visible_.size();
+        const auto markLabel = L"Select all results (" + std::to_wstring(total) + L")";
+        const auto clearLabel = L"Clear marks in results (" + std::to_wstring(selected) + L")";
+        const auto menu = CreatePopupMenu();
+        if (!menu) throw std::runtime_error("Cannot show selection actions.");
+        constexpr UINT mark = 1, clear = 2;
+        AppendMenuW(menu, MF_STRING | (static_cast<std::size_t>(selected) == total ? MF_GRAYED : 0), mark, markLabel.c_str());
+        AppendMenuW(menu, MF_STRING | (selected == 0 ? MF_GRAYED : 0), clear, clearLabel.c_str());
+        RECT anchor{};
+        GetWindowRect(pagePicks_, &anchor);
+        SendMessageW(pagePicks_, BCM_SETDROPDOWNSTATE, TRUE, 0);
+        const auto choice = TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                                           anchor.right, anchor.bottom, 0, window_, nullptr);
+        SendMessageW(pagePicks_, BCM_SETDROPDOWNSTATE, FALSE, 0);
+        DestroyMenu(menu);
+        if (choice == mark || choice == clear) setResultMarks(0, visible_.size(), choice == mark);
     }
 
     std::size_t gridColumns() const
@@ -2734,6 +2760,10 @@ private:
         }
         case WM_NOTIFY: {
             const auto* header = reinterpret_cast<const NMHDR*>(lParam);
+            if (header->hwndFrom == pagePicks_ && header->code == BCN_DROPDOWN) {
+                showResultMarksMenu();
+                return 0;
+            }
             if (header->hwndFrom == items_ && header->code == LVN_ITEMCHANGED) {
                 changePick(*reinterpret_cast<const NMLISTVIEW*>(lParam));
             }

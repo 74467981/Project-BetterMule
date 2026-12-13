@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added all-results selection and clearing to the **Select page** menu. Both actions work across pages and preserve marks outside the current results.
+
 - Added **Clear profile…** to remove all marks for one game profile in **Review batch**, including on other pages.
 
 - Added profile totals to **Review batch** and a **Profile** column to the archive list.

@@ -125,6 +125,19 @@ int main()
     assert(markStoredItems(selection, {}) == 1 && selection[4].marked);
     assert(markStoredItems(selection, {}) == 0);
 
+    struct ArchiveRow { std::size_t id; };
+    std::array<ArchiveRow, 104> archiveRows{};
+    std::array<std::size_t, 102> results{};
+    for (std::size_t i = 0; i < archiveRows.size(); ++i) archiveRows[i].id = i + 1;
+    for (std::size_t i = 0; i < results.size(); ++i) results[i] = results.size() - i;
+    std::set<std::size_t> marks{1, 104};
+    setArchiveResultMarks(marks, archiveRows, std::span{results}.first(100), true);
+    assert(marks.size() == 102 && !marks.contains(2) && !marks.contains(3));
+    setArchiveResultMarks(marks, archiveRows, results, true);
+    assert(marks.size() == 104 && marks.contains(2) && marks.contains(3));
+    setArchiveResultMarks(marks, archiveRows, results, false);
+    assert((marks == std::set<std::size_t>{1, 104}));
+
     const auto root = fs::temp_directory_path() /
         ("BetterMule-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(root)) return 1;
