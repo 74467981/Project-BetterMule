@@ -414,6 +414,7 @@ struct ArchiveListOptions {
     std::string category, property;
     fs::path tables;
     std::optional<std::int64_t> minimum, maximum;
+    unsigned itemVersion = 0;
 };
 
 ArchiveListOptions parseListOptions(std::span<const fs::path> options)
@@ -437,6 +438,9 @@ ArchiveListOptions parseListOptions(std::span<const fs::path> options)
                                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         } else if (flag == "--tables" && result.tables.empty()) {
             result.tables = value;
+        } else if (flag == "--item-version" && !result.itemVersion) {
+            if (value != "99" && value != "105") throw std::runtime_error("Expected item version 99 or 105");
+            result.itemVersion = value == "99" ? 99 : 105;
         } else if (flag == "--min" && !result.minimum) {
             result.minimum = bettermule::parsePropertyBound(value.string());
         } else if (flag == "--max" && !result.maximum) {
@@ -464,13 +468,17 @@ void printArchiveEntry(const bettermule::ArchiveEntry& entry)
               << " source_index=" << entry.sourceIndex << " code=" << entry.code
               << " quality=" << entry.quality << " level=" << entry.level
               << " category=" << std::quoted(entry.category);
+    if (entry.itemVersion != 105) std::cout << " item_version=" << entry.itemVersion;
 }
 
 int archiveList(const fs::path& archive, std::span<const fs::path> options)
 {
     try {
         const auto filter = parseListOptions(options);
-        const auto entries = bettermule::listArchive(archive, filter.category, !filter.property.empty());
+        auto entries = bettermule::listArchive(archive, filter.category, !filter.property.empty());
+        if (filter.itemVersion) {
+            std::erase_if(entries, [&](const auto& entry) { return entry.itemVersion != filter.itemVersion; });
+        }
         if (filter.property.empty()) {
             std::cout << "archive items=" << entries.size() << '\n';
             for (const auto& entry : entries) {
@@ -480,12 +488,17 @@ int archiveList(const fs::path& archive, std::span<const fs::path> options)
             return 0;
         }
 
+        if (!entries.empty() && std::ranges::any_of(entries, [&](const auto& entry) {
+                return entry.itemVersion != entries.front().itemVersion;
+            })) {
+            throw std::runtime_error("Select --item-version 99 or 105 and supply its matching game tables");
+        }
         const auto tables = bettermule::GameTables::fromDirectory(filter.tables);
         struct Match { std::size_t index; std::int64_t value; };
         std::vector<Match> matches;
         for (std::size_t i = 0; i < entries.size(); ++i) {
             try {
-                const auto item = bettermule::readArchivedItem(entries[i].record, &tables);
+                const auto item = bettermule::readArchivedItem(entries[i].record, &tables, entries[i].itemVersion);
                 const auto value = bettermule::matchingProperty(bettermule::itemProperties(item, tables),
                     filter.property, filter.minimum, filter.maximum);
                 if (value) matches.push_back({i, *value});
@@ -712,7 +725,7 @@ int main(int argc, char* argv[])
                  "       bettermule-inspect --archive-set-rules <archive> <rules.txt> --tables <directory>\n"
                  "       bettermule-inspect --archive-preview-rules <archive> <rules.txt> --tables <directory>\n"
                  "       bettermule-inspect --archive-categories <archive>\n"
-                 "       bettermule-inspect --archive-list <archive> [--category <name>] "
+                 "       bettermule-inspect --archive-list <archive> [--category <name>] [--item-version <99|105>] "
                  "[--property <key> [--min <integer>] [--max <integer>] --tables <directory>]\n"
                  "       bettermule-inspect --move-batch <source> <character|tab> <indexes> <quantity> "
                  "<target> <inventory|personal-stash|cube|tab> <--preview|new-directory> --tables <directory>\n"

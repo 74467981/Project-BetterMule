@@ -160,8 +160,9 @@ int checkSchema(const Database& db, bool write)
     constexpr int applicationId = 0x424d554c; // BMUL
     const auto identity = readInteger(db, "PRAGMA application_id");
     const auto version = readInteger(db, "PRAGMA user_version");
-    const bool supported = identity == applicationId && version >= 1 && version <= 7;
-    if (supported && (!write || version == 7)) {
+    constexpr int latestVersion = 8;
+    const bool supported = identity == applicationId && version >= 1 && version <= latestVersion;
+    if (supported && (!write || version == latestVersion)) {
         return static_cast<int>(version);
     }
     if (!supported && (!write || identity != 0 || version != 0 ||
@@ -266,9 +267,9 @@ int checkSchema(const Database& db, bool write)
             deposit INTEGER NOT NULL CHECK(deposit IN (0, 1))
         );
     )sql");
-    // Older builds assume every gold transfer targets a numbered shared tab.
-    db.execute("PRAGMA user_version = 7");
-    return 7;
+    db.execute("ALTER TABLE deposits ADD COLUMN item_version INTEGER NOT NULL DEFAULT 105 "
+               "CHECK(item_version IN (99, 105)); PRAGMA user_version = 8");
+    return latestVersion;
 }
 
 void requireUnusedSnapshot(const Database& db, SaveBytes character, const char* sql)
@@ -329,10 +330,10 @@ void checkItem(const ItemRecord& item, const GameTables* tables, bool gomule = f
 std::int64_t insertDeposit(const Database& db, const std::string& filename, SaveBytes snapshot,
                            SaveBytes original, SaveBytes edited, const std::string& selection,
                            CharacterProfile profile, const ItemList& list,
-                           const std::vector<std::size_t>& indices, bool gomule)
+                           const std::vector<std::size_t>& indices, bool gomule, unsigned itemVersion)
 {
-    Statement deposit(db, "INSERT INTO deposits(filename, original, edited, selection, era, hardcore, gomule) "
-                          "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)");
+    Statement deposit(db, "INSERT INTO deposits(filename, original, edited, selection, era, hardcore, gomule, item_version) "
+                          "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)");
     deposit.bind(1, filename);
     deposit.bind(2, snapshot);
     deposit.bind(3, edited);
@@ -340,6 +341,7 @@ std::int64_t insertDeposit(const Database& db, const std::string& filename, Save
     deposit.bind(5, profile.era);
     deposit.bind(6, profile.hardcore);
     deposit.bind(7, gomule);
+    deposit.bind(8, itemVersion);
     deposit.next();
     const std::int64_t batch = sqlite3_last_insert_rowid(db.get());
 
@@ -362,7 +364,8 @@ std::int64_t insertDeposit(const Database& db, const std::string& filename, Save
 ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::string& filename,
                              SaveBytes source, SaveBytes originalItems, SaveBytes edited,
                              const std::string& selection, CharacterProfile profile,
-                             const ItemList& list, const std::vector<std::size_t>& indices, bool shared = false)
+                             const ItemList& list, const std::vector<std::size_t>& indices, unsigned itemVersion,
+                             bool shared = false)
 {
     Database db(archive, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
     Transaction transaction(db);
@@ -387,9 +390,30 @@ ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::st
         requireUnusedSnapshot(db, source, "SELECT 1 FROM withdrawals WHERE original = ?1");
     }
     const auto batch = insertDeposit(db, filename, source, originalItems, edited, selection,
-                                     profile, list, indices, false);
+                                     profile, list, indices, false, itemVersion);
     transaction.commit();
     return {batch, indices.size(), false};
+}
+
+std::pair<CharacterProfile, unsigned> characterItemFormat(SaveBytes character)
+{
+    const auto version = validateCharacterHeader(character);
+    const auto profile = version == 99 ? sharedStashProfile(expectedStashName(character))
+                                       : offlineCharacterProfile(character);
+    return {profile, version};
+}
+
+std::pair<CharacterProfile, StashTab> sharedItemFormat(SaveBytes stash, std::string_view filename, std::size_t tab)
+{
+    const auto profile = sharedStashProfile(filename);
+    const auto tabs = readStashTabs(stash);
+    if (!tab || tab > tabs.size()) throw std::runtime_error("Shared stash tab number is out of range");
+    const auto& selected = tabs[tab - 1];
+    if (selected.version == 99 && profile.era != 2)
+        throw std::runtime_error("A v99 shared stash must use its original Expansion filename");
+    if (selected.type == 1 && profile.era != 3)
+        throw std::runtime_error("Rune and gem stacks require a Warlock shared stash");
+    return {profile, selected};
 }
 
 } // namespace
@@ -441,16 +465,9 @@ DirectMove planDirectMove(const std::filesystem::path& source, std::size_t sourc
     auto& to = move.files.back();
     const auto format = [](const MoveFile& file, std::size_t tab) -> std::pair<CharacterProfile, unsigned> {
         const auto name = checkedFilename(file.path.filename(), !tab);
-        if (!tab) return {sharedStashProfile(expectedStashName(file.original)), validateCharacterHeader(file.original)};
-        const auto mode = sharedStashProfile(name);
-        const auto tabs = readStashTabs(file.original);
-        if (tab > tabs.size() || (tabs[tab - 1].type == 1 && mode.era != 3)) {
-            throw std::runtime_error("Invalid shared tab for this era");
-        }
-        const auto version = tabs[tab - 1].version;
-        if (version == 99 && mode.era != 2)
-            throw std::runtime_error("A v99 shared stash must use its original Expansion filename");
-        return {mode, version};
+        if (!tab) return characterItemFormat(file.original);
+        const auto [mode, selected] = sharedItemFormat(file.original, name, tab);
+        return {mode, selected.version};
     };
     const auto [a, version] = format(from, sourceTab);
     const auto [b, targetVersion] = format(to, targetTab);
@@ -507,11 +524,12 @@ ArchiveBatch depositCharacterItems(const std::filesystem::path& archive, SaveByt
                                      std::vector<std::size_t> indices, const GameTables* tables)
 {
     const auto name = checkedFilename(filename);
-    const auto profile = offlineCharacterProfile(character);
-    const auto batch = extractCharacterBatch(character, indices, tables);
+    const auto [profile, version] = characterItemFormat(character);
+    const auto batch = extractCharacterBatch(character, indices, tables, version);
     std::string selection;
     for (auto index : indices) selection += std::to_string(index) + ',';
-    return depositSnapshot(archive, name, character, character, batch.edited, selection, profile, batch.items, indices);
+    return depositSnapshot(archive, name, character, character, batch.edited, selection,
+                           profile, batch.items, indices, version);
 }
 
 ArchiveBatch depositSharedItems(const std::filesystem::path& archive, SaveBytes stash,
@@ -519,16 +537,18 @@ ArchiveBatch depositSharedItems(const std::filesystem::path& archive, SaveBytes 
                                  std::vector<std::size_t> indices, const GameTables* tables)
 {
     const auto name = checkedFilename(filename, false);
-    const auto profile = sharedStashProfile(name);
+    const auto [profile, selected] = sharedItemFormat(stash, name, tab);
+    const auto version = selected.version;
+    if (version != 99 && version != 105) throw std::runtime_error("Archive deposits require a v99 or v105 item format");
     std::ranges::sort(indices);
-    const auto extracted = extractSharedStashItems(stash, tab, indices, tables);
+    const auto extracted = extractSharedStashItems(stash, tab, indices, tables, version);
     std::string selection = "shared:" + std::to_string(tab) + ':';
     for (const auto index : indices) {
         checkItem(extracted.items.items[index - 1], tables);
         selection += std::to_string(index) + ',';
     }
     return depositSnapshot(archive, name, stash, extracted.originalTab, extracted.edited, selection,
-                           profile, extracted.items, indices, true);
+                           profile, extracted.items, indices, version, true);
 }
 
 ArchiveBatch depositSharedStack(const std::filesystem::path& archive, SaveBytes stash,
@@ -547,7 +567,7 @@ ArchiveBatch depositSharedStack(const std::filesystem::path& archive, SaveBytes 
     const auto selection = "stack:" + std::to_string(tab) + ':' + std::to_string(item) + ':' +
                            std::to_string(quantity);
     return depositSnapshot(archive, name, stash, extracted.unit, extracted.edited, selection,
-                           profile, units, indices, true);
+                           profile, units, indices, 105, true);
 }
 
 static ArchiveBatch processGoMuleFile(const std::filesystem::path& archive, SaveBytes stash,
@@ -606,7 +626,7 @@ static ArchiveBatch processGoMuleFile(const std::filesystem::path& archive, Save
     }
     std::vector<std::size_t> indices(list.items.size());
     std::iota(indices.begin(), indices.end(), std::size_t{1});
-    const auto batch = insertDeposit(db, name, snapshot, stash, {}, sourceKey, profile, list, indices, true);
+    const auto batch = insertDeposit(db, name, snapshot, stash, {}, sourceKey, profile, list, indices, true, 105);
     transaction->commit();
     return {batch, list.items.size(), false};
 }
@@ -672,7 +692,14 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
                            WithdrawalPreview* preview = nullptr)
 {
     const auto name = checkedFilename(filename, !shared);
-    const auto profile = shared ? sharedStashProfile(name) : offlineCharacterProfile(save);
+    const auto [profile, itemVersion] = [&]() -> std::pair<CharacterProfile, unsigned> {
+        if (!shared) return characterItemFormat(save);
+        const auto [stashProfile, tab] = sharedItemFormat(save, name, static_cast<std::size_t>(destination));
+        if (tab.version != 99 && tab.version != 105) {
+            throw std::runtime_error("Archive withdrawals require a v99 or v105 item format");
+        }
+        return {stashProfile, tab.version};
+    }();
     const auto sharedSnapshot = shared ? sharedSnapshotKey(save, profile) : SaveBuffer{};
     const SaveBytes snapshot = shared ? SaveBytes{sharedSnapshot} : save;
     std::ranges::sort(ids);
@@ -704,13 +731,6 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
         }
     }
     if (shared) {
-        if (profile.era != 3) {
-            const auto tabs = readStashTabs(save);
-            if (destination > 0 && static_cast<std::size_t>(destination) <= tabs.size() &&
-                tabs[destination - 1].type == 1) {
-                throw std::runtime_error("Rune and gem stacks require a Warlock shared stash");
-            }
-        }
         if (version >= 6) requireUnusedSnapshot(db, snapshot, "SELECT 1 FROM gold_transfers WHERE original = ?1");
         requireNoSharedDeposit(db, save, profile);
     } else {
@@ -718,12 +738,11 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
         requireUnusedSnapshot(db, save, "SELECT 1 FROM deposits WHERE original = ?1");
     }
 
-    Statement find(db, version == 1 ? "SELECT items.record, deposits.era, deposits.hardcore "
-                       "FROM items JOIN deposits ON deposits.id = items.deposit_id WHERE items.id = ?1" :
-                       "SELECT items.record, deposits.era, deposits.hardcore "
-                       "FROM items JOIN deposits ON deposits.id = items.deposit_id "
-                       "WHERE items.id = ?1 AND NOT EXISTS "
-                       "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id)");
+    auto query = std::string{"SELECT items.record, deposits.era, deposits.hardcore, "} +
+        (version >= 8 ? "deposits.item_version" : "105") +
+        " FROM items JOIN deposits ON deposits.id = items.deposit_id WHERE items.id = ?1";
+    if (version >= 2) query += " AND NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id)";
+    Statement find(db, query.c_str());
     std::vector<SaveBuffer> records;
     records.reserve(ids.size());
     for (const auto id : ids) {
@@ -734,12 +753,15 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
         if (find.integer(1) != profile.era || find.integer(2) != profile.hardcore) {
             throw std::runtime_error("Archive item and destination must match era and hardcore mode");
         }
+        if (find.integer(3) != itemVersion) {
+            throw std::runtime_error("Archive item and destination must match item format");
+        }
         records.push_back(find.bytes(0));
         find.reset();
     }
 
-    const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables, preview)
-        : insertArchivedItems(save, records, static_cast<CharacterDestination>(destination), tables, preview);
+    const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables, preview, itemVersion)
+        : insertArchivedItems(save, records, static_cast<CharacterDestination>(destination), tables, preview, itemVersion);
     if (preview) return {};
     Statement withdrawal(db, "INSERT INTO withdrawals(filename, original, edited, selection, destination, shared) "
                              "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
@@ -1118,6 +1140,7 @@ std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::
     // Keep metadata and the bytes used for property searches in the same read snapshot.
     std::string sql = "SELECT entry.id, deposit_id, source_index, code, quality, level, "
                       "deposits.era, deposits.hardcore, ";
+    sql += version >= 8 ? "deposits.item_version, " : "105, ";
     if (version >= 5) {
         sql += "category";
         if (includeRecords) sql += ", (SELECT record FROM items WHERE items.id = entry.id)";
@@ -1138,9 +1161,9 @@ std::vector<ArchiveEntry> listItems(const Database& db, int version, const std::
     while (query.next()) {
         result.push_back({query.integer(0), query.integer(1), static_cast<std::size_t>(query.integer(2)),
                           query.string(3), static_cast<unsigned>(query.integer(4)),
-                          static_cast<unsigned>(query.integer(5)), query.string(8),
+                          static_cast<unsigned>(query.integer(5)), query.string(9),
                           {static_cast<unsigned>(query.integer(6)), query.integer(7) != 0},
-                          includeRecords ? query.bytes(9) : SaveBuffer{}});
+                          includeRecords ? query.bytes(10) : SaveBuffer{}, static_cast<unsigned>(query.integer(8))});
     }
     return result;
 }

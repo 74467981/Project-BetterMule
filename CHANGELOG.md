@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added CLI deposits, sorting and withdrawals for v99 Expansion items. Archives can store v99 and v105 items together and reject withdrawals to a different format. Existing archive records retain v105 compatibility.
+
 - Added direct batch moves for v99 Expansion saves to the desktop storage windows, including multi-select and placement preview.
 
 - Added direct batch moves for v99 Expansion saves to the command-line inspector. The preview and export check that both endpoints use the same item version.

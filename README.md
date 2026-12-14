@@ -254,7 +254,9 @@ On a v105 advanced tab, use `to-character` or `to-personal-stash` with `--tables
 
 ## Internal archive
 
-Select one-based indexes from `--items` and pass them as a comma-separated list. A deposit accepts stored items from the inventory, personal stash, or cube of a v105 offline character. Supply `--tables` for equipment or a mixed item list.
+Select one-based indexes from `--items` and pass them as a comma-separated list. The CLI accepts stored items from the inventory, personal stash, cube or ordinary shared stash of v99 Expansion and v105 offline saves. Supply matching `--tables` for equipment or a mixed item list. A single archive can hold both item formats. An older archive upgrades on its next successful write, with existing items treated as v105.
+
+Withdrawals must match the item's format as well as its era and hardcore mode. Use `--archive-list <archive> --item-version 99` to list v99 items, including when searching properties with matching v99 tables. The Windows archive view shows v99 item metadata. Use the CLI for their full properties, deposits and withdrawals.
 
 ```powershell
 .\build\bettermule-inspect.exe --archive-deposit 'test\BetterMule.sqlite3' 'test\Hero.d2s' '1,4' --tables 'C:\path\to\excel'

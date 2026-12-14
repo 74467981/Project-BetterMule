@@ -86,6 +86,7 @@ struct Row {
     std::optional<unsigned> namedItemId;
     bettermule::CharacterProfile profile;
     bool unreadable;
+    unsigned itemVersion;
     std::optional<std::int64_t> match = std::nullopt;
 };
 
@@ -239,8 +240,8 @@ public:
             auto searchName = name;
             std::vector<bettermule::ItemProperty> properties;
             std::optional<unsigned> namedItemId;
-            bool unreadable = false;
-            if (archiveTables_) {
+            bool unreadable = item.itemVersion != 105;
+            if (archiveTables_ && item.itemVersion == 105) {
                 try {
                     const auto record = bettermule::readArchivedItem(item.record, &*archiveTables_);
                     properties = bettermule::itemProperties(record, *archiveTables_);
@@ -261,7 +262,8 @@ public:
             rows.push_back({{wide(item.code), L"", qualityNames[quality], std::to_wstring(item.level), categories[category],
                              std::to_wstring(item.id), std::to_wstring(item.batch), profileName(item.profile)}, category,
                             static_cast<std::size_t>(item.id), std::move(name), std::move(searchName), quality,
-                             std::move(item.record), std::move(properties), namedItemId, item.profile, unreadable});
+                            std::move(item.record), std::move(properties), namedItemId, item.profile, unreadable,
+                            item.itemVersion});
         }
 
         const bool sameArchive = path_ == path;
@@ -1542,7 +1544,7 @@ private:
 
     struct WithdrawalSelection {
         std::vector<std::size_t> ids;
-        std::map<std::wstring_view, std::size_t> otherProfiles;
+        std::map<std::wstring, std::size_t> otherProfiles;
     };
 
     WithdrawalSelection withdrawalSelection(bettermule::CharacterProfile profile) const
@@ -1553,8 +1555,13 @@ private:
             const auto row = std::ranges::lower_bound(rows_, id, {}, &Row::id);
             if (row == rows_.end() || row->id != id)
                 throw std::runtime_error("An item is missing from this archive view. Refresh the archive.");
-            if (row->profile == profile) selection.ids.push_back(id);
-            else ++selection.otherProfiles[profileName(row->profile)];
+            if (row->profile == profile && row->itemVersion == 105) {
+                selection.ids.push_back(id);
+            } else {
+                auto label = std::wstring{profileName(row->profile)};
+                if (row->itemVersion == 99) label += L" · v99";
+                ++selection.otherProfiles[label];
+            }
         }
         return selection;
     }
@@ -1571,7 +1578,7 @@ private:
         mismatchedWithdrawalProfile_ = profile;
         std::wstring report = std::wstring{profileName(profile)} + L" destination\r\n" +
             std::to_wstring(matching) + L" of " + std::to_wstring(picks_.size()) +
-            L" selected items match the destination profile.\r\n\r\nOther profiles in this batch\r\n";
+            L" selected items match the destination profile and format.\r\n\r\nOther profiles or formats in this batch\r\n";
         for (const auto& [label, count] : selection.otherProfiles)
             report += std::wstring{label} + L" · " + std::to_wstring(count) + L"\r\n";
         report += matching ? L"\r\nUse matching items for this destination. Other items stay marked for later." :
@@ -2298,7 +2305,9 @@ private:
         visual.code = row.cells[0];
         visual.quality = row.quality;
         visual.summary = row.cells[2] + L"  ·  Item level " + row.cells[3];
-        if (archiveTables_) {
+        if (row.itemVersion == 99) {
+            visual.properties = L"Use the command-line inspector with v99 tables for full properties.";
+        } else if (archiveTables_) {
             try {
                 visual = bettermule::desktop::describeItem(
                     bettermule::readArchivedItem(row.record, &*archiveTables_), *archiveTables_);

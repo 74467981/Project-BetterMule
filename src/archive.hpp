@@ -77,6 +77,7 @@ struct ArchiveEntry {
     std::string category;
     CharacterProfile profile;
     SaveBuffer record; // Present when loading item details alongside the metadata.
+    unsigned itemVersion = 105;
 };
 
 struct ArchiveRule {

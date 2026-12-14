@@ -92,6 +92,7 @@ def drop_sorting_schema(database):
     database.executescript(
         "DROP VIEW sorted_archive; DROP TABLE sorting_item_types; DROP TABLE sorting_rules;"
         "DROP TABLE gold_transfers; DROP TABLE gold_balances;"
+        "ALTER TABLE deposits DROP COLUMN item_version;"
     )
 
 
@@ -412,7 +413,7 @@ def check_archive_withdrawal(executable, root):
         assert (destination / "saves" / patient.name).read_bytes() == expected
 
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (7,)
+        assert db.execute("PRAGMA user_version").fetchone() == (8,)
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -924,7 +925,7 @@ def check_archive_sorting(executable, root):
                             'category="Spare" items=3', 'category="Unsorted" items=0']
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT id, record FROM items WHERE deposit_id=1 ORDER BY id").fetchall() == original_rows
-        assert db.execute("PRAGMA user_version").fetchone() == (7,)
+        assert db.execute("PRAGMA user_version").fetchone() == (8,)
 
     empty_save = root / "SortingWithdrawQA.d2s"
     empty_save.write_bytes(character(105, ()))
@@ -1309,7 +1310,8 @@ def check_gold_bank(executable, root):
 
     assert run("--archive-set-rules", database, rules, "--tables", tables).returncode == 0
     with closing(sqlite3.connect(database)) as db, db:
-        db.executescript("DROP TABLE gold_transfers; DROP TABLE gold_balances; PRAGMA user_version=5;")
+        db.executescript("DROP TABLE gold_transfers; DROP TABLE gold_balances; "
+                         "ALTER TABLE deposits DROP COLUMN item_version; PRAGMA user_version=5;")
     assert balance() == "balance=0"
     assert transfer(root / "absent.d2i", "deposit", 10).returncode == 1
 
@@ -1381,7 +1383,7 @@ def check_character_gold_bank(executable, root):
 
     assert run("--archive-set-rules", database, rules, "--tables", tables).returncode == 0
     with closing(sqlite3.connect(database)) as db, db:
-        db.execute("PRAGMA user_version=6")
+        db.executescript("ALTER TABLE deposits DROP COLUMN item_version; PRAGMA user_version=6;")
     assert transfer(stash, "1", "deposit", 25_000).returncode == 0
     assert transfer(hero, "wallet", "deposit", 1).returncode == 1
     assert "character gold limit" in transfer(hero, "personal-stash", "withdraw", 10_001).stderr
@@ -1514,6 +1516,82 @@ def check_archive_backup(executable, root):
     rejected = root / "rejected-backup"
     assert run("--archive-backup", unrelated, rejected).returncode == 1
     assert not rejected.exists()
+
+
+def check_legacy_archive(executable, root):
+    work = root / "Legacy archive"
+    work.mkdir()
+    tables = root / "tables"
+    archive = work / "Collection.sqlite3"
+    hero = work / "Legacy.d2s"
+    expansion = work / "Expansion.d2s"
+    stash = work / "SharedStashSoftCoreV2.d2i"
+    rune = compact_rune(99, mode=6, page=0, x=0, y=0)
+    armor = extended_armor(version=99) + rune
+    gem = compact_gem(99, x=0, y=0)
+    key_rune = compact_rune(99, x=1, y=0)
+    normal = stash_tab(0, 99, item_list(), format=1)
+    hero_data = character(99, (armor,))
+    stash_data = stash_tab(0, 99, item_list(gem, key_rune), format=1) + normal
+    hero.write_bytes(hero_data)
+    stash.write_bytes(stash_data)
+    expansion.write_bytes(character(105, (compact_rune(105, stack=None),), era=2))
+
+    def run(*options):
+        return subprocess.run([executable, *options], capture_output=True, text=True, timeout=10)
+
+    def succeed(*options):
+        result = run(*options)
+        assert result.returncode == 0, (options[0], result.stderr)
+        return result.stdout
+
+    data = ("--tables", tables)
+    succeed("--archive-deposit", archive, expansion, "1", *data)
+    with closing(sqlite3.connect(archive)) as db:
+        db.executescript("ALTER TABLE deposits DROP COLUMN item_version; PRAGMA user_version=7;")
+    assert "archive items=1" in succeed("--archive-list", archive, "--item-version", "105")
+    assert "batch=2 deposited=1" in succeed("--archive-deposit", archive, hero, "1", *data)
+    assert "batch=3 deposited=1" in succeed("--archive-deposit-shared", archive, stash, "1", "1", *data)
+    with closing(sqlite3.connect(archive)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("SELECT item_version FROM deposits ORDER BY id").fetchall() == [(105,), (99,), (99,)]
+    rules = work / "rules.txt"
+    rules.write_text("Equipment | quality=set\nGems | type=gem\n", encoding="ascii")
+    succeed("--archive-set-rules", archive, rules, *data)
+    assert 'category="Equipment" item_version=99' in succeed(
+        "--archive-list", archive, "--item-version", "99", "--property", "item_level", *data
+    )
+    mixed = run("--archive-list", archive, "--property", "item_level", *data)
+    assert mixed.returncode == 1 and "Select --item-version" in mixed.stderr
+
+    for batch in (1, 2, 3):
+        succeed("--archive-export", archive, str(batch), work / f"deposit {batch}")
+    cleared_hero = work / "deposit 2" / "saves" / hero.name
+    cleared_stash = work / "deposit 3" / "saves" / stash.name
+    cleared_modern = work / "deposit 1" / "saves" / expansion.name
+    assert cleared_hero.read_bytes() == character(99, ())
+    first_tab = stash_tab(0, 99, item_list(key_rune), format=1)
+    assert cleared_stash.read_bytes() == first_tab + normal
+    before = archive.read_bytes()
+    for target, ids in [(cleared_hero, "1,2"), (cleared_modern, "2")]:
+        for operation in ("--archive-preview-withdrawal", "--archive-withdraw"):
+            result = run(operation, archive, target, "personal-stash", ids, *data)
+            assert result.returncode == 1 and "match item format" in result.stderr, result
+            assert archive.read_bytes() == before
+    assert "grid=10x10 incoming=1" in succeed(
+        "--archive-preview-withdrawal", archive, cleared_hero, "personal-stash", "2", *data
+    )
+    assert archive.read_bytes() == before
+    succeed("--archive-withdraw", archive, cleared_hero, "personal-stash", "2", *data)
+    succeed("--archive-withdraw-shared", archive, cleared_stash, "2", "3", *data)
+    for batch in (1, 2):
+        succeed("--archive-export-withdrawal", archive, str(batch), work / f"withdrawal {batch}")
+    assert (work / "withdrawal 1" / "saves" / hero.name).read_bytes() == hero_data
+    assert (work / "withdrawal 2" / "saves" / stash.name).read_bytes() == (
+        first_tab + stash_tab(0, 99, item_list(gem), format=1)
+    )
+    assert "archive items=1" in succeed("--archive-list", archive)
+    assert hero.read_bytes() == hero_data and stash.read_bytes() == stash_data
 
 
 def check_large_collection_workflow(executable, root):
@@ -1666,6 +1744,7 @@ def main():
         check_gomule_import(executable, root)
         check_archive_sorting(executable, root)
         check_archive_properties(executable, root)
+        check_legacy_archive(executable, root)
         check_large_collection_workflow(executable, root)
 
     print("Item inspection, transfer, and archive checks passed")
