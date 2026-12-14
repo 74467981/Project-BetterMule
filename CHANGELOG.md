@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verified a mixed archive withdrawal into Warlock rune and gem stacks in D2R 3.0.91735, including adding to an existing stack, creating new stacks and checking the quantities after the game saved.
+
 - Added an automated release check for a 10,240-item GoMule collection, covering sorting, repeated imports and withdrawals to a character, a normal shared tab and Warlock stacks.
 
 - Open a related category directly from an incoming or outgoing row in the sorting preview. The corresponding row stays selected in the opposite view.

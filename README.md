@@ -139,7 +139,9 @@ Choose **Preview placement** to check the whole batch before withdrawing. For or
 
 If the batch contains items from other profiles, the withdrawal panel shows how many match and lists the other profiles. Choose **Use matching items** to preview and withdraw only the compatible items for this destination. The other items stay marked. After the export, enter the next destination and a new export folder, or return to the archive to review the remaining marks.
 
-For a Warlock shared stash, choose **Tab N · Rune and gem stacks** to return loose runes and gems together. **Preview placement** shows the final count under each icon and a breakdown of current, incoming and final quantities. Missing stacks are created automatically. BetterMule rejects the whole batch if any item is incompatible or any stack would exceed [99 units](https://www.theamazonbasin.com/wiki/index.php/Reign_of_the_Warlock). This requires v105 tables with `AdvancedStashStackable`. A mixed withdrawal matched D2SSharp byte for byte. In-game verification is pending.
+For a Warlock shared stash, choose **Tab N · Rune and gem stacks** to return loose runes and gems together. **Preview placement** shows the final count under each icon and a breakdown of current, incoming and final quantities. Missing stacks are created automatically. BetterMule rejects the whole batch if any item is incompatible or any stack would exceed [99 units](https://www.theamazonbasin.com/wiki/index.php/Reign_of_the_Warlock). This requires v105 tables with `AdvancedStashStackable`.
+
+A mixed withdrawal matched D2SSharp byte for byte. In an isolated offline session, D2R 3.0.91735 displayed four Um runes after adding two to an existing stack, one El rune and two Chipped Amethysts in newly created stacks. BetterMule read the same quantities from the file D2R wrote on **Save and Exit**.
 
 **Withdraw items** places the batch in the destination and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If the destination changed after preview, reload it and preview again. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
 
@@ -226,6 +228,10 @@ After building the desktop resources and CascLib, run the Windows preview test w
 g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Isrc -static -DUNICODE -D_UNICODE -DCASCLIB_NO_AUTO_LINK_LIBRARY -isystem build/CascLib/src tests/check_move_preview.cpp src/desktop_game_data.cpp src/item_view.cpp src/storage_artwork.cpp src/items.cpp src/game_tables.cpp src/save_format.cpp src/transfer.cpp src/archive.cpp build/desktop-res.o build/casc-native/libcasc.a -lz -lwininet -lws2_32 -lsqlite3 -lcomctl32 -lcomdlg32 -lgdi32 -lshell32 -lwindowscodecs -lole32 -lmsimg32 -o build/check-move-preview.exe
 .\build\check-move-preview.exe
 ```
+
+### In-game release checks
+
+Use an offline test profile with its own save directory. A minimal unpacked mod can isolate the profile without changing game data. For example, put a `modinfo.json` containing `{"name":"bmqa","savepath":"bmqa"}` in `mods/bmqa/bmqa.mpq` under the game installation and launch with `-mod bmqa -txt`. Put only test copies in the game's Saved Games folder under `mods/bmqa`, preserving the shared stash filename. Before pressing **Play**, verify the offline list shows only the intended test character. [D2R mod setup guide](https://eezstreet.github.io/d2rdoc/guides/getting-started.html)
 
 ## Experimental single-item transfer
 
