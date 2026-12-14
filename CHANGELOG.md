@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an automated release check for a 10,240-item GoMule collection, covering sorting, repeated imports and withdrawals to a character, a normal shared tab and Warlock stacks.
+
 - Open a related category directly from an incoming or outgoing row in the sorting preview. The corresponding row stays selected in the opposite view.
 
 - Added incoming and outgoing views to sorting rule previews, showing the other category for each group of items that would move.

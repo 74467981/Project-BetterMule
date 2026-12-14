@@ -14,6 +14,8 @@ The internal SQLite archive accepts batches from character saves and writable sh
 
 Archive sorting uses virtual categories. One rule can collect runes, gems, or an entire family of equipment across the whole archive. Rule updates apply to the existing collection and future imports and deposits.
 
+The automated release check imports 10,240 items from 32 synthetic GoMule stashes, applies sorting rules, and reopens the saves exported to a character, the fifth shared page, and the Warlock rune and gem stacks. It checks the remaining category totals, repeated imports, and the original files. The check runs through the command-line inspector without starting D2R.
+
 The Windows desktop preview opens an existing BetterMule archive or imports a GoMule collection into an existing or new archive. Browse the grid by category and quality, search by name, code or ID, and compare items by a numeric property.
 
 | Input | Verification | Item transfer |

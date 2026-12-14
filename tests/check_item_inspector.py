@@ -1464,6 +1464,102 @@ def check_archive_backup(executable, root):
     assert not rejected.exists()
 
 
+def check_large_collection_workflow(executable, root):
+    collection = root / "Large collection"
+    collection.mkdir()
+    database = root / "Large collection.sqlite3"
+    tables = root / "tables"
+    rune = compact_rune(105, stack=None)
+    gem = compact_gem(105, stack=None)
+    file_count, pairs_per_file = 32, 160
+    stash_data = gomule_stash(*([rune, gem] * pairs_per_file))
+    for index in range(file_count):
+        (collection / f"Stash {index + 1}.d2x").write_bytes(stash_data)
+
+    def run(*options):
+        result = subprocess.run([executable, *options], capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, (options[0], result.stderr)
+        return result.stdout
+
+    import_args = (database, collection, "warlock-sc", "--tables", tables)
+    per_category = file_count * pairs_per_file
+    assert f"ready_items={per_category * 2}" in run("--archive-preview-gomule", *import_args)
+    assert not database.exists()
+    assert f"imported_items={per_category * 2}" in run("--archive-import-gomule", *import_args)
+
+    rules = root / "Large collection rules.txt"
+    rules.write_text("Runes | type=rune\nGems | type=gem\n", encoding="ascii")
+    before_rules = database.read_bytes()
+    assert f'category="Runes" items={per_category}' in run(
+        "--archive-preview-rules", database, rules, "--tables", tables
+    )
+    assert database.read_bytes() == before_rules
+    run("--archive-set-rules", database, rules, "--tables", tables)
+    with closing(sqlite3.connect(database)) as db:
+        selected = {
+            category: [str(row[0]) for row in db.execute(
+                "SELECT id FROM sorted_archive WHERE category = ? ORDER BY id LIMIT 6", (category,)
+            )]
+            for category in ("Runes", "Gems")
+        }
+
+    hero = root / "BulkQA.d2s"
+    hero_data = character(105, ())
+    hero.write_bytes(hero_data)
+    normal = stash_tab(0, 105, item_list())
+    stacks = stash_tab(1, 105, item_list(compact_rune(105, stack=7), compact_gem(105, stack=4)))
+    shared = root / "bulk recipient" / "ModernSharedStashSoftCoreV2.d2i"
+    shared.parent.mkdir()
+    shared_data = normal * 5 + stacks
+    shared.write_bytes(shared_data)
+    normal_export = shared
+    for batch, operation, target, destination, selection in (
+        (1, "", hero, "inventory", slice(0, 2)),
+        (2, "-shared", shared, "5", slice(2, 4)),
+        (3, "-shared", shared, "6", slice(4, 6)),
+    ):
+        if batch == 3:
+            target = normal_export
+        ids = ",".join(selected["Runes"][selection] + selected["Gems"][selection])
+        before_preview = database.read_bytes()
+        before_target = target.read_bytes()
+        preview = run(f"--archive-preview-withdrawal{operation}", database, target, destination, ids, "--tables", tables)
+        assert database.read_bytes() == before_preview and target.read_bytes() == before_target
+        assert f"batch={batch} withdrawn=4" in run(
+            f"--archive-withdraw{operation}", database, target, destination, ids, "--tables", tables
+        )
+        out = root / f"Large collection export {batch}"
+        run("--archive-export-withdrawal", database, str(batch), out)
+        exported = out / "saves" / target.name
+        inspected = run("--items", exported, "--tables", tables)
+        if batch == 3:
+            assert preview.splitlines() == ["stack=gcv before=4 added=2 after=6",
+                                            "stack=r01 before=7 added=2 after=9"], preview
+            assert exported.read_bytes().startswith(before_target[:-len(stacks)])
+            advanced = inspected.split("stash tab=6 ", 1)[1]
+            assert "declared=2 decoded=2" in advanced, advanced
+            assert any("code=r01 " in line and "stack=9 " in line for line in advanced.splitlines()), advanced
+            assert any("code=gcv " in line and "stack=6 " in line for line in advanced.splitlines()), advanced
+        else:
+            contents = inspected
+            if batch == 2:
+                contents = inspected.split("stash tab=5 ", 1)[1].split("stash tab=6 ", 1)[0]
+                assert exported.read_bytes().startswith(normal * 4)
+                assert exported.read_bytes().endswith(stacks)
+                normal_export = exported
+            assert "declared=4 decoded=4" in contents, contents
+            assert contents.count("code=r01") == contents.count("code=gcv") == 2, contents
+        assert target.read_bytes() == before_target
+
+    totals = run("--archive-categories", database)
+    for category in selected:
+        assert f'category="{category}" items={per_category - 6}' in totals, totals
+    assert f"repeated_files={file_count}" in run("--archive-import-gomule", *import_args)
+    assert run("--archive-categories", database) == totals
+    assert hero.read_bytes() == hero_data and shared.read_bytes() == shared_data
+    assert all(file.read_bytes() == stash_data for file in collection.iterdir())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -1518,6 +1614,7 @@ def main():
         check_gomule_import(executable, root)
         check_archive_sorting(executable, root)
         check_archive_properties(executable, root)
+        check_large_collection_workflow(executable, root)
 
     print("Item inspection, transfer, and archive checks passed")
 
