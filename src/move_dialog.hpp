@@ -14,6 +14,7 @@ struct MoveDialog {
     const std::wstring& report;
     std::filesystem::path output;
     std::span<const std::wstring> artworkKeys;
+    std::filesystem::path initialParent{};
 
     static INT_PTR CALLBACK procedure(HWND dialog, UINT msg, WPARAM w, LPARAM l)
     {
@@ -38,10 +39,15 @@ struct MoveDialog {
                 EndDialog(dialog, IDCANCEL);
                 return TRUE;
             }
+            if (msg == WM_COMMAND && LOWORD(w) == 304) {
+                chooseExportParent(dialog, GetDlgItem(dialog, 303), L"BetterMule-move", state->initialParent);
+                return TRUE;
+            }
             if (msg == WM_COMMAND && LOWORD(w) == IDOK) {
                 state->output = readPath(GetDlgItem(dialog, 303));
+                if (!state->output.empty()) state->output = std::filesystem::absolute(state->output);
                 if (state->output.empty() || std::filesystem::exists(state->output) ||
-                    !std::filesystem::is_directory(std::filesystem::absolute(state->output).parent_path()))
+                    !std::filesystem::is_directory(state->output.parent_path()))
                     throw std::runtime_error("Choose a new folder inside an existing directory.");
                 state->plan.publish(state->output);
                 EndDialog(dialog, IDOK);

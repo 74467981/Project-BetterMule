@@ -196,6 +196,7 @@ int main()
     assert(dialog && !IsWindowVisible(dialog));
     assert(readText(GetDlgItem(dialog, 302)) == report);
     assert(readPath(GetDlgItem(dialog, 303)) == state.output);
+    assert(readText(GetDlgItem(dialog, 304)) == L"Choose parent...");
     assert(GetDlgItem(dialog, IDOK) && GetDlgItem(dialog, IDCANCEL));
     DRAWITEMSTRUCT draw{};
     draw.hwndItem = GetDlgItem(dialog, 301);

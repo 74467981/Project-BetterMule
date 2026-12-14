@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Choose parent...** to direct-move previews. After export, both storage windows identify the copies they are showing.
+
 - Added **Choose parent…** to storage windows. A successful deposit labels the loaded save as an exported copy.
 
 - Added a parent-folder picker for withdrawals and item history exports. Suggests a fresh subfolder without creating it until export.

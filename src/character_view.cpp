@@ -750,7 +750,7 @@ private:
     {
         loadedPath_ = file;
         auto title = L"BetterMule · " + file.filename().wstring();
-        if (file == archiveExportPath_) {
+        if (file == exportedCopyPath_) {
             const auto folder = file.parent_path().parent_path().filename();
             title += L" · Exported copy";
             if (!folder.empty()) title += L" (" + folder.wstring() + L")";
@@ -1366,7 +1366,7 @@ private:
                 std::to_wstring(s.before) + L" + " + std::to_wstring(s.added) + L" → " +
                 std::to_wstring(s.before + s.added);
         }
-        MoveDialog state{artwork_, plan, report, readPath(output_), keys};
+        MoveDialog state{artwork_, plan, report, readPath(output_), keys, storageExportParent()};
         EnableWindow(archiveWindow_, FALSE);
         if (other != this) EnableWindow(other->window_, FALSE);
         const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(300), window_,
@@ -1377,7 +1377,9 @@ private:
         if (result != IDOK) return;
         const auto& output = state.output;
         const auto reopen = [&](CharacterView* view, const MoveFile& file, std::size_t tab) {
-            SetWindowTextW(view->file_, (output / "saves" / file.path.filename()).c_str());
+            view->exportedCopyPath_ = output / "saves" / file.path.filename();
+            view->lastExportParent_ = output.parent_path();
+            SetWindowTextW(view->file_, view->exportedCopyPath_.c_str());
             SetWindowTextW(view->output_, L"");
             view->load(tab ? tab - 1 : 0);
             SetWindowTextW(view->details_, L"Move complete. Viewing the exported copy.");
@@ -1390,13 +1392,17 @@ private:
         }
     }
 
+    fs::path storageExportParent() const
+    {
+        if (!lastExportParent_.empty()) return lastExportParent_;
+        const auto archiveParent = readPath(archive_).parent_path();
+        return archiveParent.empty() ? loadedPath_.parent_path() : archiveParent;
+    }
+
     void chooseStorageExportParent()
     {
         if (!pending_ && !canDeposit()) return;
-        auto initial = lastExportParent_;
-        if (initial.empty()) initial = readPath(archive_).parent_path();
-        if (initial.empty()) initial = loadedPath_.parent_path();
-        auto parent = chooseExportParent(window_, output_, L"BetterMule-storage-export", initial);
+        auto parent = chooseExportParent(window_, output_, L"BetterMule-storage-export", storageExportParent());
         if (!parent.empty()) lastExportParent_ = std::move(parent);
     }
 
@@ -1450,7 +1456,7 @@ private:
         const auto saved = std::move(*pending_);
         pending_.reset();
         updateDepositControls();
-        archiveExportPath_ = newSave;
+        exportedCopyPath_ = newSave;
         SetWindowTextW(file_, newSave.c_str());
         SetWindowTextW(output_, L"");
         load(tab, category);
@@ -1539,7 +1545,7 @@ private:
         case openStorageFile: {
             if (pending_) throw std::runtime_error("Export the pending archive batch first.");
             const auto& request = *reinterpret_cast<const StorageOpenRequest*>(lParam);
-            if (request.archiveExport) archiveExportPath_ = request.file;
+            if (request.archiveExport) exportedCopyPath_ = request.file;
             SetWindowTextW(file_, request.file.c_str());
             load(request.preferredTab ? request.preferredTab - 1 : 0);
             return 0;
@@ -1659,7 +1665,7 @@ private:
     std::vector<EquipmentSection> corpses_;
     std::optional<EquipmentSection> mercenary_;
     std::wstring otherGearError_;
-    fs::path loadedPath_, loadedInstallation_, archiveExportPath_, lastExportParent_;
+    fs::path loadedPath_, loadedInstallation_, exportedCopyPath_, lastExportParent_;
     std::optional<SharedPreview> shared_;
     std::optional<CharacterSnapshot> snapshot_;
     std::optional<PendingDeposit> pending_;
