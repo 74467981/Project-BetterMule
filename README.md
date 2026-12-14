@@ -104,6 +104,8 @@ In **Review batch** or the copies view, choose **Compare by** to sort items by a
 
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 
+The archive loads matching game data separately for v99 Expansion and v105. If automatic detection cannot find a version, choose **Item data…** and select that version's installation or matching exported tables. Exported archive table choices apply to the current session. A mixed archive uses the appropriate tables for each item's name, tooltip, and property filters. The popup identifies the item's version.
+
 ### Compare items by property
 
 To find rings with at least 25% fire resistance, type `rin` in **Search items**, open **Any property**, choose **Fire resistance (%)**, and enter `25` in **Min**. You can also use a category such as **Rings** if you have one. Leave either bound blank for an open range. Both bounds include the number you enter.
@@ -256,7 +258,7 @@ On a v105 advanced tab, use `to-character` or `to-personal-stash` with `--tables
 
 Select one-based indexes from `--items` and pass them as a comma-separated list. The CLI accepts stored items from the inventory, personal stash, cube or ordinary shared stash of v99 Expansion and v105 offline saves. Supply matching `--tables` for equipment or a mixed item list. A single archive can hold both item formats. An older archive upgrades on its next successful write, with existing items treated as v105.
 
-Withdrawals must match the item's format as well as its era and hardcore mode. Use `--archive-list <archive> --item-version 99` to list v99 items, including when searching properties with matching v99 tables. The Windows archive view shows v99 item metadata. Use the CLI for full properties of v99 items while they are in the archive.
+Withdrawals must match the item's format as well as its era and hardcore mode. Use `--archive-list <archive> --item-version 99` to list v99 items, including when searching properties with matching v99 tables.
 
 ```powershell
 .\build\bettermule-inspect.exe --archive-deposit 'test\BetterMule.sqlite3' 'test\Hero.d2s' '1,4' --tables 'C:\path\to\excel'

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added v99 archive tooltips, names and property filters alongside v105, with separate game data choices per version.
+
 - Enabled v99 Expansion deposits and withdrawals in the Windows app, including placement previews, open storage destinations and mixed-version selections.
 
 - Added CLI deposits, sorting and withdrawals for v99 Expansion items. Archives can store v99 and v105 items together and reject withdrawals to a different format. Existing archive records retain v105 compatibility.

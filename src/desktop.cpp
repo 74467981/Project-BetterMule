@@ -56,7 +56,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
                exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks,
                chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput,
-               browseGoldOutput, openGoldCopy };
+               browseGoldOutput, openGoldCopy, archiveData };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -208,19 +208,73 @@ public:
         openStorage({copy.file, copy.tab, true}, copy.tables);
     }
 
+    struct ArchiveData {
+        std::optional<fs::path> overrideDirectory;
+        fs::path directory, installation;
+        std::optional<bettermule::GameTables> tables;
+    };
+
+    const bettermule::GameTables* archiveTables(unsigned version) const
+    {
+        const auto& data = version == 99 ? legacyArchiveData_ : modernArchiveData_;
+        return data.tables ? &*data.tables : nullptr;
+    }
+
+    void loadArchiveData(ArchiveData& data, unsigned version, const fs::path& defaultDirectory)
+    {
+        const auto directory = data.overrideDirectory.value_or(defaultDirectory);
+        if (data.tables && data.directory == directory) return;
+        try {
+            data.tables = bettermule::desktop::loadGameTables(directory, version, &data.installation);
+        } catch (const std::runtime_error&) {
+            data.tables.reset();
+            data.installation.clear();
+        }
+        data.directory = directory;
+    }
+
+    void chooseArchiveData()
+    {
+        const auto menu = CreatePopupMenu();
+        if (!menu) throw std::runtime_error("Cannot show the archive item data menu.");
+        constexpr UINT legacy = 1, modern = 2, reset = 3;
+        AppendMenuW(menu, MF_STRING, legacy, L"Choose v99 Expansion data…");
+        AppendMenuW(menu, MF_STRING, modern, L"Choose v105 data…");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, reset, L"Reset archive data choices");
+        RECT anchor{};
+        GetWindowRect(archiveDataButton_, &anchor);
+        const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.left, anchor.bottom,
+                                           0, window_, nullptr);
+        DestroyMenu(menu);
+        if (!choice) return;
+        if (choice == reset) {
+            legacyArchiveData_ = {};
+            modernArchiveData_ = {};
+        } else {
+            auto& data = choice == legacy ? legacyArchiveData_ : modernArchiveData_;
+            const auto directory = bettermule::desktop::chooseFolder(window_, choice == legacy ?
+                L"Choose the v99 Expansion installation or matching tables" :
+                L"Choose the v105 installation or matching tables", data.directory);
+            if (directory.empty()) return;
+            fs::path installation;
+            auto tables = bettermule::desktop::loadGameTables(directory, choice == legacy ? 99 : 105, &installation);
+            data = {directory, directory, std::move(installation), std::move(tables)};
+        }
+        if (!path_.empty()) load(path_);
+    }
+
     void load(const fs::path& path)
     {
         auto contents = bettermule::readArchiveContents(path);
-        const auto directory = readPath(tables_);
-        if (!archiveTables_ || artworkDirectory_ != directory) {
-            std::filesystem::path installation;
-            try {
-                archiveTables_ = bettermule::desktop::loadGameTables(directory, 105, &installation);
-            } catch (const std::runtime_error&) {
-                archiveTables_.reset();
-            }
+        loadArchiveData(modernArchiveData_, 105, readPath(tables_));
+        const bool hasLegacy = std::ranges::any_of(contents.items, [](const auto& item) { return item.itemVersion == 99; });
+        if (hasLegacy) loadArchiveData(legacyArchiveData_, 99, {});
+        const auto& installation = hasLegacy && modernArchiveData_.installation.empty() ?
+            legacyArchiveData_.installation : modernArchiveData_.installation;
+        if (archiveArtworkInstallation_ != installation) {
             artwork_.load({}, installation, false);
-            artworkDirectory_ = directory;
+            archiveArtworkInstallation_ = installation;
         }
         std::unordered_map<std::string_view, std::size_t> categoryIndices;
         std::vector<std::wstring> categories;
@@ -236,17 +290,19 @@ public:
         for (auto& item : contents.items) {
             const auto quality = item.quality < qualityNames.size() ? item.quality : 0;
             const auto category = categoryIndices.at(item.category);
-            auto name = wide(archiveTables_ ? archiveTables_->itemName(item.code) : item.code);
+            const auto* tables = archiveTables(item.itemVersion);
+            auto name = wide(tables ? tables->itemName(item.code) : item.code);
             auto searchName = name;
             std::vector<bettermule::ItemProperty> properties;
             std::optional<unsigned> namedItemId;
-            bool unreadable = item.itemVersion != 105;
-            if (archiveTables_ && item.itemVersion == 105) {
+            bool unreadable = !tables;
+            if (tables) {
                 try {
-                    const auto record = bettermule::readArchivedItem(item.record, &*archiveTables_);
-                    properties = bettermule::itemProperties(record, *archiveTables_);
+                    const auto record = bettermule::readArchivedItem(item.record, tables, item.itemVersion);
+                    if (record.code != item.code) throw std::runtime_error("Archive item code does not match");
+                    properties = bettermule::itemProperties(record, *tables);
                     for (const auto& property : properties) keys.insert(property.key);
-                    if (const auto* named = bettermule::desktop::resolveNamedItem(record, *archiveTables_)) {
+                    if (const auto* named = bettermule::desktop::resolveNamedItem(record, *tables)) {
                         namedItemId = record.namedItemId;
                         name = wide(named->name);
                         searchName += L"\n" + name + L"\n" + wide(named->set);
@@ -350,6 +406,7 @@ private:
         refresh_ = makeControl(0, L"BUTTON", L"&Refresh", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, refreshArchive);
         importButton_ = makeControl(0, L"BUTTON", L"Import GoMule", WS_TABSTOP | BS_PUSHBUTTON, importPane);
         characterButton_ = makeControl(0, L"BUTTON", L"Storage windows", WS_TABSTOP | BS_PUSHBUTTON, characterPreview);
+        archiveDataButton_ = makeControl(0, L"BUTTON", L"Item data…", WS_TABSTOP | BS_PUSHBUTTON, archiveData);
         pathLabel_ = makeControl(0, L"STATIC", L"Archive file", SS_LEFT);
         pathEntry_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, archivePath);
         SendMessageW(pathEntry_, EM_SETLIMITTEXT, 32767, 0);
@@ -572,7 +629,8 @@ private:
         };
         const auto nextFont = makeFont(16, FW_NORMAL);
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
-        for (const auto control : {open_, refresh_, importButton_, characterButton_, pathLabel_, pathEntry_, categoryLabel_, categories_,
+        for (const auto control : {open_, refresh_, importButton_, characterButton_, archiveDataButton_,
+                                    pathLabel_, pathEntry_, categoryLabel_, categories_,
                                     searchLabel_, search_, browseProfile_, items_, grid_, viewChoice_,
                                     qualityFilter_, status_, markStatus_, previous_, next_, pagePicks_,
                                     sourceLabel_, source_,
@@ -643,7 +701,8 @@ private:
         MoveWindow(previewImport_, right - scaled(276), scaled(190), scaled(122), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(205), scaled(24));
-        place(categories_, 22, 147, scaled(206), tableBottom - scaled(147 + 263));
+        place(categories_, 22, 147, scaled(206), tableBottom - scaled(147 + 300));
+        MoveWindow(archiveDataButton_, scaled(22), tableBottom - scaled(290), scaled(206), scaled(31), TRUE);
         MoveWindow(backupButton_, scaled(22), tableBottom - scaled(253), scaled(206), scaled(31), TRUE);
         MoveWindow(goldButton_, scaled(22), tableBottom - scaled(216), scaled(206), scaled(31), TRUE);
         MoveWindow(historyButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31), TRUE);
@@ -885,7 +944,7 @@ private:
 
     void showBrowser(bool visible)
     {
-        for (const auto control : {open_, refresh_, characterButton_,
+        for (const auto control : {open_, refresh_, characterButton_, archiveDataButton_,
                                     viewChoice_, status_, previous_, next_, pagePicks_, withdraw_, clearPicks_, reviewPicks_,
                                     rulesButton_, historyButton_, report_, collectionReport_,
                                     goldButton_, backupButton_}) {
@@ -1834,7 +1893,8 @@ private:
 
     void populateProperties(std::set<std::string> keys, bool sameArchive)
     {
-        const auto* previous = sameArchive && archiveTables_ ? selectedProperty() : nullptr;
+        const bool hasTables = archiveTables(105) || archiveTables(99);
+        const auto* previous = sameArchive && hasTables ? selectedProperty() : nullptr;
         const auto selected = previous ? previous->key : std::string{};
         // Retain a selected property even if the last matching item was just withdrawn.
         if (!selected.empty()) keys.insert(selected);
@@ -1842,7 +1902,7 @@ private:
         for (const auto& key : keys) properties_.push_back({key, bettermule::desktop::propertyLabel(key)});
         std::ranges::sort(properties_, {}, &PropertyChoice::label);
         SendMessageW(propertyFilter_, CB_RESETCONTENT, 0, 0);
-        const auto prompt = archiveTables_ ? L"Any property" : L"Properties need D2R data";
+        const auto prompt = hasTables ? L"Any property" : L"Properties need D2R data";
         SendMessageW(propertyFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(prompt));
         WPARAM selection = 0;
         for (const auto& property : properties_) {
@@ -2328,21 +2388,20 @@ private:
         visual.code = row.cells[0];
         visual.quality = row.quality;
         visual.summary = row.cells[2] + L"  ·  Item level " + row.cells[3];
-        if (row.itemVersion == 99) {
-            visual.properties = L"Use the command-line inspector with v99 tables for full properties.";
-        } else if (archiveTables_) {
-            try {
-                visual = bettermule::desktop::describeItem(
-                    bettermule::readArchivedItem(row.record, &*archiveTables_), *archiveTables_);
-            } catch (const std::runtime_error&) {
-                visual.properties = L"Full properties could not be decoded.";
-            }
+        const auto* tables = archiveTables(row.itemVersion);
+        if (!tables) {
+            visual.properties = L"Choose matching v" + std::to_wstring(row.itemVersion) + L" tables under Item data.";
+        } else if (row.unreadable) {
+            visual.properties = L"Full properties could not be decoded with the selected tables.";
         } else {
-            visual.properties = L"Game data is unavailable.";
+            visual = bettermule::desktop::describeItem(
+                bettermule::readArchivedItem(row.record, tables, row.itemVersion), *tables);
+            if (row.itemVersion == 99) visual.artworkKey += L":v99";
         }
         visual.summary += L"\r\n" + row.cells[4] + L"  ·  Archive #" + row.cells[5];
         visual.summary += L"\r\n";
-        visual.summary += bettermule::desktop::profileName(row.profile);
+        visual.summary += std::wstring{bettermule::desktop::profileName(row.profile)} +
+            L"  ·  v" + std::to_wstring(row.itemVersion);
         return visual;
     }
 
@@ -2379,43 +2438,38 @@ private:
     CollectionData collectionData(const bettermule::desktop::ProfileChoice& scope) const
     {
         CollectionData data;
-        // Quality and named ID distinguish entries that share the same base code or display name.
-        std::map<std::pair<unsigned, unsigned>, bettermule::desktop::CollectionItem> entries;
+        // The serialized IDs can shift between versions. Use the table key and base code for the catalog identity.
+        using Identity = std::tuple<unsigned, std::string, std::string>;
+        std::map<Identity, bettermule::desktop::CollectionItem> entries;
+        const auto* catalogTables = archiveTables(105) ? archiveTables(105) : archiveTables(99);
+        if (catalogTables) {
+            for (const auto quality : {7u, 5u}) {
+                for (const auto& item : catalogTables->namedCatalog(quality)) {
+                    if (!item.catalogEntry) continue;
+                    entries.try_emplace({quality, item.code, item.key}, bettermule::desktop::CollectionItem{
+                        wide(item.name), wide(item.set), wide(item.code), quality, true, {}});
+                }
+            }
+        }
         for (const auto& row : rows_) {
             if (!scope.includes(row.profile)) continue;
             ++data.stored;
             if (row.quality != 5 && row.quality != 7) continue;
             (row.quality == 5 ? data.setCopies : data.uniqueCopies)++;
-            if (!row.namedItemId || !archiveTables_) {
+            const auto* tables = archiveTables(row.itemVersion);
+            if (!row.namedItemId || !tables) {
                 data.unidentified.push_back(&row);
                 continue;
             }
             const auto code = utf8(row.cells[0]);
-            const auto* named = archiveTables_->namedItem(row.quality, *row.namedItemId, code);
+            const auto* named = tables->namedItem(row.quality, *row.namedItemId, code);
             if (!named) {
                 data.unidentified.push_back(&row);
                 continue;
             }
-            auto& item = entries[{row.quality, *row.namedItemId}];
-            if (item.ids.empty()) {
-                item.name = row.name;
-                item.set = wide(named->set);
-                item.code = row.cells[0];
-                item.quality = row.quality;
-                item.catalog = named->catalogEntry;
-            }
+            auto& item = entries.try_emplace({row.quality, code, named->key}, bettermule::desktop::CollectionItem{
+                row.name, wide(named->set), row.cells[0], row.quality, named->catalogEntry, {}}).first->second;
             item.ids.push_back(row.id);
-        }
-        if (archiveTables_) {
-            for (const auto quality : {7u, 5u}) {
-                const auto catalog = archiveTables_->namedCatalog(quality);
-                for (std::size_t id = 0; id < catalog.size(); ++id) {
-                    const auto& item = catalog[id];
-                    if (!item.catalogEntry) continue;
-                    entries.try_emplace({quality, static_cast<unsigned>(id)}, bettermule::desktop::CollectionItem{
-                        wide(item.name), wide(item.set), wide(item.code), quality, true, {}});
-                }
-            }
         }
         data.items.reserve(entries.size());
         for (auto& [identity, item] : entries) data.items.push_back(std::move(item));
@@ -2814,6 +2868,7 @@ private:
             switch (LOWORD(wParam)) {
             case openArchive: if (browsing()) openPath(); return 0;
             case refreshArchive: if (browsing() && !path_.empty()) load(path_); return 0;
+            case archiveData: if (browsing()) chooseArchiveData(); return 0;
             case focusSearch: if (browsing() && !showingSubset() && !path_.empty()) SetFocus(search_); return 0;
             case focusArchivePath: SetFocus(pathEntry_); return 0;
             case importPane: if (!importJob_.valid()) showImportPane(!importVisible_); return 0;
@@ -3040,12 +3095,12 @@ private:
     bool listView_ = false;
     std::size_t gridCapacity_ = 1;
     std::optional<std::size_t> hoveredCard_;
-    std::optional<bettermule::GameTables> archiveTables_;
-    std::filesystem::path artworkDirectory_;
+    ArchiveData legacyArchiveData_, modernArchiveData_;
+    std::filesystem::path archiveArtworkInstallation_;
     bettermule::desktop::StorageArtwork artwork_;
     bettermule::desktop::ItemPopup gridPopup_;
     std::vector<bettermule::desktop::ItemVisual> gridItems_;
-    HWND characterButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
+    HWND characterButton_{}, archiveDataButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
     HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, reviewProfiles_{}, report_{}, collectionReport_{}, withdrawalBack_{},
          withdrawalFileLabel_{}, withdrawalFile_{}, withdrawalChooseFile_{}, withdrawalOpenCopy_{},
