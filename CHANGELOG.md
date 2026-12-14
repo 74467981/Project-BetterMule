@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Kept local D2R sprites and storage backgrounds available when item properties are read from exported tables.
+
 - Saved archive table choices for v99 and v105 between launches, with recovery through automatic detection if a chosen location becomes unavailable.
 
 - Added v99 archive tooltips, names and property filters alongside v105, with separate game data choices per version.

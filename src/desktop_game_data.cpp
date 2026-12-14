@@ -98,7 +98,7 @@ fs::path registeredPath(HKEY hive, const wchar_t* key, const wchar_t* name, DWOR
     return value;
 }
 
-std::vector<fs::path> installations()
+std::vector<fs::path> installations(bool includeRemembered = false)
 {
     std::vector<fs::path> candidates;
     const auto add = [&](const fs::path& path) {
@@ -107,6 +107,10 @@ std::vector<fs::path> installations()
             candidates.push_back(path);
         }
     };
+    if (includeRemembered) {
+        add(readGameLocation(105));
+        add(readGameLocation(99));
+    }
     add(fs::current_path());
     add(executableFolder());
 
@@ -165,6 +169,11 @@ GameTables fromInstallation(const fs::path& root, unsigned version)
 }
 
 } // namespace
+
+std::vector<fs::path> gameArtworkLocations()
+{
+    return installations(true);
+}
 
 fs::path readArchiveDataLocation(unsigned version)
 {

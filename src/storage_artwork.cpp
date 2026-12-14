@@ -172,7 +172,8 @@ bool StorageArtwork::Image::draw(HDC target, RECT bounds, bool fit) const
     return drawn != FALSE;
 }
 
-void StorageArtwork::load(const std::filesystem::path& directory, const std::filesystem::path& installation, bool loadPanels)
+void StorageArtwork::load(const std::filesystem::path& directory, const std::filesystem::path& preferredInstallation,
+                          bool loadPanels)
 {
     constexpr std::array names{L"inventory.png", L"stash.png", L"cube.png", L"shared-stash.png"};
     std::array<Image, names.size()> panels;
@@ -183,15 +184,30 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
         for (std::size_t index = 0; loadPanels && index < names.size(); ++index) {
             panels[index] = read(directory / names[index], 2048);
         }
-    } else if (!installation.empty()) {
-        if (directory_.empty() && installation_ == installation && archive_) return;
-        try {
-            archive = std::make_unique<GameArchive>(installation);
-        } catch (const std::runtime_error&) {
-            // Artwork is optional. A save is still useful if its game art cannot be opened.
+    } else {
+        if (directory_.empty() && preferredInstallation_ == preferredInstallation && panelsLoaded_ == loadPanels && archive_)
+            return;
+        const auto tryInstallation = [&](const std::filesystem::path& installation) {
+            try {
+                auto candidate = std::make_unique<GameArchive>(installation);
+                auto index = gameSpriteIndex(*candidate, "hd\\items\\items.json");
+                if (index.empty()) {
+                    if (!archive) archive = std::move(candidate);
+                    return false;
+                }
+                sprites = std::move(index);
+                archive = std::move(candidate);
+                return true;
+            } catch (const std::runtime_error&) {
+                return false;
+            }
+        };
+        if (preferredInstallation.empty() || !tryInstallation(preferredInstallation)) {
+            for (const auto& installation : gameArtworkLocations()) {
+                if (installation != preferredInstallation && tryInstallation(installation)) break;
+            }
         }
         if (archive) {
-            sprites = gameSpriteIndex(*archive, "hd\\items\\items.json");
             uniques = gameSpriteIndex(*archive, "hd\\items\\uniques.json", true);
             sets = gameSpriteIndex(*archive, "hd\\items\\sets.json", true);
         }
@@ -219,7 +235,8 @@ void StorageArtwork::load(const std::filesystem::path& directory, const std::fil
         }
     }
     directory_ = directory;
-    installation_ = installation;
+    preferredInstallation_ = preferredInstallation;
+    panelsLoaded_ = loadPanels;
     archive_ = std::move(archive);
     gameSprites_ = std::move(sprites);
     uniqueSprites_ = std::move(uniques);

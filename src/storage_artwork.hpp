@@ -43,7 +43,8 @@ private:
     static Image fromSprite(std::string_view bytes, RECT crop = {});
 
     std::filesystem::path directory_;
-    std::filesystem::path installation_;
+    std::filesystem::path preferredInstallation_;
+    bool panelsLoaded_ = false;
     std::unique_ptr<GameArchive> archive_;
     std::array<Image, 4> panels_;
     std::map<std::wstring, Image> items_;

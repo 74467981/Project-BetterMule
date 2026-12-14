@@ -24,6 +24,9 @@ private:
 GameTables loadGameTables(const std::filesystem::path& directory, unsigned version = 105,
                           std::filesystem::path* sourceInstallation = nullptr);
 
+// Artwork discovery can use an installation independently of the selected tables.
+std::vector<std::filesystem::path> gameArtworkLocations();
+
 // Archive choices are independent of stock game installation discovery.
 std::filesystem::path readArchiveDataLocation(unsigned version);
 bool saveArchiveDataLocation(unsigned version, const std::filesystem::path& location);

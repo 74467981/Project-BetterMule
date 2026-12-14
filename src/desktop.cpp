@@ -289,10 +289,7 @@ public:
         if (hasLegacy) loadArchiveData(legacyArchiveData_, 99, {});
         const auto& installation = hasLegacy && modernArchiveData_.installation.empty() ?
             legacyArchiveData_.installation : modernArchiveData_.installation;
-        if (archiveArtworkInstallation_ != installation) {
-            artwork_.load({}, installation, false);
-            archiveArtworkInstallation_ = installation;
-        }
+        artwork_.load({}, installation, false);
         std::unordered_map<std::string_view, std::size_t> categoryIndices;
         std::vector<std::wstring> categories;
         categories.reserve(contents.categories.size() + 1);
@@ -2405,6 +2402,7 @@ private:
         bettermule::desktop::ItemVisual visual;
         visual.name = row.name;
         visual.code = row.cells[0];
+        visual.artworkKey = visual.code;
         visual.quality = row.quality;
         visual.summary = row.cells[2] + L"  ·  Item level " + row.cells[3];
         const auto* tables = archiveTables(row.itemVersion);
@@ -2415,8 +2413,8 @@ private:
         } else {
             visual = bettermule::desktop::describeItem(
                 bettermule::readArchivedItem(row.record, tables, row.itemVersion), *tables);
-            if (row.itemVersion == 99) visual.artworkKey += L":v99";
         }
+        if (row.itemVersion == 99) visual.artworkKey += L":v99";
         visual.summary += L"\r\n" + row.cells[4] + L"  ·  Archive #" + row.cells[5];
         visual.summary += L"\r\n";
         visual.summary += std::wstring{bettermule::desktop::profileName(row.profile)} +
@@ -3115,7 +3113,6 @@ private:
     std::size_t gridCapacity_ = 1;
     std::optional<std::size_t> hoveredCard_;
     ArchiveData legacyArchiveData_, modernArchiveData_;
-    std::filesystem::path archiveArtworkInstallation_;
     bettermule::desktop::StorageArtwork artwork_;
     bettermule::desktop::ItemPopup gridPopup_;
     std::vector<bettermule::desktop::ItemVisual> gridItems_;

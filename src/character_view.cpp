@@ -599,7 +599,6 @@ private:
 
     void useGameArtwork(const fs::path& installation)
     {
-        if (artworkInstallation_ == installation) return;
         if (artworkDirectory_.empty()) artwork_.load({}, installation);
         artworkInstallation_ = installation;
     }
