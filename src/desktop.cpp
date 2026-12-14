@@ -16,6 +16,7 @@
 #include "desktop_game_data.hpp"
 #include "desktop_ui.hpp"
 #include "item_view.hpp"
+#include "rule_preview.hpp"
 #include "storage_artwork.hpp"
 #include "storage_interaction.hpp"
 #include "text_report.hpp"
@@ -1347,13 +1348,19 @@ private:
     {
         std::istringstream input{bettermule::desktop::utf8(readText(rulesText_))};
         const auto draft = bettermule::parseArchiveRules(input);
-        const auto categories = bettermule::previewArchiveRules(path_, draft,
-            bettermule::desktop::loadGameTables(readPath(rulesTables_)));
+        const auto tables = bettermule::desktop::loadGameTables(readPath(rulesTables_));
+        const auto preview = bettermule::previewArchiveRules(path_, draft, tables, true);
         std::wstring report;
-        for (const auto& category : categories) {
+        for (const auto& category : preview.categories) {
             report += wide(category.name) + L"  (" + std::to_wstring(category.count) + L")\r\n";
         }
         SetWindowTextW(rulesStatus_, report.c_str());
+        using bettermule::desktop::RulePreviewDialog;
+        RulePreviewDialog dialog{preview, tables};
+        if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(RulePreviewDialog::resource), window_,
+                            RulePreviewDialog::procedure, reinterpret_cast<LPARAM>(&dialog)) == -1) {
+            throw std::runtime_error("Cannot show the draft categories.");
+        }
     }
     void showWithdrawalPane(bool visible)
     {

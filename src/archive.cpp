@@ -15,6 +15,7 @@
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_set>
 
 namespace bettermule {
@@ -962,11 +963,12 @@ void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables& 
 
 } // namespace
 
-std::vector<ArchiveCategory> previewArchiveRules(const std::filesystem::path& archive,
-                                                 std::span<const ArchiveRule> rules, const GameTables& tables)
+ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
+                                       std::span<const ArchiveRule> rules, const GameTables& tables, bool includeItems)
 {
     validateArchiveRules(rules, tables);
     std::map<std::string, std::size_t> totals;
+    std::map<std::tuple<std::string, std::string, unsigned>, std::size_t> groups;
     std::unordered_map<std::string, std::unordered_set<std::string_view>> types;
     for (const auto& rule : rules) {
         totals.try_emplace(rule.category, 0);
@@ -986,6 +988,7 @@ std::vector<ArchiveCategory> previewArchiveRules(const std::filesystem::path& ar
         "SELECT code, quality, level, count(*) FROM items WHERE NOT EXISTS "
         "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id) GROUP BY code, quality, level");
     std::size_t unsorted = 0;
+    const std::string fallback = "Unsorted";
     while (counts.next()) {
         const auto code = counts.string(0);
         const auto quality = counts.integer(1);
@@ -999,10 +1002,18 @@ std::vector<ArchiveCategory> previewArchiveRules(const std::filesystem::path& ar
         });
         if (match == rules.end()) unsorted += count;
         else totals.at(match->category) += count;
+        if (includeItems) {
+            const auto& category = match == rules.end() ? fallback : match->category;
+            groups[{category, code, static_cast<unsigned>(quality)}] += count;
+        }
     }
-    std::vector<ArchiveCategory> result;
-    for (const auto& [category, count] : totals) result.push_back({category, count});
-    result.push_back({"Unsorted", unsorted});
+    ArchiveRulePreview result;
+    for (const auto& [category, count] : totals) result.categories.push_back({category, count});
+    result.categories.push_back({fallback, unsorted});
+    for (const auto& [key, count] : groups) {
+        const auto& [category, code, quality] = key;
+        result.items.push_back({category, code, quality, count});
+    }
     return result;
 }
 

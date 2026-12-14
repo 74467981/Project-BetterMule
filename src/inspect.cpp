@@ -383,7 +383,7 @@ int archiveSetRules(const fs::path& archive, const fs::path& rulesPath, const fs
         const auto rules = bettermule::parseArchiveRules(input);
         const auto tables = bettermule::GameTables::fromDirectory(tableDirectory);
         if (preview) {
-            for (const auto& category : bettermule::previewArchiveRules(archive, rules, tables)) {
+            for (const auto& category : bettermule::previewArchiveRules(archive, rules, tables).categories) {
                 std::cout << "category=" << std::quoted(category.name) << " items=" << category.count << '\n';
             }
         } else {
