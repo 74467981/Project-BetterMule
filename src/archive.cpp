@@ -964,14 +964,18 @@ void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables& 
 } // namespace
 
 ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
-                                       std::span<const ArchiveRule> rules, const GameTables& tables, bool includeItems)
+                                       std::span<const ArchiveRule> rules, const GameTables& tables, bool detailed)
 {
     validateArchiveRules(rules, tables);
-    std::map<std::string, std::size_t> totals;
-    std::map<std::tuple<std::string, std::string, unsigned>, std::size_t> groups;
+    struct Counts {
+        std::size_t count = 0, incoming = 0, outgoing = 0;
+    };
+    const std::string fallback = "Unsorted";
+    std::map<std::string, Counts> totals{{fallback, {}}};
+    std::map<std::tuple<std::string, std::string, unsigned>, Counts> groups;
     std::unordered_map<std::string, std::unordered_set<std::string_view>> types;
     for (const auto& rule : rules) {
-        totals.try_emplace(rule.category, 0);
+        totals.try_emplace(rule.category);
         if (!rule.type.empty()) {
             const auto [type, inserted] = types.try_emplace(rule.type);
             if (inserted) {
@@ -983,12 +987,13 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
     Database db(archive, SQLITE_OPEN_READONLY);
     db.execute("BEGIN");
     const auto version = checkSchema(db, false);
-    Statement counts(db, version == 1 ?
-        "SELECT code, quality, level, count(*) FROM items GROUP BY code, quality, level" :
-        "SELECT code, quality, level, count(*) FROM items WHERE NOT EXISTS "
+    Statement counts(db, detailed && version >= 5 ?
+        "SELECT code, quality, level, count(*), category FROM sorted_archive GROUP BY code, quality, level, category" :
+        version == 1 ?
+        "SELECT code, quality, level, count(*), 'Unsorted' FROM items GROUP BY code, quality, level" :
+        "SELECT code, quality, level, count(*), 'Unsorted' FROM items WHERE NOT EXISTS "
         "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id) GROUP BY code, quality, level");
-    std::size_t unsorted = 0;
-    const std::string fallback = "Unsorted";
+    ArchiveRulePreview result;
     while (counts.next()) {
         const auto code = counts.string(0);
         const auto quality = counts.integer(1);
@@ -1000,19 +1005,31 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
                 level >= rule.minLevel && level <= rule.maxLevel &&
                 (rule.type.empty() || types.at(rule.type).contains(code));
         });
-        if (match == rules.end()) unsorted += count;
-        else totals.at(match->category) += count;
-        if (includeItems) {
-            const auto& category = match == rules.end() ? fallback : match->category;
-            groups[{category, code, static_cast<unsigned>(quality)}] += count;
+        const auto& category = match == rules.end() ? fallback : match->category;
+        auto& next = totals.at(category);
+        next.count += count;
+        if (detailed) {
+            const auto current = counts.string(4);
+            auto& group = groups[{category, code, static_cast<unsigned>(quality)}];
+            group.count += count;
+            if (current != category) {
+                totals[current].outgoing += count;
+                next.incoming += count;
+                group.incoming += count;
+                result.moved += count;
+            }
         }
     }
-    ArchiveRulePreview result;
-    for (const auto& [category, count] : totals) result.categories.push_back({category, count});
-    result.categories.push_back({fallback, unsorted});
+    const auto append = [&](const std::string& category, const Counts& count) {
+        result.categories.push_back({category, count.count, count.incoming, count.outgoing});
+    };
+    for (const auto& [category, count] : totals) {
+        if (category != fallback) append(category, count);
+    }
+    append(fallback, totals.at(fallback));
     for (const auto& [key, count] : groups) {
         const auto& [category, code, quality] = key;
-        result.items.push_back({category, code, quality, count});
+        result.items.push_back({category, code, quality, count.count, count.incoming});
     }
     return result;
 }

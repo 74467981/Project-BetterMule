@@ -99,11 +99,18 @@ struct ArchiveRuleItemGroup {
     std::string category, code;
     unsigned quality;
     std::size_t count;
+    std::size_t incoming = 0;
+};
+
+struct ArchiveRuleCategory {
+    std::string name;
+    std::size_t count, incoming = 0, outgoing = 0;
 };
 
 struct ArchiveRulePreview {
-    std::vector<ArchiveCategory> categories;
+    std::vector<ArchiveRuleCategory> categories;
     std::vector<ArchiveRuleItemGroup> items;
+    std::size_t moved = 0;
 };
 
 struct ArchiveContents {
@@ -180,7 +187,7 @@ std::vector<ArchiveRule> parseArchiveRules(std::istream& input);
 std::string formatArchiveRules(std::span<const ArchiveRule> rules);
 ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
                                        std::span<const ArchiveRule> rules, const GameTables& tables,
-                                       bool includeItems = false);
+                                       bool detailed = false);
 void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
                      const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected = std::nullopt);
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);

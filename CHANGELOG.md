@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sorting rule previews now show current and draft totals, the number of items changing category, and how many items would enter or leave each category.
+
 - Added an interactive sorting rule preview with per-category counts by base item and quality.
 
 - Added an export folder picker and **Open last export** to the gold bank, for both new transfers and recovery.

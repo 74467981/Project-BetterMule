@@ -9,7 +9,7 @@
 namespace bettermule::desktop {
 
 struct RulePreviewDialog {
-    static constexpr int resource = 320, categories = 321, groups = 322, total = 323;
+    static constexpr int resource = 320, categories = 321, groups = 322, total = 323, changes = 324, overall = 325;
     const ArchiveRulePreview& data;
     const GameTables& tables;
 
@@ -17,14 +17,20 @@ struct RulePreviewDialog {
     {
         const auto list = GetDlgItem(dialog, categories);
         for (const auto& category : data.categories) {
-            const auto label = wide(category.name) + L" (" + std::to_wstring(category.count) + L")";
+            const auto current = category.count - category.incoming + category.outgoing;
+            auto label = wide(category.name) + L" (";
+            if (current != category.count) label += std::to_wstring(current) + L" → ";
+            label += std::to_wstring(category.count) + L")";
             SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         SendMessageW(list, LB_SETCURSEL, 0, 0);
+        const auto movement = data.moved == 1 ? L"1 item would change category" :
+            std::to_wstring(data.moved) + L" items would change category";
+        SetDlgItemTextW(dialog, overall, movement.c_str());
         const auto contents = GetDlgItem(dialog, groups);
         ListView_SetExtendedListViewStyle(contents, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-        constexpr std::array labels{L"Base item", L"Code", L"Quality", L"Count"};
-        constexpr std::array widths{150, 40, 61, 43};
+        constexpr std::array labels{L"Base item", L"Code", L"Quality", L"Count", L"Moving in"};
+        constexpr std::array widths{110, 36, 52, 40, 55};
         for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
             RECT width{0, 0, widths[i], 0};
             MapDialogRect(dialog, &width);
@@ -49,7 +55,7 @@ struct RulePreviewDialog {
             if (item.category != category.name) continue;
             const auto quality = item.quality < qualityNames.size() ? item.quality : 0;
             std::array cells{wide(tables.itemName(item.code)), wide(item.code),
-                             std::wstring{qualityNames[quality]}, std::to_wstring(item.count)};
+                             std::wstring{qualityNames[quality]}, std::to_wstring(item.count), std::to_wstring(item.incoming)};
             LVITEMW row{};
             row.mask = LVIF_TEXT;
             row.iItem = ListView_GetItemCount(contents);
@@ -62,8 +68,11 @@ struct RulePreviewDialog {
         SendMessageW(contents, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(contents, nullptr, TRUE);
         const auto label = wide(category.name) + L" · " + std::to_wstring(category.count) +
-            (category.count == 1 ? L" item" : L" items");
+            (category.count == 1 ? L" item in draft" : L" items in draft");
         SetDlgItemTextW(dialog, total, label.c_str());
+        const auto change = L"Moving in " + std::to_wstring(category.incoming) +
+            L"    ·    Moving out " + std::to_wstring(category.outgoing);
+        SetDlgItemTextW(dialog, changes, change.c_str());
     }
 
     static INT_PTR CALLBACK procedure(HWND dialog, UINT message, WPARAM w, LPARAM l)
