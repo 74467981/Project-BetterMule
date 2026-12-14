@@ -103,7 +103,8 @@ int main()
     assert(tables.namedCatalog(5)[0].catalogEntry && !tables.namedCatalog(5)[1].catalogEntry);
 
     const ArchiveRulePreview rulePreview{{{"Rings", 3, 1, 0}, {"Empty", 0, 0, 2}, {"Unsorted", 1, 1, 0}},
-        {{"Rings", "rin", 7, 2, 1}, {"Rings", "rin", 4, 1}, {"Unsorted", "rin", 2, 1, 1}}, 2};
+        {{"Rings", "rin", 7, 2, 1}, {"Rings", "rin", 4, 1}, {"Unsorted", "rin", 2, 1, 1}}, 2,
+        {{"Empty", "Rings", "rin", 7, 1}, {"Empty", "Unsorted", "rin", 2, 1}}};
     RulePreviewDialog ruleDialog{rulePreview, tables};
     const auto ruleWindow = CreateDialogParamW(GetModuleHandleW(nullptr),
         MAKEINTRESOURCEW(RulePreviewDialog::resource), nullptr, RulePreviewDialog::procedure,
@@ -125,6 +126,26 @@ int main()
     SendMessageW(ruleWindow, WM_COMMAND, MAKEWPARAM(RulePreviewDialog::categories, LBN_SELCHANGE), 0);
     assert(ListView_GetItemCount(groups) == 1);
     assert(readText(GetDlgItem(ruleWindow, RulePreviewDialog::total)) == L"Unsorted · 1 item in draft");
+    const auto selectRuleView = [&](RulePreviewDialog::View view) {
+        SendDlgItemMessageW(ruleWindow, RulePreviewDialog::view, CB_SETCURSEL, view, 0);
+        SendMessageW(ruleWindow, WM_COMMAND, MAKEWPARAM(RulePreviewDialog::view, CBN_SELCHANGE), 0);
+    };
+    selectRuleView(RulePreviewDialog::incoming);
+    assert(ListView_GetItemCount(groups) == 1);
+    wchar_t category[32]{};
+    ListView_GetItemText(groups, 0, 4, category, 32);
+    assert(std::wstring_view{category} == L"Empty");
+    selectRuleView(RulePreviewDialog::outgoing);
+    assert(ListView_GetItemCount(groups) == 0);
+    SendDlgItemMessageW(ruleWindow, RulePreviewDialog::categories, LB_SETCURSEL, 1, 0);
+    SendMessageW(ruleWindow, WM_COMMAND, MAKEWPARAM(RulePreviewDialog::categories, LBN_SELCHANGE), 0);
+    assert(ListView_GetItemCount(groups) == 2);
+    ListView_GetItemText(groups, 0, 4, category, 32);
+    assert(std::wstring_view{category} == L"Rings");
+    ListView_GetItemText(groups, 1, 4, category, 32);
+    assert(std::wstring_view{category} == L"Unsorted");
+    selectRuleView(RulePreviewDialog::draft);
+    assert(ListView_GetItemCount(groups) == 0);
     DestroyWindow(ruleWindow);
 
     const StackGrid grid{{10, 20, 343, 259}};

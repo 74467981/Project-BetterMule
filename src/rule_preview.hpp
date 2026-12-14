@@ -9,7 +9,9 @@
 namespace bettermule::desktop {
 
 struct RulePreviewDialog {
-    static constexpr int resource = 320, categories = 321, groups = 322, total = 323, changes = 324, overall = 325;
+    static constexpr int resource = 320, categories = 321, groups = 322, total = 323, changes = 324, overall = 325,
+                         view = 326;
+    enum View { draft, incoming, outgoing };
     const ArchiveRulePreview& data;
     const GameTables& tables;
 
@@ -24,6 +26,10 @@ struct RulePreviewDialog {
             SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         SendMessageW(list, LB_SETCURSEL, 0, 0);
+        for (const auto label : {L"Draft contents", L"Incoming by source", L"Outgoing by destination"}) {
+            SendDlgItemMessageW(dialog, view, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        }
+        SendDlgItemMessageW(dialog, view, CB_SETCURSEL, draft, 0);
         const auto movement = data.moved == 1 ? L"1 item would change category" :
             std::to_wstring(data.moved) + L" items would change category";
         SetDlgItemTextW(dialog, overall, movement.c_str());
@@ -49,21 +55,45 @@ struct RulePreviewDialog {
         if (selected >= data.categories.size()) return;
         const auto& category = data.categories[selected];
         const auto contents = GetDlgItem(dialog, groups);
+        const auto mode = SendDlgItemMessageW(dialog, view, CB_GETCURSEL, 0, 0);
+        const auto heading = mode == incoming ? L"From category" : mode == outgoing ? L"To category" : L"Moving in";
+        LVCOLUMNW column{};
+        column.mask = LVCF_TEXT;
+        column.pszText = const_cast<wchar_t*>(heading);
+        ListView_SetColumn(contents, 4, &column);
+        RECT width{0, 0, mode == draft ? 110 : 92, 0};
+        MapDialogRect(dialog, &width);
+        ListView_SetColumnWidth(contents, 0, width.right);
+        width.right = mode == draft ? 55 : 73;
+        MapDialogRect(dialog, &width);
+        ListView_SetColumnWidth(contents, 4, width.right);
         SendMessageW(contents, WM_SETREDRAW, FALSE, 0);
         ListView_DeleteAllItems(contents);
-        for (const auto& item : data.items) {
-            if (item.category != category.name) continue;
-            const auto quality = item.quality < qualityNames.size() ? item.quality : 0;
-            std::array cells{wide(tables.itemName(item.code)), wide(item.code),
-                             std::wstring{qualityNames[quality]}, std::to_wstring(item.count), std::to_wstring(item.incoming)};
+        const auto addRow = [&](const std::string& code, unsigned quality, std::size_t count, std::wstring detail) {
+            const auto qualityIndex = quality < qualityNames.size() ? quality : 0;
+            std::array cells{wide(tables.itemName(code)), wide(code),
+                             std::wstring{qualityNames[qualityIndex]}, std::to_wstring(count), std::move(detail)};
             LVITEMW row{};
             row.mask = LVIF_TEXT;
             row.iItem = ListView_GetItemCount(contents);
             row.pszText = cells.front().data();
             const auto inserted = ListView_InsertItem(contents, &row);
-            if (inserted < 0) continue;
+            if (inserted < 0) return;
             for (std::size_t i = 1; i < cells.size(); ++i)
                 ListView_SetItemText(contents, inserted, static_cast<int>(i), cells[i].data());
+        };
+        if (mode == draft) {
+            for (const auto& item : data.items) {
+                if (item.category == category.name)
+                    addRow(item.code, item.quality, item.count, std::to_wstring(item.incoming));
+            }
+        } else {
+            for (const auto& move : data.moves) {
+                if (mode == incoming && move.to == category.name)
+                    addRow(move.code, move.quality, move.count, wide(move.from));
+                if (mode == outgoing && move.from == category.name)
+                    addRow(move.code, move.quality, move.count, wide(move.to));
+            }
         }
         SendMessageW(contents, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(contents, nullptr, TRUE);
@@ -90,7 +120,8 @@ struct RulePreviewDialog {
                     EndDialog(dialog, IDCANCEL);
                     return TRUE;
                 }
-                if (LOWORD(w) == categories && HIWORD(w) == LBN_SELCHANGE) {
+                if ((LOWORD(w) == categories && HIWORD(w) == LBN_SELCHANGE) ||
+                    (LOWORD(w) == view && HIWORD(w) == CBN_SELCHANGE)) {
                     state->refresh(dialog);
                     return TRUE;
                 }

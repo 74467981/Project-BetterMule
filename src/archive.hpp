@@ -107,10 +107,17 @@ struct ArchiveRuleCategory {
     std::size_t count, incoming = 0, outgoing = 0;
 };
 
+struct ArchiveRuleMove {
+    std::string from, to, code;
+    unsigned quality;
+    std::size_t count;
+};
+
 struct ArchiveRulePreview {
     std::vector<ArchiveRuleCategory> categories;
     std::vector<ArchiveRuleItemGroup> items;
     std::size_t moved = 0;
+    std::vector<ArchiveRuleMove> moves;
 };
 
 struct ArchiveContents {

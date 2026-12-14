@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added incoming and outgoing views to sorting rule previews, showing the other category for each group of items that would move.
+
 - Sorting rule previews now show current and draft totals, the number of items changing category, and how many items would enter or leave each category.
 
 - Added an interactive sorting rule preview with per-category counts by base item and quality.

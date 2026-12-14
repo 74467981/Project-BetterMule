@@ -973,6 +973,7 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
     const std::string fallback = "Unsorted";
     std::map<std::string, Counts> totals{{fallback, {}}};
     std::map<std::tuple<std::string, std::string, unsigned>, Counts> groups;
+    std::map<std::tuple<std::string, std::string, std::string, unsigned>, std::size_t> moves;
     std::unordered_map<std::string, std::unordered_set<std::string_view>> types;
     for (const auto& rule : rules) {
         totals.try_emplace(rule.category);
@@ -1017,6 +1018,7 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
                 next.incoming += count;
                 group.incoming += count;
                 result.moved += count;
+                moves[{current, category, code, static_cast<unsigned>(quality)}] += count;
             }
         }
     }
@@ -1030,6 +1032,10 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
     for (const auto& [key, count] : groups) {
         const auto& [category, code, quality] = key;
         result.items.push_back({category, code, quality, count.count, count.incoming});
+    }
+    for (const auto& [key, count] : moves) {
+        const auto& [from, to, code, quality] = key;
+        result.moves.push_back({from, to, code, quality, count});
     }
     return result;
 }
