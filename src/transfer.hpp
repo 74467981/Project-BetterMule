@@ -53,12 +53,13 @@ TransferResult transferItem(SaveBytes character, SaveBytes stash,
                             std::size_t itemNumber, const GameTables* tables = nullptr);
 SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
                                CharacterDestination destination, const GameTables* tables,
-                               WithdrawalPreview* preview = nullptr);
+                               WithdrawalPreview* preview = nullptr, unsigned version = 105);
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
                                             std::size_t tabNumber, const GameTables* tables,
-                                            WithdrawalPreview* preview = nullptr);
+                                            WithdrawalPreview* preview = nullptr, unsigned version = 105);
 SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNumber,
-                                               std::span<const std::size_t> indices, const GameTables* tables);
+                                               std::span<const std::size_t> indices, const GameTables* tables,
+                                               unsigned version = 105);
 bool canExtractSharedStack(const ItemRecord& item, const GameTables* tables);
 SharedStackExtraction extractSharedStack(SaveBytes stash, std::size_t tabNumber, std::size_t itemNumber,
                                          std::size_t quantity, const GameTables* tables);

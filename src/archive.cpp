@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 
 namespace bettermule {
 namespace {
@@ -394,9 +395,9 @@ ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::st
 } // namespace
 
 static SharedStashExtraction extractCharacterBatch(SaveBytes character, std::vector<std::size_t>& indices,
-                                                   const GameTables* tables)
+                                                   const GameTables* tables, unsigned version = 105)
 {
-    auto list = readCharacterItems(character, 105, tables);
+    auto list = readCharacterItems(character, version, tables);
     if (!list.stoppedAt.empty()) {
         throw std::runtime_error("Character item list is incomplete (" + std::string{list.stoppedAt} + ")");
     }
@@ -438,18 +439,24 @@ DirectMove planDirectMove(const std::filesystem::path& source, std::size_t sourc
     if (!same) move.files.push_back({target, readSave(target), {}});
     auto& from = move.files.front();
     auto& to = move.files.back();
-    const auto profile = [](const MoveFile& file, std::size_t tab) {
+    const auto format = [](const MoveFile& file, std::size_t tab) -> std::pair<CharacterProfile, unsigned> {
         const auto name = checkedFilename(file.path.filename(), !tab);
-        if (!tab) return offlineCharacterProfile(file.original);
+        if (!tab) return {sharedStashProfile(expectedStashName(file.original)), validateCharacterHeader(file.original)};
         const auto mode = sharedStashProfile(name);
         const auto tabs = readStashTabs(file.original);
         if (tab > tabs.size() || (tabs[tab - 1].type == 1 && mode.era != 3)) {
             throw std::runtime_error("Invalid shared tab for this era");
         }
-        return mode;
+        const auto version = tabs[tab - 1].version;
+        if (version == 99 && mode.era != 2)
+            throw std::runtime_error("A v99 shared stash must use its original Expansion filename");
+        return {mode, version};
     };
-    const auto a = profile(from, sourceTab), b = profile(to, targetTab);
+    const auto [a, version] = format(from, sourceTab);
+    const auto [b, targetVersion] = format(to, targetTab);
     if (a.era != b.era || a.hardcore != b.hardcore) throw std::runtime_error("Era and mode must match");
+    if (version != targetVersion || (version != 99 && version != 105))
+        throw std::runtime_error("Direct moves require matching v99 or v105 item formats");
     if (!sourceTab && !targetTab && source.filename() == target.filename()) {
         throw std::runtime_error("Choose characters with different filenames");
     }
@@ -457,7 +464,7 @@ DirectMove planDirectMove(const std::filesystem::path& source, std::size_t sourc
         page != CharacterDestination::cube) throw std::runtime_error("Invalid character storage");
 
     std::vector<SaveBuffer> records;
-    if (sourceTab && readStashTabs(from.original)[sourceTab - 1].type == 1) {
+    if (version == 105 && sourceTab && readStashTabs(from.original)[sourceTab - 1].type == 1) {
         if (indices.size() != 1) throw std::runtime_error("Select one source stack");
         auto stack = extractSharedStack(from.original, sourceTab, indices.front(), quantity, &tables);
         records.assign(quantity, stack.unit);
@@ -465,8 +472,8 @@ DirectMove planDirectMove(const std::filesystem::path& source, std::size_t sourc
     } else {
         if (quantity != 1) throw std::runtime_error("Quantity applies only to stacks");
         std::ranges::sort(indices);
-        auto batch = sourceTab ? extractSharedStashItems(from.original, sourceTab, indices, &tables)
-                               : extractCharacterBatch(from.original, indices, &tables);
+        auto batch = sourceTab ? extractSharedStashItems(from.original, sourceTab, indices, &tables, version)
+                               : extractCharacterBatch(from.original, indices, &tables, version);
         for (auto index : indices) {
             const auto& item = batch.items.items[index - 1];
             checkItem(item, &tables);
@@ -477,8 +484,8 @@ DirectMove planDirectMove(const std::filesystem::path& source, std::size_t sourc
     }
     const auto place = [&](WithdrawalPreview* preview) {
         if (targetTab) return insertArchivedItemsInSharedStash(same ? from.edited : to.original,
-                                                               records, targetTab, &tables, preview);
-        return insertArchivedItems(to.original, records, page, &tables, preview);
+                                                               records, targetTab, &tables, preview, version);
+        return insertArchivedItems(to.original, records, page, &tables, preview, version);
     };
     place(&move.preview);
     to.edited = place(nullptr);

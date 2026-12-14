@@ -420,7 +420,7 @@ SaveBuffer fillStacks(SaveBytes stash, const StashTab& tab, SaveBytes body, cons
 
 SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
                            std::span<const SaveBuffer> records, unsigned page,
-                           bool shared, const GameTables* tables, WithdrawalPreview* preview)
+                           bool shared, const GameTables* tables, WithdrawalPreview* preview, unsigned version)
 {
     if (records.size() > std::numeric_limits<std::uint16_t>::max() - list.declaredCount) {
         throw std::runtime_error("Destination item count is at the format limit");
@@ -432,7 +432,7 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
     SaveBuffer edited;
     if (!preview) edited.assign(destination.begin(), destination.begin() + list.endOffset);
     for (const auto& record : records) {
-        const auto item = readArchivedItem(record, tables);
+        const auto item = readArchivedItem(record, tables, version);
         if (!canPlaceArchiveItem(item)) {
             throw std::runtime_error("Archived item position or stack is unsupported: " + item.code);
         }
@@ -465,9 +465,10 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
 } // namespace
 
 SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> records,
-                               CharacterDestination destination, const GameTables* tables, WithdrawalPreview* preview)
+                               CharacterDestination destination, const GameTables* tables, WithdrawalPreview* preview,
+                               unsigned version)
 {
-    const auto list = readCharacterItems(character, transferVersion, tables);
+    const auto list = readCharacterItems(character, version, tables);
     requireComplete(list, "Character");
     const auto page = static_cast<unsigned>(destination);
     if (destination == CharacterDestination::cube &&
@@ -477,33 +478,35 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
         })) {
         throw std::runtime_error("The character must have the Horadric Cube in inventory or personal stash");
     }
-    auto edited = fillFromArchive(character, list, records, page, false, tables, preview);
+    auto edited = fillFromArchive(character, list, records, page, false, tables, preview, version);
     if (!preview) updateCharacterHeader(edited);
     return edited;
 }
 
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
-                                            std::size_t tabNumber, const GameTables* tables, WithdrawalPreview* preview)
+                                            std::size_t tabNumber, const GameTables* tables, WithdrawalPreview* preview,
+                                            unsigned version)
 {
     const auto tab = selectedStashTab(stash, tabNumber);
-    const bool stacks = writableStackTab(tab);
-    if (!stacks) requireWritableNormalTab(tab, transferVersion);
+    const bool stacks = version == transferVersion && writableStackTab(tab);
+    if (!stacks) requireWritableNormalTab(tab, version);
     if (stacks && !tables) throw std::runtime_error("Stack withdrawals require matching game tables");
     const auto body = stashTabContents(stash, tab);
-    const auto list = readStashItems(body, transferVersion, tables);
+    const auto list = readStashItems(body, version, tables);
     requireComplete(list, "Shared stash tab");
     if (stacks) return fillStacks(stash, tab, body, list, records, *tables, preview);
-    auto edited = fillFromArchive(body, list, records, stashPage, true, tables, preview);
+    auto edited = fillFromArchive(body, list, records, stashPage, true, tables, preview, version);
     return preview ? SaveBuffer{} : replaceStashContents(stash, tab, edited);
 }
 
 SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNumber,
-                                               std::span<const std::size_t> indices, const GameTables* tables)
+                                               std::span<const std::size_t> indices, const GameTables* tables,
+                                               unsigned version)
 {
     const auto tab = selectedStashTab(stash, tabNumber);
-    requireWritableNormalTab(tab, transferVersion);
+    requireWritableNormalTab(tab, version);
     const auto body = stashTabContents(stash, tab);
-    auto list = readStashItems(body, transferVersion, tables);
+    auto list = readStashItems(body, version, tables);
     requireComplete(list, "Shared stash tab");
     if (indices.empty() || indices.front() == 0 || indices.back() > list.items.size() ||
         !std::ranges::is_sorted(indices) || std::ranges::adjacent_find(indices) != indices.end()) {

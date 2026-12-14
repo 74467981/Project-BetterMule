@@ -1213,6 +1213,38 @@ def check_direct_moves(executable, root):
     assert (returned / "saves" / stash.name).read_bytes() == original[2]
     assert hero.read_bytes() == hero_data and stash.read_bytes() == original[2]
 
+    old_hero = root / "LegacyBatch.d2s"
+    old_dir = root / "direct-legacy"
+    old_dir.mkdir()
+    old_stash = old_dir / "SharedStashSoftCoreV2.d2i"
+    old_rune = compact_rune(99, mode=6, page=0, x=0, y=0)
+    old_gear = (extended_armor(version=99) + old_rune, compact_gem(99, x=2, y=0))
+    old_hero_data = character(99, old_gear)
+    old_empty = stash_tab(0, 99, item_list(), format=1)
+    old_neighbor = stash_tab(0, 99, item_list(compact_rune(99)), format=1)
+    old_hero.write_bytes(old_hero_data)
+    old_stash.write_bytes(old_empty + old_neighbor)
+    preview = move(old_hero, "character", "1,2", "1", old_stash, "1", "--preview")
+    assert preview.returncode == 0 and preview.stdout.splitlines() == ["cap x=0 y=0", "gcv x=2 y=0"], preview
+    old_out = old_dir / "forward"
+    moved = move(old_hero, "character", "1,2", "1", old_stash, "1", old_out)
+    assert moved.returncode == 0, moved.stderr
+    assert (old_out / "saves" / old_hero.name).read_bytes() == character(99, ())
+    assert (old_out / "saves" / old_stash.name).read_bytes() == (
+        stash_tab(0, 99, item_list(*old_gear), format=1) + old_neighbor
+    )
+    old_return = old_dir / "return"
+    moved = move(old_out / "saves" / old_stash.name, "1", "1,2", "1",
+                 old_out / "saves" / old_hero.name, "personal-stash", old_return)
+    assert moved.returncode == 0, moved.stderr
+    assert (old_return / "saves" / old_hero.name).read_bytes() == old_hero_data
+    assert (old_return / "saves" / old_stash.name).read_bytes() == old_empty + old_neighbor
+    assert old_hero.read_bytes() == old_hero_data and old_stash.read_bytes() == old_empty + old_neighbor
+    recipient.write_bytes(character(105, (), era=2))
+    mixed = move(old_stash, "2", "1", "1", recipient, "inventory", blocked)
+    assert mixed.returncode == 1 and "matching v99 or v105 item formats" in mixed.stderr, mixed
+    assert not blocked.exists()
+
 
 def check_cube_archive(executable, root):
     tables = root / "tables"

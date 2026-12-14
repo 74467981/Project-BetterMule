@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added direct batch moves for v99 Expansion saves to the command-line inspector. The preview and export check that both endpoints use the same item version.
+
 - Verified a direct two-item batch from a v105 character to the shared stash and back in D2R 3.0.91735. Added an automated round-trip check for equipment with different socket contents.
 
 - Verified a mixed archive withdrawal into Warlock rune and gem stacks in D2R 3.0.91735, including adding to an existing stack, creating new stacks and checking the quantities after the game saved.

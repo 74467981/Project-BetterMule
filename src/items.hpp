@@ -80,7 +80,7 @@ CharacterOtherItems readCharacterOtherItems(SaveBytes bytes, unsigned version, c
                                            const GameTables* tables = nullptr);
 ItemList readStashItems(SaveBytes bytes, unsigned version, const GameTables* tables = nullptr);
 ItemList readGoMuleItems(SaveBytes bytes, unsigned era, const GameTables& tables);
-ItemRecord readArchivedItem(SaveBytes bytes, const GameTables* tables);
+ItemRecord readArchivedItem(SaveBytes bytes, const GameTables* tables, unsigned version = 105);
 bool canPlaceArchiveItem(const ItemRecord& item);
 
 } // namespace bettermule

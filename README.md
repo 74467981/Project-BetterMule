@@ -212,7 +212,7 @@ Put transparent item PNGs in the `items` folder. For a numbered ring variant, us
 
 Use the exported files together for subsequent moves. Mixing the old source with the new destination can duplicate items. Direct moves bypass SQLite and its history. The entire batch must fit, both saves must match in era and hardcore mode, and both inputs must still match the preview at export time. Transfers between separate shared stash files are unsupported.
 
-The CLI accepts one-based item indexes and tab numbers. Use `character` as the source location for a hero, and `inventory`, `personal-stash` or `cube` as a hero destination. Quantity is 1 for a selection of loose items. This example previews moving two units from stack 12 on tab 10 to tab 2 of the same test stash, then exports the result.
+The CLI also supports direct batches between offline v99 Expansion characters and ordinary v99 stash tabs. Both endpoints must use the same item format, era and mode, and the tables must match that version. The CLI accepts one-based item indexes and tab numbers. Use `character` as the source location for a hero, and `inventory`, `personal-stash` or `cube` as a hero destination. Quantity is 1 for a selection of loose items. This v105 example previews moving two units from stack 12 on tab 10 to tab 2 of the same test stash, then exports the result.
 
 ```powershell
 $stash = 'test\ModernSharedStashSoftCoreV2.d2i'
@@ -223,6 +223,8 @@ $stash = 'test\ModernSharedStashSoftCoreV2.d2i'
 Each CLI invocation reads the files anew. Moving two runes out and back on the public D2SSharp v105 fixture reproduced the original file byte for byte.
 
 An isolated D2R 3.0.91735 test moved a runeword polearm and a socketed staff from a v105 character's personal stash to the second shared page. The game saved them on that page. BetterMule then used the game's saved pair to return both items to the personal stash. After the second in-game save, the shared page was empty and the two items retained their decoded properties and all five socket contents.
+
+D2R 1.5.73090 loaded a v99 batch containing runeword armor and an Um rune on the third shared page. The game saved both items there. BetterMule read the saved pair, returned both items to the character's personal stash and preserved the two items that were already on the shared page.
 
 After building the desktop resources and CascLib, run the Windows preview test with a hidden dialog and an in-memory bitmap.
 
@@ -349,7 +351,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 
 | Workflow | BetterMule status |
 |---|---|
-| Character and stash management | Direct v105 batch moves between characters, between a character and shared storage, and between tabs of one stash, including rune and gem stacks. Equipment, belt, corpse and mercenary views are read-only. |
+| Character and stash management | Direct v105 batch moves between characters, between a character and shared storage, and between tabs of one stash, including rune and gem stacks. The CLI also supports v99 direct batches. Equipment, belt, corpse and mercenary views are read-only. |
 | Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles and game-format overflow export remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Gold bank with separate profile balances and recoverable exports. Text reports for save views and archive results, plus unique and set collection progress by profile from the loaded game tables. |
