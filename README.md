@@ -220,7 +220,9 @@ $stash = 'test\ModernSharedStashSoftCoreV2.d2i'
 .\build\bettermule-inspect.exe --move-batch $stash 10 12 2 $stash 2 'test\moved' --tables 'C:\path\to\excel'
 ```
 
-Each CLI invocation reads the files anew. Moving two runes out and back on the public D2SSharp v105 fixture reproduced the original file byte for byte. In-game verification of direct batches is pending.
+Each CLI invocation reads the files anew. Moving two runes out and back on the public D2SSharp v105 fixture reproduced the original file byte for byte.
+
+An isolated D2R 3.0.91735 test moved a runeword polearm and a socketed staff from a v105 character's personal stash to the second shared page. The game saved them on that page. BetterMule then used the game's saved pair to return both items to the personal stash. After the second in-game save, the shared page was empty and the two items retained their decoded properties and all five socket contents.
 
 After building the desktop resources and CascLib, run the Windows preview test with a hidden dialog and an in-memory bitmap.
 

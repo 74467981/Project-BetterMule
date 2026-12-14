@@ -1193,6 +1193,26 @@ def check_direct_moves(executable, root):
     assert move(hero, "character", "1", "1", recipient, "inventory", blocked).returncode == 1
     assert not blocked.exists()
 
+    # A two-item batch must keep each parent record paired with its own socket contents.
+    rune = compact_rune(105, mode=6, page=0, x=0, y=0, stack=None)
+    gem = compact_gem(105, mode=6, page=0, x=0, y=0, stack=None)
+    gear = (extended_armor(sockets=1) + rune, extended_armor(x=2, sockets=2) + gem)
+    hero_data = character(105, gear)
+    hero.write_bytes(hero_data)
+    geared_stash = root / "direct-equipment"
+    moved = move(hero, "character", "1,2", "1", stash, "1", geared_stash)
+    assert moved.returncode == 0, moved.stderr
+    outgoing_hero = geared_stash / "saves" / hero.name
+    outgoing_stash = geared_stash / "saves" / stash.name
+    assert outgoing_hero.read_bytes() == character(105, [])
+    assert outgoing_stash.read_bytes() == stash_tab(0, 105, item_list(*gear)) + stacks
+    returned = root / "direct-equipment-return"
+    moved = move(outgoing_stash, "1", "1,2", "1", outgoing_hero, "personal-stash", returned)
+    assert moved.returncode == 0, moved.stderr
+    assert (returned / "saves" / hero.name).read_bytes() == hero_data
+    assert (returned / "saves" / stash.name).read_bytes() == original[2]
+    assert hero.read_bytes() == hero_data and stash.read_bytes() == original[2]
+
 
 def check_cube_archive(executable, root):
     tables = root / "tables"
