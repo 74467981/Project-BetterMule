@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an export folder picker and **Open last export** to the gold bank, for both new transfers and recovery.
+
 - Added **Choose parent...** to direct-move previews. After export, both storage windows identify the copies they are showing.
 
 - Added **Choose parent…** to storage windows. A successful deposit labels the loaded save as an exported copy.

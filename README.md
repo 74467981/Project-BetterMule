@@ -159,6 +159,8 @@ Open an archive and choose **Gold bank**. Enter the path to a local character sa
 
 The archive keeps exact decimal balances for Expansion Softcore, Expansion Hardcore, Warlock Softcore, and Warlock Hardcore. The bank has no game-defined storage limit. Each transfer records the balance change and an edited save copy in one transaction. If an export fails, select its entry under **Recorded transfers** and use **Export saved copy** with a new folder. Use the exported copy for later operations. BetterMule treats byte-identical input as the same snapshot.
 
+Use **Choose parent…** to suggest a fresh folder for a gold transfer or recovery. **Open last export** opens the resulting copy and selects the corresponding shared tab when applicable.
+
 Character transfers support offline v105 saves. BetterMule uses a conservative wallet ceiling of 10,000 gold per character level and a personal stash ceiling of 2.5 million. Shared stash transfers support ordinary writable tabs in v99 and the first ordinary tab in v105. The app uses a 2.5 million withdrawal ceiling per v99 tab and a conservative 2.5 million combined ceiling for v105 until its higher in-game cap has been verified. These ceilings apply to writing game saves.
 
 ```powershell

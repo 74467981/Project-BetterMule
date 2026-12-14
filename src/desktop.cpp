@@ -54,7 +54,8 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                pinRange, showRanges, loadFilter, saveFilter, deleteFilter, previewImport, browseImportTables,
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
                exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks,
-               chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput };
+               chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput,
+               browseGoldOutput, openGoldCopy };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -523,6 +524,8 @@ private:
         goldWithdraw_ = makeControl(0, L"BUTTON", L"Withdraw from bank", WS_TABSTOP | BS_PUSHBUTTON, goldWithdraw);
         goldOutLabel_ = makeControl(0, L"STATIC", L"New export folder", SS_LEFT);
         goldOut_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
+        goldOutBrowse_ = makeControl(0, L"BUTTON", L"Choose parent…", WS_TABSTOP | BS_PUSHBUTTON, browseGoldOutput);
+        goldOpenCopy_ = makeControl(0, L"BUTTON", L"Open last export", WS_TABSTOP | BS_PUSHBUTTON, openGoldCopy);
         goldHistoryLabel_ = makeControl(0, L"STATIC", L"Recorded transfers", SS_LEFT);
         goldHistory_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST);
         goldRecover_ = makeControl(0, L"BUTTON", L"Export saved copy", WS_TABSTOP | BS_PUSHBUTTON, goldRecover);
@@ -588,6 +591,7 @@ private:
                                     historyKindLabel_, historyKind_,
                                     goldButton_, goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
                                     goldAmountLabel_, goldAmount_, goldDeposit_, goldWithdraw_, goldOutLabel_, goldOut_,
+                                    goldOutBrowse_, goldOpenCopy_,
                                     goldHistoryLabel_, goldHistory_, goldRecover_, goldBalanceLabel_, goldBalance_,
                                     goldStatus_, backupButton_, backupBack_, backupFolderLabel_, backupFolder_,
                                     backupRun_, backupStatus_}) {
@@ -743,6 +747,7 @@ private:
         ListView_SetColumnWidth(historyList_, 3, scaled(66));
 
         MoveWindow(goldBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
+        MoveWindow(goldOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34), TRUE);
         place(goldFileLabel_, 22, 116, scaled(168), scaled(25));
         place(goldFile_, 193, 108, right - scaled(349), scaled(31));
         MoveWindow(goldRead_, right - scaled(146), scaled(108), scaled(146), scaled(31), TRUE);
@@ -755,7 +760,8 @@ private:
         place(goldDeposit_, 365, 192, scaled(147), scaled(31));
         place(goldWithdraw_, 522, 192, scaled(156), scaled(31));
         place(goldOutLabel_, 22, 242, scaled(168), scaled(25));
-        place(goldOut_, 193, 234, right - scaled(193), scaled(31));
+        place(goldOut_, 193, 234, right - scaled(329), scaled(31));
+        MoveWindow(goldOutBrowse_, right - scaled(128), scaled(234), scaled(128), scaled(31), TRUE);
         place(goldHistoryLabel_, 22, 284, scaled(168), scaled(25));
         place(goldHistory_, 193, 276, right - scaled(359), scaled(240));
         MoveWindow(goldRecover_, right - scaled(156), scaled(276), scaled(156), scaled(31), TRUE);
@@ -978,10 +984,11 @@ private:
     {
         for (const auto control : {goldBack_, goldFileLabel_, goldFile_, goldRead_, goldTabLabel_, goldTab_,
                                     goldAmountLabel_, goldAmount_, goldDeposit_, goldWithdraw_, goldOutLabel_, goldOut_,
-                                    goldHistoryLabel_, goldHistory_, goldRecover_, goldBalanceLabel_, goldBalance_,
+                                    goldOutBrowse_, goldHistoryLabel_, goldHistory_, goldRecover_, goldBalanceLabel_, goldBalance_,
                                     goldStatus_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
+        ShowWindow(goldOpenCopy_, visible && lastGoldExport_ ? SW_SHOW : SW_HIDE);
     }
 
     void refreshGoldHistory()
@@ -1061,6 +1068,7 @@ private:
     void openGoldBank()
     {
         if (path_.empty() || !browsing()) return;
+        lastGoldExport_.reset();
         refreshGoldHistory();
         clearGoldPreview();
         goldVisible_ = true;
@@ -1070,18 +1078,24 @@ private:
         SetFocus(goldFile_);
     }
 
-    fs::path exportGold(std::int64_t batch, const fs::path& output)
+    fs::path exportGold(std::int64_t batch, std::int64_t target, const fs::path& output)
     {
-        return publishArchiveCopy(bettermule::readGoldExport(path_, batch), output);
+        const auto exported = publishArchiveCopy(bettermule::readGoldExport(path_, batch), output);
+        auto tables = readPath(tables_);
+        if (tables.empty()) tables = readPath(withdrawalTables_);
+        lastGoldExport_ = ExportedCopy{exported, std::move(tables), target > 0 ? static_cast<std::size_t>(target) : 0};
+        ShowWindow(goldOpenCopy_, SW_SHOW);
+        return exported;
     }
 
     void recoverGoldCopy()
     {
+        if (!goldVisible_) return;
         const auto index = static_cast<std::size_t>(SendMessageW(goldHistory_, CB_GETCURSEL, 0, 0));
         if (index >= goldTransfers_.size()) return;
-        const auto batch = goldTransfers_[index].batch;
-        const auto exported = exportGold(batch, newExportFolder(goldOut_));
-        const auto message = L"Gold transfer " + std::to_wstring(batch) + L" exported.\r\n" + exported.wstring();
+        const auto& entry = goldTransfers_[index];
+        const auto exported = exportGold(entry.batch, entry.target, fs::absolute(newExportFolder(goldOut_)));
+        const auto message = L"Gold transfer " + std::to_wstring(entry.batch) + L" exported.\r\n" + exported.wstring();
         SetWindowTextW(goldStatus_, message.c_str());
     }
 
@@ -1091,7 +1105,7 @@ private:
         if (index >= goldTabs_.size()) return;
         const auto target = goldTabs_[index].id;
         const auto input = readPath(goldFile_);
-        const auto output = newExportFolder(goldOut_);
+        const auto output = fs::absolute(newExportFolder(goldOut_));
         const auto amountText = readText(goldAmount_);
         if (amountText.empty() || amountText.size() > 10 ||
             !std::ranges::all_of(amountText, [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
@@ -1114,7 +1128,7 @@ private:
         SetWindowTextW(goldBalance_, wide(result.balance).c_str());
         fs::path exported;
         try {
-            exported = exportGold(result.batch, output);
+            exported = exportGold(result.batch, target, output);
         } catch (const std::exception& error) {
             const auto message = L"Gold transfer " + std::to_wstring(result.batch) +
                 L" was recorded. Choose a new folder and export its saved copy.\r\n" + wide(error.what());
@@ -2777,6 +2791,12 @@ private:
             case browseHistoryOutput:
                 if (historyVisible_) chooseExportParent(historyOut_, L"BetterMule-recovery");
                 return 0;
+            case browseGoldOutput:
+                if (goldVisible_) chooseExportParent(goldOut_, L"BetterMule-gold");
+                return 0;
+            case openGoldCopy:
+                if (goldVisible_ && lastGoldExport_) openExportedCopy(*lastGoldExport_);
+                return 0;
             case openWithdrawalCopy: openLastWithdrawalCopy(); return 0;
             case browseRuleTables: bettermule::desktop::browseGameFolder(window_, rulesTables_); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
@@ -3016,11 +3036,13 @@ private:
     fs::path lastExportParent_;
     HWND goldButton_{}, goldBack_{}, goldFileLabel_{}, goldFile_{}, goldRead_{}, goldTabLabel_{}, goldTab_{},
          goldAmountLabel_{}, goldAmount_{}, goldDeposit_{}, goldWithdraw_{}, goldOutLabel_{}, goldOut_{},
+         goldOutBrowse_{}, goldOpenCopy_{},
          goldHistoryLabel_{}, goldHistory_{}, goldRecover_{}, goldBalanceLabel_{}, goldBalance_{}, goldStatus_{};
     bool goldVisible_ = false;
     bettermule::SaveBuffer goldSnapshot_;
     std::vector<GoldTarget> goldTabs_;
     std::vector<bettermule::GoldTransferEntry> goldTransfers_;
+    std::optional<ExportedCopy> lastGoldExport_;
     bool rulesVisible_ = false;
     std::vector<bettermule::ArchiveRule> openedRules_;
     bool importVisible_ = false;
