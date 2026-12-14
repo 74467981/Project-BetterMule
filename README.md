@@ -204,7 +204,7 @@ Put transparent item PNGs in the `items` folder. For a numbered ring variant, us
 
 ## Move items between storage windows
 
-1. Open two different offline v105 characters or one character and its matching shared stash. For a transfer between tabs of the same stash, open it once. Keep the original shared stash filename and use the same game tables in both windows.
+1. Open two different offline characters or one character and its matching shared stash. Use v99 Expansion on both sides or v105 on both sides. For a transfer between tabs of the same stash, open it once. Keep the original shared stash filename and use the same game tables in both windows.
 2. Select items in the source grid, or select one rune or gem stack and specify **Quantity**. Clear any selection in the receiving window.
 3. Drag an item onto a visible storage grid in another window, or click **Move to...** to choose a destination. Drag a marked item to move the entire selection. Drag an unmarked item to move just that item, or one unit from an unmarked stack. Press **Esc** during a drag to cancel. Use **Move to...** when moving between tabs of the same stash. Cube placement requires an existing cube. A Warlock stack tab accepts loose runes and gems together.
 4. Review the destination. For a drag, the drop point picks the container and BetterMule chooses available cells. Blue cells show incoming items, gray cells are occupied, and the report lists each placement. For stacks, the preview shows the existing count, addition and final total.
@@ -351,7 +351,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 
 | Workflow | BetterMule status |
 |---|---|
-| Character and stash management | Direct v105 batch moves between characters, between a character and shared storage, and between tabs of one stash, including rune and gem stacks. The CLI also supports v99 direct batches. Equipment, belt, corpse and mercenary views are read-only. |
+| Character and stash management | Direct v99 and v105 batch moves between characters, between a character and shared storage, and between tabs of one stash. v105 also supports rune and gem stacks. Equipment, belt, corpse and mercenary views are read-only. |
 | Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles and game-format overflow export remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Gold bank with separate profile balances and recoverable exports. Text reports for save views and archive results, plus unique and set collection progress by profile from the loaded game tables. |

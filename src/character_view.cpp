@@ -64,6 +64,7 @@ struct CharacterSnapshot {
     fs::path tableDirectory;
     SaveBuffer bytes;
     GameTables tables;
+    unsigned version;
 };
 
 struct PendingDeposit {
@@ -363,11 +364,12 @@ private:
         place(characterPage_, fieldLeft, scale(135), scale(210), scale(170));
         for (auto control : {stackCategory_, stackBack_, stackNext_, stackPageLabel_})
             ShowWindow(control, view_ == View::stacks ? SW_SHOW : SW_HIDE);
-        const bool depositing = canDeposit();
-        ShowWindow(move_, depositing ? SW_SHOW : SW_HIDE);
+        const bool depositing = canDeposit(), moving = canMove();
+        const bool moveOnly = moving && !depositing;
+        ShowWindow(move_, moving ? SW_SHOW : SW_HIDE);
         place(move_, right - scale(175), scale(135), scale(175), scale(31));
         const bool stackDeposit = depositing && view_ == View::stacks;
-        ShowWindow(bulk_, depositing && !stackDeposit ? SW_SHOW : SW_HIDE);
+        ShowWindow(bulk_, moving && !stackDeposit ? SW_SHOW : SW_HIDE);
         place(bulk_, right - scale(304), scale(135), scale(121), scale(31));
         ShowWindow(quantityLabel_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(quantity_, stackDeposit ? SW_SHOW : SW_HIDE);
@@ -375,10 +377,10 @@ private:
         for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, outputBrowse_, deposit_}) {
             ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
         }
-        ShowWindow(clearMarks_, depositing && !stackDeposit ? SW_SHOW : SW_HIDE);
+        ShowWindow(clearMarks_, moving && !stackDeposit ? SW_SHOW : SW_HIDE);
         if (shared_) {
             place(tabLabel_, left, scale(142), scale(144), scale(26));
-            const auto reserved = depositing && !stackDeposit ? scale(312) : 0;
+            const auto reserved = moving && !stackDeposit ? scale(312) : 0;
             place(tabChoice_, fieldLeft, scale(135), std::min(right - fieldLeft - reserved, scale(294)), scale(260));
             const int split = origins_[1].x;
             const int height = static_cast<int>(area.bottom) - top - scale(22);
@@ -390,7 +392,8 @@ private:
             place(stackNext_, nav + scale(98), top - scale(36), scale(34), scale(29));
             place(details_, view_ == View::note ? left : split, top,
                   view_ == View::note ? right - left : right - split,
-                  height - scale(stackDeposit ? 210 : depositing ? 166 : 0));
+                  height - scale(stackDeposit ? 210 : depositing ? 166 : moveOnly ? 38 : 0));
+            if (moveOnly) place(clearMarks_, split, top + height - scale(32), scale(120), scale(32));
             if (depositing) {
                 const int fieldsTop = top + height - scale(158);
                 place(quantityLabel_, split, fieldsTop - scale(40), scale(88), scale(24));
@@ -424,8 +427,9 @@ private:
             const int bottom = static_cast<int>(area.bottom) - scale(18);
             const int fieldsTop = bottom - scale(158);
             place(details_, side, belowInventory, width,
-                  (snapshot_ ? fieldsTop - scale(8) : bottom) - belowInventory);
-            if (snapshot_) {
+                  (depositing ? fieldsTop - scale(8) : bottom - scale(moveOnly ? 38 : 0)) - belowInventory);
+            if (moveOnly) place(clearMarks_, side, bottom - scale(32), scale(120), scale(32));
+            if (depositing) {
                 place(archiveLabel_, side, fieldsTop, width, scale(23));
                 place(archive_, side, fieldsTop + scale(23), width, scale(30));
                 place(outputLabel_, side, fieldsTop + scale(59), width, scale(23));
@@ -605,12 +609,27 @@ private:
 
     bool canDeposit() const
     {
-        if (view_ == View::character && snapshot_) return true;
+        return canMove() && moveVersion() == 105;
+    }
+
+    static bool canMoveFromTab(const StashTab& tab)
+    {
+        return writableSharedTab(tab) || (tab.version == 99 && tab.format == 1 && tab.type == 0 && !tab.withdrawOnly);
+    }
+
+    bool canMove() const
+    {
+        if (view_ == View::character) return snapshot_.has_value();
         if (!shared_ || (view_ != View::sharedGrid && view_ != View::stacks)) return false;
         const auto index = selectedSharedTab();
-        if (index >= shared_->tabs.size()) return false;
-        const auto& tab = shared_->tabs[index];
-        return tab.format == 2 && tab.version == 105 && !tab.withdrawOnly;
+        return index < shared_->tabs.size() && canMoveFromTab(shared_->tabs[index]);
+    }
+
+    unsigned moveVersion() const
+    {
+        if (snapshot_) return snapshot_->version;
+        const auto index = selectedSharedTab();
+        return shared_ && index < shared_->tabs.size() ? shared_->tabs[index].version : 0;
     }
 
     void loadEquipment(const ItemList& records, const GameTables& tables)
@@ -803,6 +822,7 @@ private:
             return;
         }
         const auto version = validateCharacterHeader(bytes);
+        bool supportsDirectMove = true;
         if (version == 105) {
             offlineCharacterProfile(bytes);
         } else if (version == 99) {
@@ -810,6 +830,7 @@ private:
             if (bytes.size() <= legacyFlags || (bytes[legacyFlags] & 0x02) != 0) {
                 throw std::runtime_error("Choose a local offline character.");
             }
+            supportsDirectMove = (bytes[legacyFlags] & 0x20) != 0;
         } else {
             throw std::runtime_error("Character storage preview supports v99 and v105.");
         }
@@ -821,8 +842,8 @@ private:
         useGameArtwork(installation);
         cacheTileArtwork();
         snapshot_.reset();
-        if (version == 105) {
-            snapshot_.emplace(CharacterSnapshot{file, tables, std::move(bytes), std::move(gameTables)});
+        if (supportsDirectMove) {
+            snapshot_.emplace(CharacterSnapshot{file, tables, std::move(bytes), std::move(gameTables), version});
         }
         stackRecords_.clear();
         shared_.reset();
@@ -840,7 +861,7 @@ private:
     void showTileCount()
     {
         const auto message = std::to_wstring(tiles_.size()) + (tiles_.size() == 1 ? L" stored item" : L" stored items") +
-            (tiles_.empty() ? std::wstring{} : canDeposit() ? L"\r\nHover to inspect. Click an item or use Select… to mark several." :
+            (tiles_.empty() ? std::wstring{} : canMove() ? L"\r\nHover to inspect. Click an item or use Select… to mark several." :
                                                             L"\r\nHover over an item to inspect it.");
         SetWindowTextW(details_, message.c_str());
     }
@@ -1088,7 +1109,7 @@ private:
     void select(POINT point)
     {
         auto* tile = tileAt(point);
-        if (!tile || !canDeposit() || pending_ || !tile->depositable) return;
+        if (!tile || !canMove() || pending_ || !tile->depositable) return;
         if (view_ == View::stacks) {
             const bool enable = !tile->marked;
             clearSelection();
@@ -1115,7 +1136,7 @@ private:
 
     void showBulkSelection()
     {
-        if (pending_ || press_ || !canDeposit() || view_ == View::stacks) return;
+        if (pending_ || press_ || !canMove() || view_ == View::stacks) return;
         const auto menu = CreatePopupMenu();
         if (!menu) throw std::runtime_error("Cannot show the selection menu.");
         constexpr UINT all = 1, inventory = 2, personal = 3, cube = 4;
@@ -1139,7 +1160,7 @@ private:
         const auto choice = static_cast<UINT>(TrackPopupMenu(
             menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.left, anchor.bottom, 0, window_, nullptr));
         DestroyMenu(menu);
-        if (choice < all || choice > cube || pending_ || !canDeposit() || view_ == View::stacks) return;
+        if (choice < all || choice > cube || pending_ || !canMove() || view_ == View::stacks) return;
         const auto grid = choice == all ? std::nullopt : std::optional<unsigned>{choice - inventory};
         const auto added = markStoredItems(tiles_, grid);
         if (!added) return;
@@ -1147,7 +1168,7 @@ private:
         InvalidateRect(window_, nullptr, FALSE);
         const auto total = std::ranges::count_if(tiles_, &Tile::marked);
         const auto message = std::to_wstring(added) + L" added to selection.\r\n" +
-            std::to_wstring(total) + L" selected for deposit or move.";
+            std::to_wstring(total) + (canDeposit() ? L" selected for deposit or move." : L" selected for move.");
         SetWindowTextW(details_, message.c_str());
     }
 
@@ -1159,10 +1180,10 @@ private:
             marked == 0 ? L"Deposit selected" :
                         L"Deposit " + std::to_wstring(marked) + (marked == 1 ? L" item" : L" items");
         SetWindowTextW(deposit_, button.c_str());
-        EnableWindow(deposit_, pending_ || marked > 0 || stack.has_value());
-        EnableWindow(move_, !pending_ && (marked > 0 || stack.has_value()));
+        EnableWindow(deposit_, pending_ || (canDeposit() && (marked > 0 || stack.has_value())));
+        EnableWindow(move_, !pending_ && canMove() && (marked > 0 || stack.has_value()));
         EnableWindow(report_, !pending_ && (characterLoaded_ || shared_.has_value()) && view_ != View::note);
-        EnableWindow(bulk_, !pending_ && canDeposit() && view_ != View::stacks &&
+        EnableWindow(bulk_, !pending_ && canMove() && view_ != View::stacks &&
             std::ranges::any_of(tiles_, [](const Tile& tile) {
                 return canMarkStoredItem(tile, std::nullopt);
             }));
@@ -1203,7 +1224,7 @@ private:
         const auto hit = WindowFromPoint(point);
         for (auto* view : openViews_) {
             if (view->window_ != hit || view == this || view->archiveWindow_ != archiveWindow_ ||
-                view->pending_ || !view->canDeposit() || (shared_ && view->shared_) ||
+                view->pending_ || !view->canMove() || view->moveVersion() != moveVersion() || (shared_ && view->shared_) ||
                 !IsWindowEnabled(hit)) continue;
             ScreenToClient(hit, &point);
             for (unsigned grid = 0; grid < (view->shared_ ? 1u : 3u); ++grid) {
@@ -1248,7 +1269,7 @@ private:
         const auto press = *press_;
         cancelPress();
         const auto* tile = tileAt(press.start);
-        if (!tile || tile->sourceIndex != press.sourceIndex || !tile->depositable || !canDeposit() || pending_) return;
+        if (!tile || tile->sourceIndex != press.sourceIndex || !tile->depositable || !canMove() || pending_) return;
         if (!wasDrag) {
             if (tileAt(point) == tile) select(point);
         } else if (const auto drop = dropAt(point)) {
@@ -1258,6 +1279,7 @@ private:
 
     void moveSelected(std::optional<Drop> drop = {}, const Tile* single = nullptr)
     {
+        if (pending_ || !canMove()) return;
         using Page = CharacterDestination;
         struct Target {
             CharacterView* view;
@@ -1268,24 +1290,25 @@ private:
         };
         std::vector<Target> targets;
         const auto sourceTab = shared_ ? selectedSharedTab() + 1 : 0;
+        const auto version = moveVersion();
         for (auto* view : openViews_) {
             if (view->pending_ || view->archiveWindow_ != archiveWindow_) continue;
             const auto& file = view->loadedPath_;
             const auto prefix = file.filename().wstring() + L"   ·   ";
-            if (view->snapshot_ && view != this) {
+            if (view->snapshot_ && view != this && view->snapshot_->version == version) {
                 targets.push_back({view, file, 0, Page::inventory, prefix + L"Inventory"});
                 targets.push_back({view, file, 0, Page::personalStash, prefix + L"Personal stash"});
                 targets.push_back({view, file, 0, Page::cube, prefix + L"Horadric Cube"});
             } else if (view->shared_ && (!shared_ || view == this)) {
                 for (std::size_t i = 0; i < view->shared_->tabs.size(); ++i) {
                     const auto& tab = view->shared_->tabs[i];
-                    if (!writableSharedTab(tab) || i + 1 == sourceTab) continue;
+                    if (tab.version != version || !canMoveFromTab(tab) || i + 1 == sourceTab) continue;
                     targets.push_back({view, file, i + 1, Page::inventory, prefix + L"Tab " +
                         std::to_wstring(i + 1) + (tab.type ? L" · Rune and gem stacks" : L"")});
                 }
             }
         }
-        if (targets.empty()) throw std::runtime_error("Open another v105 character or shared stash in a storage window.");
+        if (targets.empty()) throw std::runtime_error("Open a character or shared stash with the same item version.");
         if (drop) {
             constexpr std::array pages{Page::inventory, Page::personalStash, Page::cube};
             std::erase_if(targets, [&](const Target& candidate) {
@@ -1558,7 +1581,7 @@ private:
         case storageWithdrawalDestination: {
             if (pending_ || loadedPath_.empty() || readPath(file_) != loadedPath_) return FALSE;
             auto& destination = *reinterpret_cast<StorageWithdrawalDestination*>(lParam);
-            if (snapshot_) {
+            if (snapshot_ && snapshot_->version == 105) {
                 destination = {loadedPath_, 0};
                 return TRUE;
             }
@@ -1592,7 +1615,7 @@ private:
             hideTooltip();
             const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             const auto* tile = tileAt(point);
-            if (tile && tile->depositable && canDeposit() && !pending_) {
+            if (tile && tile->depositable && canMove() && !pending_) {
                 SetFocus(window_);
                 SetCapture(window_);
                 if (GetCapture() == window_) press_ = ItemPress{point, tile->sourceIndex};
