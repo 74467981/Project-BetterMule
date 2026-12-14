@@ -111,7 +111,10 @@ int main()
         reinterpret_cast<LPARAM>(&ruleDialog));
     assert(ruleWindow);
     const auto groups = GetDlgItem(ruleWindow, RulePreviewDialog::groups);
+    const auto relatedButton = GetDlgItem(ruleWindow, RulePreviewDialog::openRelated);
     assert(ListView_GetItemCount(groups) == 2);
+    ListView_SetItemState(groups, 0, LVIS_SELECTED, LVIS_SELECTED);
+    assert(!IsWindowEnabled(relatedButton));
     wchar_t count[16]{};
     ListView_GetItemText(groups, 0, 3, count, 16);
     assert(std::wstring_view{count} == L"2");
@@ -144,8 +147,22 @@ int main()
     assert(std::wstring_view{category} == L"Rings");
     ListView_GetItemText(groups, 1, 4, category, 32);
     assert(std::wstring_view{category} == L"Unsorted");
+    ListView_SetItemState(groups, 1, LVIS_SELECTED, LVIS_SELECTED);
+    assert(IsWindowEnabled(relatedButton));
+    SendMessageW(relatedButton, BM_CLICK, 0, 0);
+    assert(SendDlgItemMessageW(ruleWindow, RulePreviewDialog::categories, LB_GETCURSEL, 0, 0) == 2);
+    assert(SendDlgItemMessageW(ruleWindow, RulePreviewDialog::view, CB_GETCURSEL, 0, 0) == RulePreviewDialog::incoming);
+    assert(ListView_GetNextItem(groups, -1, LVNI_SELECTED) == 0);
+    NMITEMACTIVATE activate{};
+    activate.hdr = {groups, RulePreviewDialog::groups, NM_DBLCLK};
+    activate.iItem = 0;
+    SendMessageW(ruleWindow, WM_NOTIFY, RulePreviewDialog::groups, reinterpret_cast<LPARAM>(&activate));
+    assert(SendDlgItemMessageW(ruleWindow, RulePreviewDialog::categories, LB_GETCURSEL, 0, 0) == 1);
+    assert(SendDlgItemMessageW(ruleWindow, RulePreviewDialog::view, CB_GETCURSEL, 0, 0) == RulePreviewDialog::outgoing);
+    assert(ListView_GetNextItem(groups, -1, LVNI_SELECTED) == 1);
     selectRuleView(RulePreviewDialog::draft);
     assert(ListView_GetItemCount(groups) == 0);
+    assert(!IsWindowEnabled(relatedButton));
     DestroyWindow(ruleWindow);
 
     const StackGrid grid{{10, 20, 343, 259}};

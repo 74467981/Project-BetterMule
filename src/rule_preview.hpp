@@ -4,13 +4,14 @@
 
 #include "archive.hpp"
 #include "item_view.hpp"
+#include <algorithm>
 #include <commctrl.h>
 
 namespace bettermule::desktop {
 
 struct RulePreviewDialog {
     static constexpr int resource = 320, categories = 321, groups = 322, total = 323, changes = 324, overall = 325,
-                         view = 326;
+                         view = 326, openRelated = 327;
     enum View { draft, incoming, outgoing };
     const ArchiveRulePreview& data;
     const GameTables& tables;
@@ -69,14 +70,16 @@ struct RulePreviewDialog {
         ListView_SetColumnWidth(contents, 4, width.right);
         SendMessageW(contents, WM_SETREDRAW, FALSE, 0);
         ListView_DeleteAllItems(contents);
-        const auto addRow = [&](const std::string& code, unsigned quality, std::size_t count, std::wstring detail) {
+        const auto addRow = [&](const std::string& code, unsigned quality, std::size_t count, std::wstring detail,
+                                const ArchiveRuleMove* move = nullptr) {
             const auto qualityIndex = quality < qualityNames.size() ? quality : 0;
             std::array cells{wide(tables.itemName(code)), wide(code),
                              std::wstring{qualityNames[qualityIndex]}, std::to_wstring(count), std::move(detail)};
             LVITEMW row{};
-            row.mask = LVIF_TEXT;
+            row.mask = LVIF_TEXT | LVIF_PARAM;
             row.iItem = ListView_GetItemCount(contents);
             row.pszText = cells.front().data();
+            row.lParam = reinterpret_cast<LPARAM>(move);
             const auto inserted = ListView_InsertItem(contents, &row);
             if (inserted < 0) return;
             for (std::size_t i = 1; i < cells.size(); ++i)
@@ -90,19 +93,53 @@ struct RulePreviewDialog {
         } else {
             for (const auto& move : data.moves) {
                 if (mode == incoming && move.to == category.name)
-                    addRow(move.code, move.quality, move.count, wide(move.from));
+                    addRow(move.code, move.quality, move.count, wide(move.from), &move);
                 if (mode == outgoing && move.from == category.name)
-                    addRow(move.code, move.quality, move.count, wide(move.to));
+                    addRow(move.code, move.quality, move.count, wide(move.to), &move);
             }
         }
         SendMessageW(contents, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(contents, nullptr, TRUE);
+        EnableWindow(GetDlgItem(dialog, openRelated), FALSE);
         const auto label = wide(category.name) + L" · " + std::to_wstring(category.count) +
             (category.count == 1 ? L" item in draft" : L" items in draft");
         SetDlgItemTextW(dialog, total, label.c_str());
         const auto change = L"Moving in " + std::to_wstring(category.incoming) +
             L"    ·    Moving out " + std::to_wstring(category.outgoing);
         SetDlgItemTextW(dialog, changes, change.c_str());
+    }
+
+    static const ArchiveRuleMove* rowMove(HWND contents, int index)
+    {
+        LVITEMW row{};
+        row.mask = LVIF_PARAM;
+        row.iItem = index;
+        return index >= 0 && ListView_GetItem(contents, &row) ?
+            reinterpret_cast<const ArchiveRuleMove*>(row.lParam) : nullptr;
+    }
+
+    void followMove(HWND dialog, int row) const
+    {
+        const auto contents = GetDlgItem(dialog, groups);
+        const auto* move = rowMove(contents, row);
+        if (!move) return;
+        const bool showingIncoming = SendDlgItemMessageW(dialog, view, CB_GETCURSEL, 0, 0) == incoming;
+        const auto& name = showingIncoming ? move->from : move->to;
+        const auto category = std::find_if(data.categories.begin(), data.categories.end(),
+            [&](const ArchiveRuleCategory& entry) { return entry.name == name; });
+        if (category == data.categories.end()) return;
+        SendDlgItemMessageW(dialog, categories, LB_SETCURSEL, category - data.categories.begin(), 0);
+        SendDlgItemMessageW(dialog, view, CB_SETCURSEL, showingIncoming ? outgoing : incoming, 0);
+        refresh(dialog);
+        LVFINDINFOW match{};
+        match.flags = LVFI_PARAM;
+        match.lParam = reinterpret_cast<LPARAM>(move);
+        const int related = ListView_FindItem(contents, -1, &match);
+        if (related >= 0) {
+            ListView_SetItemState(contents, related, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+            ListView_EnsureVisible(contents, related, FALSE);
+        }
+        SetFocus(contents);
     }
 
     static INT_PTR CALLBACK procedure(HWND dialog, UINT message, WPARAM w, LPARAM l)
@@ -123,6 +160,25 @@ struct RulePreviewDialog {
                 if ((LOWORD(w) == categories && HIWORD(w) == LBN_SELCHANGE) ||
                     (LOWORD(w) == view && HIWORD(w) == CBN_SELCHANGE)) {
                     state->refresh(dialog);
+                    return TRUE;
+                }
+                if (LOWORD(w) == openRelated) {
+                    state->followMove(dialog, ListView_GetNextItem(GetDlgItem(dialog, groups), -1, LVNI_SELECTED));
+                    return TRUE;
+                }
+            }
+            if (message == WM_NOTIFY) {
+                const auto* notice = reinterpret_cast<const NMHDR*>(l);
+                if (notice->idFrom == groups && notice->code == LVN_ITEMCHANGED) {
+                    const auto* change = reinterpret_cast<const NMLISTVIEW*>(l);
+                    if ((change->uOldState ^ change->uNewState) & LVIS_SELECTED) {
+                        const auto contents = notice->hwndFrom;
+                        const auto row = ListView_GetNextItem(contents, -1, LVNI_SELECTED);
+                        EnableWindow(GetDlgItem(dialog, openRelated), rowMove(contents, row) != nullptr);
+                    }
+                }
+                if (notice->idFrom == groups && notice->code == NM_DBLCLK) {
+                    state->followMove(dialog, reinterpret_cast<const NMITEMACTIVATE*>(l)->iItem);
                     return TRUE;
                 }
             }
