@@ -38,16 +38,15 @@ fs::path executableFolder()
     return fs::path{module}.parent_path();
 }
 
-fs::path locationFile(unsigned version)
+fs::path locationFile(std::wstring_view prefix, unsigned version)
 {
     const auto folder = executableFolder();
     if (folder.empty() || (version != 99 && version != 105)) return {};
-    return folder / (L"D2R-v" + std::to_wstring(version) + L".location");
+    return folder / (std::wstring{prefix} + std::to_wstring(version) + L".location");
 }
 
-fs::path readGameLocation(unsigned version)
+fs::path readLocation(const fs::path& file)
 {
-    const auto file = locationFile(version);
     if (file.empty()) return {};
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
@@ -57,28 +56,36 @@ fs::path readGameLocation(unsigned version)
     if (!input.read(reinterpret_cast<char*>(bytes.data()), size) || bytes.find(u8'\0') != bytes.npos) return {};
     try {
         fs::path path{bytes};
-        return path.is_absolute() && isInstallation(path) ? path : fs::path{};
+        return path.is_absolute() ? path : fs::path{};
     } catch (const fs::filesystem_error&) {
         return {};
     }
 }
 
-void saveGameLocation(unsigned version, const fs::path& location)
+bool saveLocation(const fs::path& file, const fs::path& location)
 {
-    const auto file = locationFile(version);
-    if (file.empty() || readGameLocation(version) == location) return;
+    if (file.empty() || (!location.empty() && !location.is_absolute())) return false;
+    if (readLocation(file) == location) return true;
     const auto bytes = location.u8string();
     // The preference is optional in read-only folders. Stage it beside the target for an atomic replacement.
     std::array<wchar_t, MAX_PATH> buffer{};
-    if (!GetTempFileNameW(file.parent_path().c_str(), L"bml", 0, buffer.data())) return;
+    if (!GetTempFileNameW(file.parent_path().c_str(), L"bml", 0, buffer.data())) return false;
     const fs::path temp{buffer.data()};
     {
         std::ofstream output(temp, std::ios::binary | std::ios::trunc);
         output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         output.close();
-        if (output && MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
+        if (output && MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     }
     DeleteFileW(temp.c_str());
+    return false;
+}
+
+fs::path readGameLocation(unsigned version)
+{
+    auto location = readLocation(locationFile(L"D2R-v", version));
+    if (location.empty() || !isInstallation(location)) return {};
+    return location;
 }
 
 fs::path registeredPath(HKEY hive, const wchar_t* key, const wchar_t* name, DWORD view = 0)
@@ -159,6 +166,16 @@ GameTables fromInstallation(const fs::path& root, unsigned version)
 
 } // namespace
 
+fs::path readArchiveDataLocation(unsigned version)
+{
+    return readLocation(locationFile(L"Archive-data-v", version));
+}
+
+bool saveArchiveDataLocation(unsigned version, const fs::path& location)
+{
+    return saveLocation(locationFile(L"Archive-data-v", version), location);
+}
+
 std::unordered_map<std::string, std::string> readJsonPairs(std::string_view json, const char* sql)
 {
     if (json.starts_with("\xef\xbb\xbf")) json.remove_prefix(3);
@@ -234,7 +251,7 @@ GameTables loadGameTables(const fs::path& directory, unsigned version, fs::path*
         if (isInstallation(location)) {
             location = fs::absolute(location).lexically_normal();
             auto tables = fromInstallation(location, version);
-            saveGameLocation(version, location);
+            saveLocation(locationFile(L"D2R-v", version), location);
             return remember(location, std::move(tables));
         }
         const auto exported = location / L"data" / L"global" / L"excel";

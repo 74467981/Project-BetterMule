@@ -209,8 +209,7 @@ public:
     }
 
     struct ArchiveData {
-        std::optional<fs::path> overrideDirectory;
-        fs::path directory, installation;
+        fs::path overrideDirectory, directory, installation;
         std::optional<bettermule::GameTables> tables;
     };
 
@@ -222,15 +221,23 @@ public:
 
     void loadArchiveData(ArchiveData& data, unsigned version, const fs::path& defaultDirectory)
     {
-        const auto directory = data.overrideDirectory.value_or(defaultDirectory);
-        if (data.tables && data.directory == directory) return;
-        try {
-            data.tables = bettermule::desktop::loadGameTables(directory, version, &data.installation);
-        } catch (const std::runtime_error&) {
-            data.tables.reset();
-            data.installation.clear();
-        }
-        data.directory = directory;
+        const auto tryLocation = [&](const fs::path& directory) {
+            if (data.tables && data.directory == directory) return true;
+            fs::path installation;
+            try {
+                data.tables = bettermule::desktop::loadGameTables(directory, version, &installation);
+            } catch (const std::runtime_error&) {
+                return false;
+            }
+            data.directory = directory;
+            data.installation = std::move(installation);
+            return true;
+        };
+        if (!data.overrideDirectory.empty() && tryLocation(data.overrideDirectory)) return;
+        if (tryLocation(defaultDirectory)) return;
+        if (!defaultDirectory.empty() && tryLocation({})) return;
+        data.tables.reset();
+        data.installation.clear();
     }
 
     void chooseArchiveData()
@@ -248,20 +255,30 @@ public:
                                            0, window_, nullptr);
         DestroyMenu(menu);
         if (!choice) return;
+        bool saved;
         if (choice == reset) {
+            const bool legacyReset = bettermule::desktop::saveArchiveDataLocation(99, {});
+            const bool modernReset = bettermule::desktop::saveArchiveDataLocation(105, {});
+            saved = legacyReset && modernReset;
             legacyArchiveData_ = {};
             modernArchiveData_ = {};
         } else {
             auto& data = choice == legacy ? legacyArchiveData_ : modernArchiveData_;
             const auto directory = bettermule::desktop::chooseFolder(window_, choice == legacy ?
                 L"Choose the v99 Expansion installation or matching tables" :
-                L"Choose the v105 installation or matching tables", data.directory);
+                L"Choose the v105 installation or matching tables", data.overrideDirectory);
             if (directory.empty()) return;
+            const unsigned version = choice == legacy ? 99 : 105;
             fs::path installation;
-            auto tables = bettermule::desktop::loadGameTables(directory, choice == legacy ? 99 : 105, &installation);
+            auto tables = bettermule::desktop::loadGameTables(directory, version, &installation);
             data = {directory, directory, std::move(installation), std::move(tables)};
+            saved = bettermule::desktop::saveArchiveDataLocation(version, directory);
         }
         if (!path_.empty()) load(path_);
+        if (!saved) {
+            MessageBoxW(window_, L"The archive data change applies to this session. BetterMule could not save it "
+                L"beside the executable.", L"Archive item data", MB_OK | MB_ICONINFORMATION);
+        }
     }
 
     void load(const fs::path& path)
@@ -400,6 +417,8 @@ private:
 
     void createControls()
     {
+        legacyArchiveData_.overrideDirectory = bettermule::desktop::readArchiveDataLocation(99);
+        modernArchiveData_.overrideDirectory = bettermule::desktop::readArchiveDataLocation(105);
         dpi_ = GetDpiForWindow(window_);
         title_ = makeControl(0, L"STATIC", L"Archive", SS_LEFT);
         open_ = makeControl(0, L"BUTTON", L"&Open file", WS_TABSTOP | BS_PUSHBUTTON, openArchive);

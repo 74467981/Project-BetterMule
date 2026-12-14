@@ -24,4 +24,8 @@ private:
 GameTables loadGameTables(const std::filesystem::path& directory, unsigned version = 105,
                           std::filesystem::path* sourceInstallation = nullptr);
 
+// Archive choices are independent of stock game installation discovery.
+std::filesystem::path readArchiveDataLocation(unsigned version);
+bool saveArchiveDataLocation(unsigned version, const std::filesystem::path& location);
+
 } // namespace bettermule::desktop

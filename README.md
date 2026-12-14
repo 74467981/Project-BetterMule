@@ -104,7 +104,7 @@ In **Review batch** or the copies view, choose **Compare by** to sort items by a
 
 The archive uses the same drawn item popup as the inventory and stash, with color for the item quality and separate sections for identity and properties. The popup appears after a short hover and closes without a fade. When local game data is unavailable, the archive still displays stored codes, qualities, and levels and allows item selection.
 
-The archive loads matching game data separately for v99 Expansion and v105. If automatic detection cannot find a version, choose **Item data…** and select that version's installation or matching exported tables. Exported archive table choices apply to the current session. A mixed archive uses the appropriate tables for each item's name, tooltip, and property filters. The popup identifies the item's version.
+The archive loads matching game data separately for v99 Expansion and v105. Use **Item data…** to choose either version's installation or matching exported tables. BetterMule remembers these choices in `Archive-data-v99.location` and `Archive-data-v105.location` beside the executable. Keep those files with the executable when updating to a new portable folder. If a selected folder moves or becomes unreadable, BetterMule tries the default sources for that version, including automatic detection. **Reset archive data choices** restores the default sources for both versions. In a read-only application folder, changes apply for the current session. A mixed archive uses the appropriate tables for each item's name, tooltip, and property filters. The popup identifies the item's version.
 
 ### Compare items by property
 

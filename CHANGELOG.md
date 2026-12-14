@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Saved archive table choices for v99 and v105 between launches, with recovery through automatic detection if a chosen location becomes unavailable.
+
 - Added v99 archive tooltips, names and property filters alongside v105, with separate game data choices per version.
 
 - Enabled v99 Expansion deposits and withdrawals in the Windows app, including placement previews, open storage destinations and mixed-version selections.

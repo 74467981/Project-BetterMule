@@ -7,3 +7,4 @@
 *.sqlite3-*
 /D2R-v99.location
 /D2R-v105.location
+/Archive-data-v*.location
