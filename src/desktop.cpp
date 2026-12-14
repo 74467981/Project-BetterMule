@@ -1453,6 +1453,7 @@ private:
         if (!bettermule::desktop::isStoragePath(destination.file))
             throw std::runtime_error("Choose a character (.d2s) or shared stash (.d2i) file.");
         SetWindowTextW(withdrawalFile_, destination.file.c_str());
+        if (choice != browse) SetWindowTextW(withdrawalTables_, destination.tableDirectory.c_str());
         const auto current = SendMessageW(withdrawalTarget_, CB_GETCURSEL, 0, 0);
         if (_wcsicmp(destination.file.extension().c_str(), L".d2i") == 0) {
             SendMessageW(withdrawalTarget_, CB_SETCURSEL, 2, 0);
@@ -1462,8 +1463,8 @@ private:
             if (current == 2) SendMessageW(withdrawalTarget_, CB_SETCURSEL, 0, 0);
             showSharedWithdrawalControls();
             const auto target = readWithdrawalTarget();
-            if (checkWithdrawalProfile(target.profile, withdrawalSelection(target.profile))) {
-                const auto report = std::wstring{profileName(target.profile)} + L" · " + std::to_wstring(picks_.size()) +
+            if (checkWithdrawalFormat(target.format, withdrawalSelection(target.format))) {
+                const auto report = withdrawalFormatLabel(target.format) + L" · " + std::to_wstring(picks_.size()) +
                     L" marked. Preview placement to check available room.";
                 SetWindowTextW(withdrawalReport_, report.c_str());
             }
@@ -1482,27 +1483,47 @@ private:
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto& tab = tabs[index];
             if (!bettermule::writableSharedTab(tab)) continue;
-            if (tab.type == 1 && profile.era != 3) continue;
-            withdrawalTabs_.push_back(index + 1);
+            if ((tab.type == 1 && profile.era != 3) || (tab.version == 99 && profile.era != 2)) continue;
+            withdrawalTabs_.push_back({index + 1, tab.version});
             const auto label = L"Tab " + std::to_wstring(index + 1) + (tab.type == 1 ? L" · Rune and gem stacks" : L"");
             SendMessageW(withdrawalTab_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         loadedWithdrawalStash_ = std::move(bytes);
-        const auto preferred = std::ranges::find(withdrawalTabs_, preferredTab);
+        const auto preferred = std::ranges::find(withdrawalTabs_, preferredTab, &WithdrawalTab::number);
         SendMessageW(withdrawalTab_, CB_SETCURSEL, preferred == withdrawalTabs_.end() ? 0 :
                      static_cast<WPARAM>(preferred - withdrawalTabs_.begin()), 0);
-        if (!withdrawalTabs_.empty() && !checkWithdrawalProfile(profile, withdrawalSelection(profile))) return;
+        if (!withdrawalTabs_.empty()) {
+            const auto target = readWithdrawalTarget();
+            if (!checkWithdrawalFormat(target.format, withdrawalSelection(target.format))) return;
+        }
         const auto report = std::wstring{profileName(profile)} + L"\r\n" +
-            (withdrawalTabs_.empty() ? L"No writable v105 tabs in this save." : L"Choose a shared stash tab.");
+            (withdrawalTabs_.empty() ? L"No writable tabs in this save." : L"Choose a shared stash tab.");
         SetWindowTextW(withdrawalReport_, report.c_str());
     }
+
+    struct WithdrawalFormat {
+        bettermule::CharacterProfile profile;
+        unsigned version;
+
+        bool operator==(const WithdrawalFormat&) const = default;
+    };
+
+    static std::wstring withdrawalFormatLabel(WithdrawalFormat format)
+    {
+        return std::wstring{profileName(format.profile)} + L" · v" + std::to_wstring(format.version);
+    }
+
+    struct WithdrawalTab {
+        std::size_t number;
+        unsigned version;
+    };
 
     struct WithdrawalTarget {
         fs::path file;
         bettermule::SaveBuffer bytes;
         std::int64_t slot;
         bool shared;
-        bettermule::CharacterProfile profile;
+        WithdrawalFormat format;
     };
 
     WithdrawalTarget readWithdrawalTarget()
@@ -1521,13 +1542,16 @@ private:
                 throw std::runtime_error("Read the shared tabs for this save and choose a destination tab.");
             }
             const auto profile = bettermule::sharedStashProfile(utf8(file.filename().wstring()));
-            return {file, std::move(bytes), static_cast<std::int64_t>(withdrawalTabs_[tab]), true, profile};
+            const auto& selected = withdrawalTabs_[tab];
+            return {file, std::move(bytes), static_cast<std::int64_t>(selected.number), true, {profile, selected.version}};
         }
         using bettermule::CharacterDestination;
         const auto slot = target == 3 ? CharacterDestination::cube : target == 1 ?
             CharacterDestination::personalStash : CharacterDestination::inventory;
-        const auto profile = bettermule::offlineCharacterProfile(bytes);
-        return {file, std::move(bytes), static_cast<std::int64_t>(slot), false, profile};
+        const auto version = bettermule::validateCharacterHeader(bytes);
+        const auto profile = version == 99 ? bettermule::sharedStashProfile(bettermule::expectedStashName(bytes)) :
+                                            bettermule::offlineCharacterProfile(bytes);
+        return {file, std::move(bytes), static_cast<std::int64_t>(slot), false, {profile, version}};
     }
 
     void clearWithdrawalFeedback()
@@ -1547,7 +1571,7 @@ private:
         std::map<std::wstring, std::size_t> otherProfiles;
     };
 
-    WithdrawalSelection withdrawalSelection(bettermule::CharacterProfile profile) const
+    WithdrawalSelection withdrawalSelection(WithdrawalFormat format) const
     {
         WithdrawalSelection selection;
         selection.ids.reserve(picks_.size());
@@ -1555,28 +1579,27 @@ private:
             const auto row = std::ranges::lower_bound(rows_, id, {}, &Row::id);
             if (row == rows_.end() || row->id != id)
                 throw std::runtime_error("An item is missing from this archive view. Refresh the archive.");
-            if (row->profile == profile && row->itemVersion == 105) {
+            const WithdrawalFormat itemFormat{row->profile, row->itemVersion};
+            if (itemFormat == format) {
                 selection.ids.push_back(id);
             } else {
-                auto label = std::wstring{profileName(row->profile)};
-                if (row->itemVersion == 99) label += L" · v99";
-                ++selection.otherProfiles[label];
+                ++selection.otherProfiles[withdrawalFormatLabel(itemFormat)];
             }
         }
         return selection;
     }
 
-    bool checkWithdrawalProfile(bettermule::CharacterProfile profile, const WithdrawalSelection& selection)
+    bool checkWithdrawalFormat(WithdrawalFormat format, const WithdrawalSelection& selection)
     {
-        if (withdrawalProfileScope_ != profile) withdrawalProfileScope_.reset();
+        if (withdrawalProfileScope_ != format) withdrawalProfileScope_.reset();
         const auto matching = selection.ids.size();
         if (matching && (selection.otherProfiles.empty() || withdrawalProfileScope_)) {
             if (mismatchedWithdrawalProfile_) clearWithdrawalFeedback();
             return true;
         }
         clearWithdrawalFeedback();
-        mismatchedWithdrawalProfile_ = profile;
-        std::wstring report = std::wstring{profileName(profile)} + L" destination\r\n" +
+        mismatchedWithdrawalProfile_ = format;
+        std::wstring report = withdrawalFormatLabel(format) + L" destination\r\n" +
             std::to_wstring(matching) + L" of " + std::to_wstring(picks_.size()) +
             L" selected items match the destination profile and format.\r\n\r\nOther profiles or formats in this batch\r\n";
         for (const auto& [label, count] : selection.otherProfiles)
@@ -1592,14 +1615,14 @@ private:
     {
         if (!withdrawVisible_ || pendingWithdrawal_ || !mismatchedWithdrawalProfile_) return;
         const auto target = readWithdrawalTarget();
-        const auto selection = withdrawalSelection(target.profile);
-        if (target.profile != *mismatchedWithdrawalProfile_ || selection.ids.empty()) {
-            if (checkWithdrawalProfile(target.profile, selection)) SetFocus(withdrawalPreview_);
+        const auto selection = withdrawalSelection(target.format);
+        if (target.format != *mismatchedWithdrawalProfile_ || selection.ids.empty()) {
+            if (checkWithdrawalFormat(target.format, selection)) SetFocus(withdrawalPreview_);
             return;
         }
-        withdrawalProfileScope_ = target.profile;
+        withdrawalProfileScope_ = target.format;
         clearWithdrawalFeedback();
-        const auto report = std::to_wstring(selection.ids.size()) + L" for " + profileName(target.profile) +
+        const auto report = std::to_wstring(selection.ids.size()) + L" for " + withdrawalFormatLabel(target.format) +
             L". Preview placement to check available room.\r\n" +
             std::to_wstring(picks_.size() - selection.ids.size()) + L" stay marked for another destination.";
         SetWindowTextW(withdrawalReport_, report.c_str());
@@ -1611,11 +1634,11 @@ private:
         if (!withdrawVisible_ || pendingWithdrawal_ || picks_.empty()) return;
         clearWithdrawalFeedback();
         auto target = readWithdrawalTarget();
-        auto selection = withdrawalSelection(target.profile);
-        if (!checkWithdrawalProfile(target.profile, selection)) return;
+        auto selection = withdrawalSelection(target.format);
+        if (!checkWithdrawalFormat(target.format, selection)) return;
         const auto kept = picks_.size() - selection.ids.size();
         const auto requested = selection.ids.size();
-        const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_));
+        const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_), target.format.version);
         auto preview = bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(), target.slot,
             target.shared, std::move(selection.ids), &data);
         const auto count = preview.incoming.size();
@@ -1641,7 +1664,7 @@ private:
         previewedDestination_ = std::move(target.bytes);
         withdrawalPlacement_ = std::move(preview);
         if (kept) report.insert(0, std::to_wstring(kept) + L" stay marked for another destination.\r\n");
-        report.insert(0, std::wstring{profileName(target.profile)} + L"\r\n");
+        report.insert(0, withdrawalFormatLabel(target.format) + L"\r\n");
         SetWindowTextW(withdrawalReport_, report.c_str());
         layout();
         InvalidateRect(withdrawalGrid_, nullptr, FALSE);
@@ -1656,15 +1679,15 @@ private:
     {
         if (!withdrawVisible_ || (!pendingWithdrawal_ && picks_.empty())) return;
         const auto target = pendingWithdrawal_ ? std::nullopt : std::optional{readWithdrawalTarget()};
-        auto selection = target ? withdrawalSelection(target->profile) : WithdrawalSelection{};
-        if (target && !checkWithdrawalProfile(target->profile, selection)) return;
+        auto selection = target ? withdrawalSelection(target->format) : WithdrawalSelection{};
+        if (target && !checkWithdrawalFormat(target->format, selection)) return;
         const auto output = fs::absolute(newExportFolder(withdrawalOut_));
         if (target) {
             if (withdrawalPlacement_ && target->bytes != previewedDestination_) {
                 clearWithdrawalFeedback();
                 throw std::runtime_error("The destination changed. Preview the placement again.");
             }
-            const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_));
+            const auto data = bettermule::desktop::loadGameTables(readPath(withdrawalTables_), target->format.version);
             pendingWithdrawal_ = target->shared
                 ? bettermule::withdrawSharedItems(path_, target->bytes, target->file.filename(), target->slot,
                                                   selection.ids, &data)
@@ -3031,8 +3054,8 @@ private:
          withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{}, withdrawalUseMatching_{};
     HWND clearProfilePicks_{};
     std::optional<bettermule::WithdrawalPreview> withdrawalPlacement_;
-    std::optional<bettermule::CharacterProfile> mismatchedWithdrawalProfile_;
-    std::optional<bettermule::CharacterProfile> withdrawalProfileScope_;
+    std::optional<WithdrawalFormat> mismatchedWithdrawalProfile_;
+    std::optional<WithdrawalFormat> withdrawalProfileScope_;
     bettermule::SaveBuffer previewedDestination_;
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{};
@@ -3077,7 +3100,7 @@ private:
     std::size_t pendingWithdrawalTab_ = 0;
     std::optional<ExportedCopy> lastWithdrawalExport_;
     bettermule::SaveBuffer loadedWithdrawalStash_;
-    std::vector<std::size_t> withdrawalTabs_;
+    std::vector<WithdrawalTab> withdrawalTabs_;
     std::future<bettermule::GoMuleImportReport> importJob_;
     bool importPreview_ = false;
     HWND tablesBrowse_{}, withdrawalTablesBrowse_{}, rulesTablesBrowse_{};

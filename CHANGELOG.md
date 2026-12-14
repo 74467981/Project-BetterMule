@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enabled v99 Expansion deposits and withdrawals in the Windows app, including placement previews, open storage destinations and mixed-version selections.
+
 - Added CLI deposits, sorting and withdrawals for v99 Expansion items. Archives can store v99 and v105 items together and reject withdrawals to a different format. Existing archive records retain v105 compatibility.
 
 - Added direct batch moves for v99 Expansion saves to the desktop storage windows, including multi-select and placement preview.

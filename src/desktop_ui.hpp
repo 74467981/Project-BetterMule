@@ -64,6 +64,7 @@ inline constexpr int storageMinWidth = 740, storageMinHeight = 650;
 struct StorageWithdrawalDestination {
     std::filesystem::path file;
     std::size_t preferredTab = 0;
+    std::filesystem::path tableDirectory;
 };
 
 struct StorageOpenRequest {

@@ -364,18 +364,17 @@ private:
         place(characterPage_, fieldLeft, scale(135), scale(210), scale(170));
         for (auto control : {stackCategory_, stackBack_, stackNext_, stackPageLabel_})
             ShowWindow(control, view_ == View::stacks ? SW_SHOW : SW_HIDE);
-        const bool depositing = canDeposit(), moving = canMove();
-        const bool moveOnly = moving && !depositing;
+        const bool moving = canMove();
         ShowWindow(move_, moving ? SW_SHOW : SW_HIDE);
         place(move_, right - scale(175), scale(135), scale(175), scale(31));
-        const bool stackDeposit = depositing && view_ == View::stacks;
+        const bool stackDeposit = moving && view_ == View::stacks;
         ShowWindow(bulk_, moving && !stackDeposit ? SW_SHOW : SW_HIDE);
         place(bulk_, right - scale(304), scale(135), scale(121), scale(31));
         ShowWindow(quantityLabel_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(quantity_, stackDeposit ? SW_SHOW : SW_HIDE);
         ShowWindow(stackAll_, stackDeposit ? SW_SHOW : SW_HIDE);
         for (const auto widget : {archiveLabel_, archive_, outputLabel_, output_, outputBrowse_, deposit_}) {
-            ShowWindow(widget, depositing ? SW_SHOW : SW_HIDE);
+            ShowWindow(widget, moving ? SW_SHOW : SW_HIDE);
         }
         ShowWindow(clearMarks_, moving && !stackDeposit ? SW_SHOW : SW_HIDE);
         if (shared_) {
@@ -392,9 +391,8 @@ private:
             place(stackNext_, nav + scale(98), top - scale(36), scale(34), scale(29));
             place(details_, view_ == View::note ? left : split, top,
                   view_ == View::note ? right - left : right - split,
-                  height - scale(stackDeposit ? 210 : depositing ? 166 : moveOnly ? 38 : 0));
-            if (moveOnly) place(clearMarks_, split, top + height - scale(32), scale(120), scale(32));
-            if (depositing) {
+                  height - scale(stackDeposit ? 210 : moving ? 166 : 0));
+            if (moving) {
                 const int fieldsTop = top + height - scale(158);
                 place(quantityLabel_, split, fieldsTop - scale(40), scale(88), scale(24));
                 place(quantity_, split + scale(90), fieldsTop - scale(44), scale(70), scale(30));
@@ -427,9 +425,8 @@ private:
             const int bottom = static_cast<int>(area.bottom) - scale(18);
             const int fieldsTop = bottom - scale(158);
             place(details_, side, belowInventory, width,
-                  (depositing ? fieldsTop - scale(8) : bottom - scale(moveOnly ? 38 : 0)) - belowInventory);
-            if (moveOnly) place(clearMarks_, side, bottom - scale(32), scale(120), scale(32));
-            if (depositing) {
+                  (moving ? fieldsTop - scale(8) : bottom) - belowInventory);
+            if (moving) {
                 place(archiveLabel_, side, fieldsTop, width, scale(23));
                 place(archive_, side, fieldsTop + scale(23), width, scale(30));
                 place(outputLabel_, side, fieldsTop + scale(59), width, scale(23));
@@ -607,22 +604,12 @@ private:
         artworkInstallation_ = installation;
     }
 
-    bool canDeposit() const
-    {
-        return canMove() && moveVersion() == 105;
-    }
-
-    static bool canMoveFromTab(const StashTab& tab)
-    {
-        return writableSharedTab(tab) || (tab.version == 99 && tab.format == 1 && tab.type == 0 && !tab.withdrawOnly);
-    }
-
     bool canMove() const
     {
         if (view_ == View::character) return snapshot_.has_value();
         if (!shared_ || (view_ != View::sharedGrid && view_ != View::stacks)) return false;
         const auto index = selectedSharedTab();
-        return index < shared_->tabs.size() && canMoveFromTab(shared_->tabs[index]);
+        return index < shared_->tabs.size() && writableSharedTab(shared_->tabs[index]);
     }
 
     unsigned moveVersion() const
@@ -931,7 +918,7 @@ private:
             const auto index = filtered[i];
             const auto& record = stackRecords_[index];
             auto visual = describeItem(record, shared_->tables);
-            const bool movable = canDeposit() && canExtractSharedStack(record, &shared_->tables);
+            const bool movable = canMove() && canExtractSharedStack(record, &shared_->tables);
             visual.summary = visual.code + L"   ·   " + std::to_wstring(record.stackSize.value_or(1)) +
                 (movable ? L" in stack" : L"   ·   Read only");
             tiles_.push_back({std::move(visual), 0, static_cast<unsigned>(i - start), 0, 1, 1, index + 1, movable});
@@ -942,7 +929,7 @@ private:
         stackSummary_ = std::to_wstring(filtered.size()) + L" stacks   ·   " + std::to_wstring(total) + L" items";
         if (!filtered.empty()) {
             stackSummary_ += L"\r\nHover for details.";
-            if (canDeposit()) stackSummary_ += L" Select a rune or gem to move it.";
+            if (canMove()) stackSummary_ += L" Select a rune or gem to move it.";
         }
         SetWindowTextW(details_, stackSummary_.c_str());
         SetWindowTextW(quantity_, L"1");
@@ -1019,7 +1006,7 @@ private:
 
     std::optional<std::size_t> selectedStack() const
     {
-        if (view_ != View::stacks || !canDeposit()) return std::nullopt;
+        if (view_ != View::stacks || !canMove()) return std::nullopt;
         for (const auto& tile : tiles_) {
             if (tile.marked && tile.depositable) return tile.sourceIndex - 1;
         }
@@ -1168,7 +1155,7 @@ private:
         InvalidateRect(window_, nullptr, FALSE);
         const auto total = std::ranges::count_if(tiles_, &Tile::marked);
         const auto message = std::to_wstring(added) + L" added to selection.\r\n" +
-            std::to_wstring(total) + (canDeposit() ? L" selected for deposit or move." : L" selected for move.");
+            std::to_wstring(total) + L" selected for deposit or move.";
         SetWindowTextW(details_, message.c_str());
     }
 
@@ -1180,7 +1167,7 @@ private:
             marked == 0 ? L"Deposit selected" :
                         L"Deposit " + std::to_wstring(marked) + (marked == 1 ? L" item" : L" items");
         SetWindowTextW(deposit_, button.c_str());
-        EnableWindow(deposit_, pending_ || (canDeposit() && (marked > 0 || stack.has_value())));
+        EnableWindow(deposit_, pending_ || (canMove() && (marked > 0 || stack.has_value())));
         EnableWindow(move_, !pending_ && canMove() && (marked > 0 || stack.has_value()));
         EnableWindow(report_, !pending_ && (characterLoaded_ || shared_.has_value()) && view_ != View::note);
         EnableWindow(bulk_, !pending_ && canMove() && view_ != View::stacks &&
@@ -1302,7 +1289,7 @@ private:
             } else if (view->shared_ && (!shared_ || view == this)) {
                 for (std::size_t i = 0; i < view->shared_->tabs.size(); ++i) {
                     const auto& tab = view->shared_->tabs[i];
-                    if (tab.version != version || !canMoveFromTab(tab) || i + 1 == sourceTab) continue;
+                    if (tab.version != version || !writableSharedTab(tab) || i + 1 == sourceTab) continue;
                     targets.push_back({view, file, i + 1, Page::inventory, prefix + L"Tab " +
                         std::to_wstring(i + 1) + (tab.type ? L" · Rune and gem stacks" : L"")});
                 }
@@ -1424,7 +1411,7 @@ private:
 
     void chooseStorageExportParent()
     {
-        if (!pending_ && !canDeposit()) return;
+        if (!pending_ && !canMove()) return;
         auto parent = chooseExportParent(window_, output_, L"BetterMule-storage-export", storageExportParent());
         if (!parent.empty()) lastExportParent_ = std::move(parent);
     }
@@ -1439,7 +1426,7 @@ private:
         }
         if (!pending_) {
             const auto archive = readPath(archive_);
-            if (!canDeposit() || !isArchivePath(archive)) {
+            if (!canMove() || !isArchivePath(archive)) {
                 throw std::runtime_error("Choose a supported source and a .sqlite3, .sqlite, or .db archive.");
             }
             const auto& source = shared_ ? shared_->source : snapshot_->source;
@@ -1581,8 +1568,8 @@ private:
         case storageWithdrawalDestination: {
             if (pending_ || loadedPath_.empty() || readPath(file_) != loadedPath_) return FALSE;
             auto& destination = *reinterpret_cast<StorageWithdrawalDestination*>(lParam);
-            if (snapshot_ && snapshot_->version == 105) {
-                destination = {loadedPath_, 0};
+            if (snapshot_) {
+                destination = {loadedPath_, 0, snapshot_->tableDirectory};
                 return TRUE;
             }
             if (!shared_) return FALSE;
@@ -1591,7 +1578,7 @@ private:
             const auto current = selectedSharedTab();
             const auto preferred = current < shared_->tabs.size() && writableSharedTab(shared_->tabs[current])
                 ? current : static_cast<std::size_t>(first - shared_->tabs.begin());
-            destination = {loadedPath_, preferred + 1};
+            destination = {loadedPath_, preferred + 1, shared_->tableDirectory};
             return TRUE;
         }
         case WM_NOTIFY: {

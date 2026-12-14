@@ -131,13 +131,13 @@ Choose **Preview categories** to compare the draft with the active rules. An arr
 
 In either movement view, double-click a row or select it and choose **Open related category**. The preview opens the source or destination in the opposite view and selects the same group of items there.
 
-To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. For a v105 shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable tab. Keep the shared stash's original filename so BetterMule can identify its era and mode.
+To withdraw items, check rows in the archive and click **Withdraw selected**. The selection follows you across categories, searches, and pages. Enter the destination save and a new export folder. Select **Inventory**, **Personal stash**, or **Horadric Cube** for a v99 Expansion or v105 character save. For cube withdrawals, the character must already have the cube in the inventory or personal stash. To use a shared stash, select **Shared stash**, click **Read shared tabs**, and pick a writable tab. Keep the shared stash's original filename so BetterMule can identify its era and mode. Use game tables matching the destination's version.
 
-Use **Choose save…** to select a loaded character or shared stash from the open storage windows, or browse for a save. BetterMule sets the destination type and reads the shared tabs. If the stash is already open on a writable tab, that tab is preselected.
+Use **Choose save…** to select a loaded character or shared stash from the open storage windows, or browse for a save. BetterMule sets the destination type and reads the shared tabs. An open storage window supplies its game data location. If the stash is already open on a writable tab, that tab is preselected.
 
 Choose **Preview placement** to check the whole batch before withdrawing. For ordinary tabs and character storage, the grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
 
-If the batch contains items from other profiles, the withdrawal panel shows how many match and lists the other profiles. Choose **Use matching items** to preview and withdraw only the compatible items for this destination. The other items stay marked. After the export, enter the next destination and a new export folder, or return to the archive to review the remaining marks.
+If the batch contains items from other profiles or save versions, the withdrawal panel shows how many match and lists the other groups. Choose **Use matching items** to preview and withdraw only the compatible items for this destination. The other items stay marked. After the export, enter the next destination and a new export folder, or return to the archive to review the remaining marks.
 
 For a Warlock shared stash, choose **Tab N · Rune and gem stacks** to return loose runes and gems together. **Preview placement** shows the final count under each icon and a breakdown of current, incoming and final quantities. Missing stacks are created automatically. BetterMule rejects the whole batch if any item is incompatible or any stack would exceed [99 units](https://www.theamazonbasin.com/wiki/index.php/Reign_of_the_Warlock). This requires v105 tables with `AdvancedStashStackable`.
 
@@ -186,7 +186,7 @@ Hover over a stored item to see its base name, quality, level, defense, durabili
 
 Use **Export report…** in a storage window to save a text report of the current view. Character storage lists inventory, personal stash and cube contents. Equipment and belt uses the active weapon set selector, and corpse reports use the selected body. Shared stash reports cover the current tab. On stacked tabs, the report includes quantities and all pages of the current category.
 
-On a v105 character or a writable normal v105 shared stash tab, left-click eligible items to toggle their selection for sorting. **Clear selection** clears the marked items in the current window. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
+On a v99 Expansion or v105 character, or a writable ordinary shared stash tab, left-click eligible items to toggle their selection for sorting. **Clear selection** clears the marked items in the current window. Keep the shared stash's original filename. Enter the archive path and a new export folder, then choose **Deposit**. BetterMule applies the archive's rules to the batch and opens the edited save copy from the new folder. Use that copy to continue depositing from other tabs. If publishing the copy fails, use **Retry export** with another folder. You can also recover a committed batch later with `--archive-export`.
 
 Use **Choose parent…** in a storage window to fill in a fresh export path under an existing folder. After a successful deposit, the window shows **Exported copy** and the export folder name in its title.
 
@@ -256,7 +256,7 @@ On a v105 advanced tab, use `to-character` or `to-personal-stash` with `--tables
 
 Select one-based indexes from `--items` and pass them as a comma-separated list. The CLI accepts stored items from the inventory, personal stash, cube or ordinary shared stash of v99 Expansion and v105 offline saves. Supply matching `--tables` for equipment or a mixed item list. A single archive can hold both item formats. An older archive upgrades on its next successful write, with existing items treated as v105.
 
-Withdrawals must match the item's format as well as its era and hardcore mode. Use `--archive-list <archive> --item-version 99` to list v99 items, including when searching properties with matching v99 tables. The Windows archive view shows v99 item metadata. Use the CLI for their full properties, deposits and withdrawals.
+Withdrawals must match the item's format as well as its era and hardcore mode. Use `--archive-list <archive> --item-version 99` to list v99 items, including when searching properties with matching v99 tables. The Windows archive view shows v99 item metadata. Use the CLI for full properties of v99 items while they are in the archive.
 
 ```powershell
 .\build\bettermule-inspect.exe --archive-deposit 'test\BetterMule.sqlite3' 'test\Hero.d2s' '1,4' --tables 'C:\path\to\excel'

@@ -30,7 +30,9 @@ struct StashTab {
 
 constexpr bool writableSharedTab(const StashTab& tab)
 {
-    return tab.format == 2 && tab.version == 105 && tab.type <= 1 && !tab.withdrawOnly;
+    if (tab.withdrawOnly) return false;
+    return (tab.format == 2 && tab.version == 105 && tab.type <= 1) ||
+           (tab.format == 1 && tab.version == 99 && tab.type == 0);
 }
 
 struct CharacterProfile {
