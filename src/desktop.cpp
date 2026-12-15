@@ -57,7 +57,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                browseWithdrawalTables, browseRuleTables, togglePagePicks, togglePickReview, exportReport,
                exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks,
                chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput,
-               browseGoldOutput, openGoldCopy, archiveData, moveRuleUp, moveRuleDown };
+               browseGoldOutput, openGoldCopy, archiveData, moveRuleUp, moveRuleDown, importRuleDraft, exportRuleDraft };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -561,6 +561,8 @@ private:
         rulesAppend_ = makeControl(0, L"BUTTON", L"Add rule", WS_TABSTOP | BS_PUSHBUTTON, appendRule);
         ruleUp_ = makeControl(0, L"BUTTON", L"Move up", WS_TABSTOP | BS_PUSHBUTTON, moveRuleUp);
         ruleDown_ = makeControl(0, L"BUTTON", L"Move down", WS_TABSTOP | BS_PUSHBUTTON, moveRuleDown);
+        ruleImport_ = makeControl(0, L"BUTTON", L"Import…", WS_TABSTOP | BS_PUSHBUTTON, importRuleDraft);
+        ruleExport_ = makeControl(0, L"BUTTON", L"Export…", WS_TABSTOP | BS_PUSHBUTTON, exportRuleDraft);
         rulesText_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                  WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
                                  editRuleText);
@@ -674,7 +676,7 @@ private:
                                     withdrawalTarget_, withdrawalTab_, withdrawalReadTabs_, withdrawalRun_, withdrawalPreview_,
                                     withdrawalUseMatching_, withdrawalReport_,
                                     rulesButton_, rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_, rulesAppend_,
-                                    ruleUp_, ruleDown_, rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_,
+                                    ruleUp_, ruleDown_, ruleImport_, ruleExport_, rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_,
                                     historyButton_, historyBack_, historyListLabel_,
                                     historyList_, historyOutLabel_, historyOut_, historyOutBrowse_,
                                     historyExport_, historyOpenCopy_, historyStatus_,
@@ -819,8 +821,10 @@ private:
         place(ruleLabels_[7], 185, 210, scaled(112), scaled(22));
         place(ruleFields_[7], 185, 233, scaled(112), scaled(150));
         place(rulesAppend_, 305, 233, scaled(88), scaled(30));
-        place(ruleUp_, 401, 233, scaled(98), scaled(30));
-        place(ruleDown_, 507, 233, scaled(110), scaled(30));
+        place(ruleUp_, 401, 233, scaled(82), scaled(30));
+        place(ruleDown_, 491, 233, scaled(96), scaled(30));
+        place(ruleImport_, 595, 233, scaled(85), scaled(30));
+        place(ruleExport_, 688, 233, scaled(85), scaled(30));
         place(rulesHelp_, 22, 271, right - scaled(22), scaled(24));
         place(rulesText_, 22, 297, right - scaled(22), tableBottom - scaled(382));
         MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(74), right - scaled(194), scaled(107), TRUE);
@@ -1008,7 +1012,8 @@ private:
     void showRuleControls(bool visible)
     {
         for (const auto control : {rulesCancel_, rulesTablesLabel_, rulesTables_, rulesTablesBrowse_, rulesText_,
-                                    rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, rulesAppend_, ruleUp_, ruleDown_}) {
+                                    rulesHelp_, rulesSave_, rulesStatus_, rulesPreview_, rulesAppend_, ruleUp_, ruleDown_,
+                                    ruleImport_, ruleExport_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
         for (const auto* controls : {&ruleLabels_, &ruleFields_}) {
@@ -1471,6 +1476,33 @@ private:
         SendMessageW(rulesText_, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(edit->replacement.c_str()));
         SendMessageW(rulesText_, EM_SETSEL, edit->selectionStart, edit->selectionEnd);
         SendMessageW(rulesText_, EM_SCROLLCARET, 0, 0);
+    }
+
+    void importSortingRuleDraft()
+    {
+        const auto source = bettermule::desktop::chooseFile(window_, L"Sorting rules (*.txt)\0*.txt\0");
+        if (source.empty()) return;
+        const auto draft = bettermule::desktop::readRuleDraft(source);
+        SetFocus(rulesText_);
+        SendMessageW(rulesText_, EM_SETSEL, 0, -1);
+        SendMessageW(rulesText_, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(draft.c_str()));
+        SendMessageW(rulesText_, EM_SETSEL, 0, 0);
+        SendMessageW(rulesText_, EM_SCROLLCARET, 0, 0);
+        SetWindowTextW(rulesStatus_, L"Draft loaded. Preview categories or apply the rules.");
+    }
+
+    void exportSortingRuleDraft()
+    {
+        const auto draft = readText(rulesText_);
+        std::istringstream input{bettermule::desktop::utf8(draft)};
+        bettermule::parseArchiveRules(input);
+        const auto output = bettermule::desktop::chooseReportFile(window_, L"Export sorting rules", L"BetterMule-rules.txt");
+        if (output.empty()) return;
+        bettermule::desktop::writeTextReport(output, [&](const auto& append) {
+            append(L"\ufeff");
+            append(draft);
+        });
+        SetWindowTextW(rulesStatus_, L"Draft exported.");
     }
 
     void previewSortingRules()
@@ -3017,6 +3049,8 @@ private:
             case moveRuleDown:
                 if (rulesVisible_) moveSortingRule(LOWORD(wParam) == moveRuleUp);
                 return 0;
+            case importRuleDraft: if (rulesVisible_) importSortingRuleDraft(); return 0;
+            case exportRuleDraft: if (rulesVisible_) exportSortingRuleDraft(); return 0;
             case previewRules: if (rulesVisible_) previewSortingRules(); return 0;
             case editRuleText:
             case editRuleTables:
@@ -3187,7 +3221,8 @@ private:
     std::optional<WithdrawalFormat> withdrawalProfileScope_;
     bettermule::SaveBuffer previewedDestination_;
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesText_{},
-         rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{}, ruleUp_{}, ruleDown_{};
+         rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{}, ruleUp_{}, ruleDown_{},
+         ruleImport_{}, ruleExport_{};
     std::array<HWND, 8> ruleLabels_{}, ruleFields_{};
     HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{}, historyOutBrowse_{},
          historyExport_{}, historyOpenCopy_{}, historyStatus_{}, historyKindLabel_{}, historyKind_{};

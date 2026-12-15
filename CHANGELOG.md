@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added UTF-8 import and export of sorting rule drafts from the desktop editor.
+
 - Added Move up and Move down controls in the desktop sorting rule editor.
 
 - Added profile and item-format sorting conditions with desktop selectors. Older archives upgrade on the next write and existing rules retain their original scope.

@@ -270,6 +270,22 @@ int main()
     }
     assert(partialRejected && !fs::exists(failedReport));
     fs::remove(reportPath);
+    const auto rulesPath = root / L"Правила.txt";
+    writeTextReport(rulesPath, [](const auto& append) {
+        append(L"\ufeff# Keep the comment\nРуны | code=r01 item_version=99\n\nOther | *");
+    });
+    const auto importedDraft = readRuleDraft(rulesPath);
+    assert(importedDraft == L"# Keep the comment\r\nРуны | code=r01 item_version=99\r\n\r\nOther | *");
+    for (const std::string_view invalid : {"Bad | item_version=100", "# \xff"}) {
+        std::ofstream(rulesPath, std::ios::binary) << invalid;
+        bool rejected = false;
+        try { readRuleDraft(rulesPath); }
+        catch (const std::runtime_error&) { rejected = true; }
+        assert(rejected);
+    }
+    std::ofstream(rulesPath, std::ios::binary).close();
+    assert(readRuleDraft(rulesPath).empty());
+    fs::remove(rulesPath);
     const auto input = root / "source.d2s";
     std::ofstream(input, std::ios::binary) << "original";
     DirectMove plan;

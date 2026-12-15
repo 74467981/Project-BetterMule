@@ -131,6 +131,8 @@ Open **Sorting rules**, enter a category and any conditions, then choose **Add r
 
 Place the cursor on a rule or select its line, then use **Move up** or **Move down** to change its priority. Comments and blank lines stay in place in the draft. Use **Preview categories** to check the new order, then **Apply rules** to save it to the archive.
 
+Use **Export…** to save the current draft as a new UTF-8 `.txt` file. **Import…** loads a rule file into the editor and replaces the current draft. You can undo that replacement with **Ctrl+Z**. The rule order, comments and blank lines are preserved in the file. Imported rules take effect only after **Apply rules**. The same file format works with the command-line inspector.
+
 Choose **Preview categories** to compare the draft with the active rules. An arrow shows the current and draft totals when a category changes size. The footer counts how many items would change category. Select a category, then choose **Incoming by source** or **Outgoing by destination** under **Show** to see where each group of items comes from or goes. **Draft contents** shows all items that would be in the selected category. Categories that would lose all their items stay visible in the preview. Close the preview to return to the draft. Use **Apply rules** to save the draft for the current collection and future imports and deposits. Apply an empty draft to clear the rules. **Cancel edits** discards the draft. The CLI command `--archive-preview-rules` shows the category totals. [Command-line rules format](#sort-the-archive)
 
 In either movement view, double-click a row or select it and choose **Open related category**. The preview opens the source or destination in the opposite view and selects the same group of items there.

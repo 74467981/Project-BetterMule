@@ -2,12 +2,53 @@
 
 #pragma once
 
+#include "archive.hpp"
+#include "desktop_ui.hpp"
+
+#include <fstream>
+#include <limits>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace bettermule::desktop {
+
+inline std::wstring readRuleDraft(const std::filesystem::path& path)
+{
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input) throw std::runtime_error("Cannot open the rules file.");
+    const auto size = input.tellg();
+    if (size < 0 || size >= std::numeric_limits<int>::max())
+        throw std::runtime_error("The rules file is too large for the editor.");
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    input.seekg(0);
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(size)))
+        throw std::runtime_error("Cannot read the complete rules file.");
+    std::string_view text{bytes};
+    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+    if (text.find('\0') != text.npos) throw std::runtime_error("Save the rules file as UTF-8 text.");
+    const auto decoded = wide(text);
+    if (utf8(decoded) != text) throw std::runtime_error("Save the rules file as UTF-8 text.");
+
+    std::wstring draft;
+    draft.reserve(decoded.size());
+    for (std::size_t index = 0; index < decoded.size(); ++index) {
+        const auto ch = decoded[index];
+        if (ch == L'\r' || ch == L'\n') {
+            if (ch == L'\r' && index + 1 < decoded.size() && decoded[index + 1] == L'\n') ++index;
+            draft += L"\r\n";
+        } else {
+            draft += ch;
+        }
+    }
+    if (draft.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::runtime_error("The rules file is too large for the editor.");
+    std::istringstream rules{utf8(draft)};
+    parseArchiveRules(rules);
+    return draft;
+}
 
 struct RuleMoveEdit {
     std::size_t first, last;
