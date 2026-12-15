@@ -192,14 +192,14 @@ ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes
 WithdrawalPreview previewArchiveWithdrawal(const std::filesystem::path& archive, SaveBytes save,
                                            const std::filesystem::path& filename, std::int64_t destination,
                                            bool shared, std::vector<std::size_t> ids, const GameTables* tables);
-std::vector<ArchiveRule> readArchiveRules(const std::filesystem::path& archive);
+std::string readArchiveRuleText(const std::filesystem::path& archive);
 std::vector<ArchiveRule> parseArchiveRules(std::istream& input);
 std::string formatArchiveRules(std::span<const ArchiveRule> rules);
 ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
                                        std::span<const ArchiveRule> rules, const GameTables* tables = nullptr,
                                        bool detailed = false);
-void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
-                     const GameTables* tables = nullptr, std::optional<std::span<const ArchiveRule>> expected = std::nullopt);
+std::size_t setArchiveRules(const std::filesystem::path& archive, std::string_view text,
+                            const GameTables* tables = nullptr, std::optional<std::string_view> expected = std::nullopt);
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {},
                                       bool includeRecords = false);

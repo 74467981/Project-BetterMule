@@ -380,16 +380,23 @@ int archiveSetRules(const fs::path& archive, const fs::path& rulesPath, const fs
         if (!input) {
             throw std::runtime_error("Cannot open rules file");
         }
-        const auto rules = bettermule::parseArchiveRules(input);
         const auto tables = tableDirectory.empty() ? std::nullopt :
             std::optional{bettermule::GameTables::fromDirectory(tableDirectory)};
         if (preview) {
+            const auto rules = bettermule::parseArchiveRules(input);
             for (const auto& category : bettermule::previewArchiveRules(archive, rules, tables ? &*tables : nullptr).categories) {
                 std::cout << "category=" << std::quoted(category.name) << " items=" << category.count << '\n';
             }
         } else {
-            bettermule::setArchiveRules(archive, rules, tables ? &*tables : nullptr);
-            std::cout << "rules=" << rules.size() << '\n';
+            input.seekg(0, std::ios::end);
+            const auto size = input.tellg();
+            if (size < 0) throw std::runtime_error("Cannot measure rules file");
+            std::string text(static_cast<std::size_t>(size), '\0');
+            input.seekg(0);
+            if (!input.read(text.data(), static_cast<std::streamsize>(size)))
+                throw std::runtime_error("Cannot read complete rules file");
+            const auto count = bettermule::setArchiveRules(archive, text, tables ? &*tables : nullptr);
+            std::cout << "rules=" << count << '\n';
         }
         return 0;
     } catch (const std::exception& error) {

@@ -133,6 +133,8 @@ Place the cursor on a rule or select its line, then use **Move up** or **Move do
 
 Use **Export…** to save the current draft as a new UTF-8 `.txt` file. **Import…** loads a rule file into the editor and replaces the current draft. You can undo that replacement with **Ctrl+Z**. The rule order, comments and blank lines are preserved in the file. Imported rules take effect only after **Apply rules**. The same file format works with the command-line inspector.
 
+Applying rules also saves their text in the archive, so comments and blank lines return when you reopen the editor. Older archives display their existing rules in the default format until rules are saved again.
+
 Choose **Preview categories** to compare the draft with the active rules. An arrow shows the current and draft totals when a category changes size. The footer counts how many items would change category. Select a category, then choose **Incoming by source** or **Outgoing by destination** under **Show** to see where each group of items comes from or goes. **Draft contents** shows all items that would be in the selected category. Categories that would lose all their items stay visible in the preview. Close the preview to return to the draft. Use **Apply rules** to save the draft for the current collection and future imports and deposits. Apply an empty draft to clear the rules. **Cancel edits** discards the draft. The CLI command `--archive-preview-rules` shows the category totals. [Command-line rules format](#sort-the-archive)
 
 In either movement view, double-click a row or select it and choose **Open related category**. The preview opens the source or destination in the opposite view and selects the same group of items there.
@@ -348,7 +350,7 @@ Each condition on a line must match. Use `type` for a type code from `itemtypes.
 
 Use `profile=expansion-sc`, `expansion-hc`, `warlock-sc` or `warlock-hc` to match a game profile. Use `item_version=99` or `item_version=105` to match the item's format. For example, `Legacy runes | code=r01 profile=expansion-sc item_version=99` matches only El runes from v99 Expansion Softcore saves. The desktop rule editor includes **Profile** and **Item format** selectors. Existing rules apply to all profiles and item formats unless these conditions are added.
 
-The first successful write upgrades older archives to schema v9. Opening an upgraded archive requires a BetterMule build that supports v9.
+The first successful write upgrades older archives to schema v10. Opening an upgraded archive requires a BetterMule build that supports v10.
 
 Rules that use only exact item codes, quality, item level, profile, format or `*` can be previewed and applied without game tables. In the desktop rule editor leave **D2R location** blank, or omit `--tables` in the CLI. Rules using `type` need tables to expand subtypes. For a v99-only collection the desktop uses its v99 archive tables by default.
 

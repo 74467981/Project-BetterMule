@@ -286,6 +286,17 @@ int main()
     std::ofstream(rulesPath, std::ios::binary).close();
     assert(readRuleDraft(rulesPath).empty());
     fs::remove(rulesPath);
+    const auto archivePath = root / "rules.sqlite3";
+    const std::string oldRuleText = "# Comment\n\nРуны | code=r01 item_version=99\n";
+    assert(setArchiveRules(archivePath, oldRuleText) == 1);
+    assert(readArchiveRuleText(archivePath) == oldRuleText);
+    const std::string newRuleText = "# Updated comment\n\nРуны | code=r01 item_version=99\n";
+    assert(setArchiveRules(archivePath, newRuleText, nullptr, oldRuleText) == 1);
+    bool staleRejected = false;
+    try { setArchiveRules(archivePath, "Other | *", nullptr, oldRuleText); }
+    catch (const std::runtime_error&) { staleRejected = true; }
+    assert(staleRejected && readArchiveRuleText(archivePath) == newRuleText);
+    fs::remove(archivePath);
     const auto input = root / "source.d2s";
     std::ofstream(input, std::ios::binary) << "original";
     DirectMove plan;

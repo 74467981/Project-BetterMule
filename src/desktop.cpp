@@ -1368,8 +1368,8 @@ private:
     void openRuleEditor()
     {
         if (path_.empty() || !browsing()) return;
-        openedRules_ = bettermule::readArchiveRules(path_);
-        SetWindowTextW(rulesText_, wide(bettermule::formatArchiveRules(openedRules_)).c_str());
+        openedRuleText_ = bettermule::readArchiveRuleText(path_);
+        SetWindowTextW(rulesText_, bettermule::desktop::ruleEditorText(wide(openedRuleText_)).c_str());
         SetWindowTextW(rulesStatus_, L"");
         rulesVisible_ = true;
         showArchivePanel(true, L"Sorting rules");
@@ -1409,12 +1409,12 @@ private:
     void applyRules()
     {
         if (!rulesVisible_) return;
-        std::istringstream input{bettermule::desktop::utf8(readText(rulesText_))};
+        const auto text = bettermule::desktop::utf8(readText(rulesText_));
+        std::istringstream input{text};
         const auto rules = bettermule::parseArchiveRules(input);
         const auto data = sortingRuleData(rules);
-        bettermule::setArchiveRules(path_, rules, data.get(),
-                                  std::span<const bettermule::ArchiveRule>{openedRules_});
-        openedRules_ = rules;
+        bettermule::setArchiveRules(path_, text, data.get(), openedRuleText_);
+        openedRuleText_ = text;
         load(path_);
         closeRuleEditor();
     }
@@ -3247,7 +3247,7 @@ private:
     std::vector<bettermule::GoldTransferEntry> goldTransfers_;
     std::optional<ExportedCopy> lastGoldExport_;
     bool rulesVisible_ = false;
-    std::vector<bettermule::ArchiveRule> openedRules_;
+    std::string openedRuleText_;
     bool importVisible_ = false;
     bool withdrawVisible_ = false;
     bool renderingPage_ = false;

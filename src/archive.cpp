@@ -160,7 +160,7 @@ int checkSchema(const Database& db, bool write)
     constexpr int applicationId = 0x424d554c; // BMUL
     const auto identity = readInteger(db, "PRAGMA application_id");
     const auto version = readInteger(db, "PRAGMA user_version");
-    constexpr int latestVersion = 9;
+    constexpr int latestVersion = 10;
     const bool supported = identity == applicationId && version >= 1 && version <= latestVersion;
     if (supported && (!write || version == latestVersion)) {
         return static_cast<int>(version);
@@ -254,7 +254,7 @@ int checkSchema(const Database& db, bool write)
     )sql");
     if (version <= 7) db.execute("ALTER TABLE deposits ADD COLUMN item_version INTEGER NOT NULL DEFAULT 105 "
                                  "CHECK(item_version IN (99, 105))");
-    db.execute(R"sql(
+    if (version <= 8) db.execute(R"sql(
         DROP VIEW IF EXISTS sorted_archive;
         ALTER TABLE sorting_rules ADD COLUMN era INTEGER NOT NULL DEFAULT 0 CHECK(era IN (0, 2, 3));
         ALTER TABLE sorting_rules ADD COLUMN hardcore INTEGER NOT NULL DEFAULT 0 CHECK(hardcore IN (0, 1));
@@ -276,7 +276,13 @@ int checkSchema(const Database& db, bool write)
                    ), 'Unsorted') AS category
             FROM items JOIN deposits ON deposits.id = items.deposit_id
             WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id);
-        PRAGMA user_version = 9;
+    )sql");
+    db.execute(R"sql(
+        CREATE TABLE sorting_rule_text (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            source TEXT NOT NULL
+        );
+        PRAGMA user_version = 10;
     )sql");
     return latestVersion;
 }
@@ -938,13 +944,22 @@ std::vector<ArchiveRule> readRules(const Database& db, int version)
     return rules;
 }
 
+std::string readRuleText(const Database& db, int version)
+{
+    if (version >= 10) {
+        Statement source(db, "SELECT source FROM sorting_rule_text WHERE id = 1");
+        if (source.next()) return source.string(0);
+    }
+    return formatArchiveRules(readRules(db, version));
+}
+
 } // namespace
 
-std::vector<ArchiveRule> readArchiveRules(const std::filesystem::path& archive)
+std::string readArchiveRuleText(const std::filesystem::path& archive)
 {
     Database db(archive, SQLITE_OPEN_READONLY);
     db.execute("BEGIN");
-    return readRules(db, checkSchema(db, false));
+    return readRuleText(db, checkSchema(db, false));
 }
 
 std::vector<ArchiveRule> parseArchiveRules(std::istream& input)
@@ -1115,15 +1130,18 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
     return result;
 }
 
-void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
-                     const GameTables* tables, std::optional<std::span<const ArchiveRule>> expected)
+std::size_t setArchiveRules(const std::filesystem::path& archive, std::string_view text,
+                            const GameTables* tables, std::optional<std::string_view> expected)
 {
+    if (text.find('\0') != text.npos) throw std::runtime_error("Rules must be a text file without null characters");
+    std::istringstream input{std::string{text}};
+    const auto rules = parseArchiveRules(input);
     validateArchiveRules(rules, tables);
     const int flags = expected ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     Database db(archive, flags);
     Transaction transaction(db);
     const auto version = checkSchema(db, true);
-    if (expected && !std::ranges::equal(*expected, readRules(db, version))) {
+    if (expected && *expected != readRuleText(db, version)) {
         throw std::runtime_error("Rules changed since you opened the editor. Copy your edits, then reopen the editor.");
     }
     db.execute("DELETE FROM sorting_rules; DELETE FROM sorting_item_types");
@@ -1152,7 +1170,12 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
             }
         }
     }
+    Statement source(db, "INSERT INTO sorting_rule_text(id, source) VALUES(1, ?1) "
+                         "ON CONFLICT(id) DO UPDATE SET source = excluded.source");
+    source.bind(1, std::string{text});
+    source.next();
     transaction.commit();
+    return rules.size();
 }
 
 namespace {

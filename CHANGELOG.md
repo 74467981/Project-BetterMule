@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Saved sorting rule text in the archive, preserving comments, blank lines and formatting when the editor reopens.
+
 - Added UTF-8 import and export of sorting rule drafts from the desktop editor.
 
 - Added Move up and Move down controls in the desktop sorting rule editor.
