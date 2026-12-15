@@ -1557,12 +1557,25 @@ def check_legacy_archive(executable, root):
         assert db.execute("SELECT item_version FROM deposits ORDER BY id").fetchall() == [(105,), (99,), (99,)]
     rules = work / "rules.txt"
     rules.write_text("Equipment | quality=set\nGems | type=gem\n", encoding="ascii")
+    before_rules = archive.read_bytes()
+    for operation in ("--archive-preview-rules", "--archive-set-rules"):
+        missing_tables = run(operation, archive, rules)
+        assert missing_tables.returncode == 1 and "required for type rules" in missing_tables.stderr
+        assert archive.read_bytes() == before_rules
     succeed("--archive-set-rules", archive, rules, *data)
     assert 'category="Equipment" item_version=99' in succeed(
         "--archive-list", archive, "--item-version", "99", "--property", "item_level", *data
     )
     mixed = run("--archive-list", archive, "--property", "item_level", *data)
     assert mixed.returncode == 1 and "Select --item-version" in mixed.stderr
+    rules.write_text("Sets | quality=set min_level=1\nRunes | code=r01\nOther | *\n", encoding="ascii")
+    before_rules = archive.read_bytes()
+    preview = succeed("--archive-preview-rules", archive, rules)
+    assert archive.read_bytes() == before_rules
+    assert 'category="Sets" items=1' in preview and 'category="Runes" items=1' in preview
+    assert 'category="Other" items=1' in preview
+    succeed("--archive-set-rules", archive, rules)
+    assert succeed("--archive-categories", archive) == preview
 
     for batch in (1, 2, 3):
         succeed("--archive-export", archive, str(batch), work / f"deposit {batch}")

@@ -105,7 +105,7 @@ int main()
     const ArchiveRulePreview rulePreview{{{"Rings", 3, 1, 0}, {"Empty", 0, 0, 2}, {"Unsorted", 1, 1, 0}},
         {{"Rings", "rin", 7, 2, 1}, {"Rings", "rin", 4, 1}, {"Unsorted", "rin", 2, 1, 1}}, 2,
         {{"Empty", "Rings", "rin", 7, 1}, {"Empty", "Unsorted", "rin", 2, 1}}};
-    RulePreviewDialog ruleDialog{rulePreview, tables};
+    RulePreviewDialog ruleDialog{rulePreview, &tables};
     const auto ruleWindow = CreateDialogParamW(GetModuleHandleW(nullptr),
         MAKEINTRESOURCEW(RulePreviewDialog::resource), nullptr, RulePreviewDialog::procedure,
         reinterpret_cast<LPARAM>(&ruleDialog));

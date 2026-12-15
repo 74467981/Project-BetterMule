@@ -381,13 +381,14 @@ int archiveSetRules(const fs::path& archive, const fs::path& rulesPath, const fs
             throw std::runtime_error("Cannot open rules file");
         }
         const auto rules = bettermule::parseArchiveRules(input);
-        const auto tables = bettermule::GameTables::fromDirectory(tableDirectory);
+        const auto tables = tableDirectory.empty() ? std::nullopt :
+            std::optional{bettermule::GameTables::fromDirectory(tableDirectory)};
         if (preview) {
-            for (const auto& category : bettermule::previewArchiveRules(archive, rules, tables).categories) {
+            for (const auto& category : bettermule::previewArchiveRules(archive, rules, tables ? &*tables : nullptr).categories) {
                 std::cout << "category=" << std::quoted(category.name) << " items=" << category.count << '\n';
             }
         } else {
-            bettermule::setArchiveRules(archive, rules, tables);
+            bettermule::setArchiveRules(archive, rules, tables ? &*tables : nullptr);
             std::cout << "rules=" << rules.size() << '\n';
         }
         return 0;
@@ -667,9 +668,10 @@ int main(int argc, char* argv[])
     if (argc == 3 && operation == "--archive-categories") {
         return archiveCategories(argv[2]);
     }
-    if (argc == 6 && (operation == "--archive-set-rules" || operation == "--archive-preview-rules") &&
-        fs::path{argv[4]} == "--tables") {
-        return archiveSetRules(argv[2], argv[3], argv[5], operation == "--archive-preview-rules");
+    if ((operation == "--archive-set-rules" || operation == "--archive-preview-rules") &&
+        (argc == 4 || (argc == 6 && fs::path{argv[4]} == "--tables"))) {
+        return archiveSetRules(argv[2], argv[3], argc == 6 ? fs::path{argv[5]} : fs::path{},
+                               operation == "--archive-preview-rules");
     }
     if (argc == 5 && operation == "--archive-export") {
         return archiveExport(argv[2], argv[3], argv[4]);
@@ -722,8 +724,8 @@ int main(int argc, char* argv[])
                  "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
                  "       bettermule-inspect --archive-preview-gomule <archive> <stash.d2x|directory> "
                  "<expansion-sc|expansion-hc|warlock-sc|warlock-hc> --tables <directory>\n"
-                 "       bettermule-inspect --archive-set-rules <archive> <rules.txt> --tables <directory>\n"
-                 "       bettermule-inspect --archive-preview-rules <archive> <rules.txt> --tables <directory>\n"
+                 "       bettermule-inspect --archive-set-rules <archive> <rules.txt> [--tables <directory>]\n"
+                 "       bettermule-inspect --archive-preview-rules <archive> <rules.txt> [--tables <directory>]\n"
                  "       bettermule-inspect --archive-categories <archive>\n"
                  "       bettermule-inspect --archive-list <archive> [--category <name>] [--item-version <99|105>] "
                  "[--property <key> [--min <integer>] [--max <integer>] --tables <directory>]\n"

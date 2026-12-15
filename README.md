@@ -342,6 +342,8 @@ Set items | quality=set
 
 Each condition on a line must match. Use `type` for a type code from `itemtypes.txt` and `code` for an exact base item code such as `r01`. A type includes its subtypes, so `spea` also matches javelins unless an earlier rule catches them. Use `quality` with `low`, `normal`, `superior`, `magic`, `set`, `rare`, `unique`, `crafted`, or `tempered`. The `min_level` and `max_level` conditions are inclusive bounds on the stored item level.
 
+Rules that use only exact item codes, quality, item level or `*` can be previewed and applied without game tables. In the desktop rule editor leave **D2R location** blank, or omit `--tables` in the CLI. Rules using `type` need tables to expand subtypes. For a v99-only collection the desktop uses its v99 archive tables by default.
+
 Blank lines and lines beginning with `#` are ignored. Unmatched items appear in `Unsorted`. Use `Other | *` as the last rule to give those items a custom category. Loading a new file replaces all rules in that archive. Loading an empty file clears them. Categories use the existing item IDs for withdrawals, and their counts exclude items already withdrawn.
 
 ## Roadmap

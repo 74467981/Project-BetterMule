@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enabled sorting by exact item code, quality and level without game tables, including rule previews and mixed-version archives.
+
 - Kept local D2R sprites and storage backgrounds available when item properties are read from exported tables.
 
 - Saved archive table choices for v99 and v105 between launches, with recovery through automatic detection if a chosen location becomes unavailable.

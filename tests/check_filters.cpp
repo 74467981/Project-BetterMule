@@ -25,7 +25,7 @@ int main()
         ("BetterMule-filters-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(root)) return 1;
     const auto db = root / "collection.sqlite3";
-    setArchiveRules(db, {}, GameTables{});
+    setArchiveRules(db, {});
     const auto original = readSave(db);
     assert(readArchiveFilters(db).empty());
     assert(readSave(db) == original);

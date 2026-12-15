@@ -534,6 +534,7 @@ private:
         rulesCancel_ = makeControl(0, L"BUTTON", L"Cancel edits", WS_TABSTOP | BS_PUSHBUTTON, cancelRules);
         rulesTablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, editRuleTables);
+        SendMessageW(rulesTables_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Only needed for type rules"));
         rulesTablesBrowse_ = makeControl(0, L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseRuleTables);
         constexpr std::array fields{L"Category", L"Type code", L"Item code", L"Quality", L"Min level", L"Max level"};
         for (std::size_t index = 0; index < fields.size(); ++index) {
@@ -1347,11 +1348,6 @@ private:
         openedRules_ = bettermule::readArchiveRules(path_);
         SetWindowTextW(rulesText_, wide(bettermule::formatArchiveRules(openedRules_)).c_str());
         SetWindowTextW(rulesStatus_, L"");
-        if (readPath(rulesTables_).empty()) {
-            auto directory = readText(tables_);
-            if (directory.empty()) directory = readText(withdrawalTables_);
-            SetWindowTextW(rulesTables_, directory.c_str());
-        }
         rulesVisible_ = true;
         showArchivePanel(true, L"Sorting rules");
         showRuleControls(true);
@@ -1367,13 +1363,33 @@ private:
         SetFocus(rulesButton_);
     }
 
+    struct RuleGameData {
+        std::optional<bettermule::GameTables> loaded;
+        const bettermule::GameTables* cached = nullptr;
+
+        const bettermule::GameTables* get() const { return loaded ? &*loaded : cached; }
+    };
+
+    RuleGameData sortingRuleData(std::span<const bettermule::ArchiveRule> rules) const
+    {
+        const auto directory = readPath(rulesTables_);
+        if (directory.empty() && std::ranges::none_of(rules, [](const auto& rule) { return !rule.type.empty(); }))
+            return {};
+        const auto legacyOnly = !rows_.empty() &&
+            std::ranges::all_of(rows_, [](const Row& row) { return row.itemVersion == 99; });
+        const auto version = legacyOnly ? 99u : 105u;
+        if (!directory.empty()) return {bettermule::desktop::loadGameTables(directory, version)};
+        if (const auto* tables = archiveTables(version)) return {std::nullopt, tables};
+        return {bettermule::desktop::loadGameTables({}, version)};
+    }
+
     void applyRules()
     {
         if (!rulesVisible_) return;
         std::istringstream input{bettermule::desktop::utf8(readText(rulesText_))};
         const auto rules = bettermule::parseArchiveRules(input);
-        const auto directory = readPath(rulesTables_);
-        bettermule::setArchiveRules(path_, rules, bettermule::desktop::loadGameTables(directory),
+        const auto data = sortingRuleData(rules);
+        bettermule::setArchiveRules(path_, rules, data.get(),
                                   std::span<const bettermule::ArchiveRule>{openedRules_});
         openedRules_ = rules;
         load(path_);
@@ -1425,15 +1441,17 @@ private:
     {
         std::istringstream input{bettermule::desktop::utf8(readText(rulesText_))};
         const auto draft = bettermule::parseArchiveRules(input);
-        const auto tables = bettermule::desktop::loadGameTables(readPath(rulesTables_));
-        const auto preview = bettermule::previewArchiveRules(path_, draft, tables, true);
+        const auto data = sortingRuleData(draft);
+        const auto preview = bettermule::previewArchiveRules(path_, draft, data.get(), true);
         std::wstring report;
         for (const auto& category : preview.categories) {
             report += wide(category.name) + L"  (" + std::to_wstring(category.count) + L")\r\n";
         }
         SetWindowTextW(rulesStatus_, report.c_str());
         using bettermule::desktop::RulePreviewDialog;
-        RulePreviewDialog dialog{preview, tables};
+        const auto* names = data.get();
+        if (!names) names = archiveTables(105) ? archiveTables(105) : archiveTables(99);
+        RulePreviewDialog dialog{preview, names};
         if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(RulePreviewDialog::resource), window_,
                             RulePreviewDialog::procedure, reinterpret_cast<LPARAM>(&dialog)) == -1) {
             throw std::runtime_error("Cannot show the draft categories.");

@@ -14,7 +14,7 @@ struct RulePreviewDialog {
                          view = 326, openRelated = 327;
     enum View { draft, incoming, outgoing };
     const ArchiveRulePreview& data;
-    const GameTables& tables;
+    const GameTables* tables;
 
     void start(HWND dialog) const
     {
@@ -73,7 +73,7 @@ struct RulePreviewDialog {
         const auto addRow = [&](const std::string& code, unsigned quality, std::size_t count, std::wstring detail,
                                 const ArchiveRuleMove* move = nullptr) {
             const auto qualityIndex = quality < qualityNames.size() ? quality : 0;
-            std::array cells{wide(tables.itemName(code)), wide(code),
+            std::array cells{wide(tables ? tables->itemName(code) : code), wide(code),
                              std::wstring{qualityNames[qualityIndex]}, std::to_wstring(count), std::move(detail)};
             LVITEMW row{};
             row.mask = LVIF_TEXT | LVIF_PARAM;

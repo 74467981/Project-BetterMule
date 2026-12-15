@@ -194,10 +194,10 @@ std::vector<ArchiveRule> readArchiveRules(const std::filesystem::path& archive);
 std::vector<ArchiveRule> parseArchiveRules(std::istream& input);
 std::string formatArchiveRules(std::span<const ArchiveRule> rules);
 ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
-                                       std::span<const ArchiveRule> rules, const GameTables& tables,
+                                       std::span<const ArchiveRule> rules, const GameTables* tables = nullptr,
                                        bool detailed = false);
 void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
-                     const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected = std::nullopt);
+                     const GameTables* tables = nullptr, std::optional<std::span<const ArchiveRule>> expected = std::nullopt);
 std::vector<ArchiveCategory> listArchiveCategories(const std::filesystem::path& archive);
 std::vector<ArchiveEntry> listArchive(const std::filesystem::path& archive, const std::string& category = {},
                                       bool includeRecords = false);

@@ -970,7 +970,7 @@ std::string formatArchiveRules(std::span<const ArchiveRule> rules)
 
 namespace {
 
-void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables& tables)
+void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables* tables)
 {
     for (const auto& rule : rules) {
         if (rule.category.empty() || rule.category == "Unsorted" ||
@@ -980,10 +980,14 @@ void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables& 
         if (rule.minLevel > rule.maxLevel || rule.maxLevel > 127 || rule.quality > 9) {
             throw std::runtime_error("Invalid level or quality in category " + rule.category);
         }
-        if (!rule.type.empty() && !tables.codesForType(rule.type)) {
-            throw std::runtime_error("Unknown item type in category " + rule.category + ": " + rule.type);
+        if (!rule.type.empty()) {
+            if (!tables) throw std::runtime_error("Game tables are required for type rules in category " + rule.category);
+            if (!tables->codesForType(rule.type))
+                throw std::runtime_error("Unknown item type in category " + rule.category + ": " + rule.type);
         }
-        if (!rule.code.empty() && !tables.item(rule.code)) {
+        const auto validCode = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'); };
+        if (!rule.code.empty() && (tables ? !tables->item(rule.code) :
+            rule.code.size() > 4 || !std::ranges::all_of(rule.code, validCode))) {
             throw std::runtime_error("Unknown item code in category " + rule.category + ": " + rule.code);
         }
     }
@@ -993,7 +997,7 @@ void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables& 
 } // namespace
 
 ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
-                                       std::span<const ArchiveRule> rules, const GameTables& tables, bool detailed)
+                                       std::span<const ArchiveRule> rules, const GameTables* tables, bool detailed)
 {
     validateArchiveRules(rules, tables);
     struct Counts {
@@ -1009,7 +1013,7 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
         if (!rule.type.empty()) {
             const auto [type, inserted] = types.try_emplace(rule.type);
             if (inserted) {
-                for (const auto& code : *tables.codesForType(rule.type)) type->second.insert(code);
+                for (const auto& code : *tables->codesForType(rule.type)) type->second.insert(code);
             }
         }
     }
@@ -1070,7 +1074,7 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
 }
 
 void setArchiveRules(const std::filesystem::path& archive, std::span<const ArchiveRule> rules,
-                     const GameTables& tables, std::optional<std::span<const ArchiveRule>> expected)
+                     const GameTables* tables, std::optional<std::span<const ArchiveRule>> expected)
 {
     validateArchiveRules(rules, tables);
     const int flags = expected ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
@@ -1095,7 +1099,7 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
         insertRule.next();
         insertRule.reset();
         if (!rule.type.empty() && loadedTypes.insert(rule.type).second) {
-            for (const auto& code : *tables.codesForType(rule.type)) {
+            for (const auto& code : *tables->codesForType(rule.type)) {
                 insertType.bind(1, rule.type);
                 insertType.bind(2, code);
                 insertType.next();
