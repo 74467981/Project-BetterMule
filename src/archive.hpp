@@ -87,6 +87,8 @@ struct ArchiveRule {
     unsigned quality = 0;
     unsigned minLevel = 0;
     unsigned maxLevel = 127;
+    std::optional<CharacterProfile> profile = std::nullopt;
+    unsigned itemVersion = 0;
 
     bool operator==(const ArchiveRule&) const = default;
 };

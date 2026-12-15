@@ -536,10 +536,11 @@ private:
         rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, editRuleTables);
         SendMessageW(rulesTables_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Only needed for type rules"));
         rulesTablesBrowse_ = makeControl(0, L"BUTTON", L"Browse…", WS_TABSTOP | BS_PUSHBUTTON, browseRuleTables);
-        constexpr std::array fields{L"Category", L"Type code", L"Item code", L"Quality", L"Min level", L"Max level"};
+        constexpr std::array fields{L"Category", L"Type code", L"Item code", L"Quality", L"Min level", L"Max level",
+                                    L"Profile", L"Item format"};
         for (std::size_t index = 0; index < fields.size(); ++index) {
             ruleLabels_[index] = makeControl(0, L"STATIC", fields[index], SS_LEFT);
-            ruleFields_[index] = index == 3 ?
+            ruleFields_[index] = index == 3 || index >= 6 ?
                 makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST) :
                 makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL);
         }
@@ -548,6 +549,12 @@ private:
             SendMessageW(ruleFields_[3], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(qualityNames[index]));
         }
         SendMessageW(ruleFields_[3], CB_SETCURSEL, 0, 0);
+        for (const auto label : {L"Any profile", L"expansion-sc", L"expansion-hc", L"warlock-sc", L"warlock-hc"})
+            SendMessageW(ruleFields_[6], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        for (const auto label : {L"Any format", L"99", L"105"})
+            SendMessageW(ruleFields_[7], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        SendMessageW(ruleFields_[6], CB_SETCURSEL, 0, 0);
+        SendMessageW(ruleFields_[7], CB_SETCURSEL, 0, 0);
         SendMessageW(ruleFields_[1], EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"e.g. rune"));
         SendMessageW(ruleFields_[2], EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"e.g. r01"));
         rulesAppend_ = makeControl(0, L"BUTTON", L"Add rule", WS_TABSTOP | BS_PUSHBUTTON, appendRule);
@@ -802,9 +809,13 @@ private:
             place(ruleFields_[index], ruleX, 173, scaled(ruleWidths[index]), scaled(index == 3 ? 250 : 30));
             ruleX += ruleWidths[index] + 8;
         }
-        place(rulesAppend_, ruleX, 173, scaled(88), scaled(30));
-        place(rulesHelp_, 22, 214, right - scaled(22), scaled(24));
-        place(rulesText_, 22, 240, right - scaled(22), tableBottom - scaled(325));
+        place(ruleLabels_[6], 22, 210, scaled(155), scaled(22));
+        place(ruleFields_[6], 22, 233, scaled(155), scaled(170));
+        place(ruleLabels_[7], 185, 210, scaled(112), scaled(22));
+        place(ruleFields_[7], 185, 233, scaled(112), scaled(150));
+        place(rulesAppend_, 305, 233, scaled(88), scaled(30));
+        place(rulesHelp_, 22, 271, right - scaled(22), scaled(24));
+        place(rulesText_, 22, 297, right - scaled(22), tableBottom - scaled(382));
         MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(74), right - scaled(194), scaled(107), TRUE);
         MoveWindow(rulesPreview_, right - scaled(160), tableBottom - scaled(74), scaled(160), scaled(33), TRUE);
         MoveWindow(rulesSave_, right - scaled(160), tableBottom - scaled(33), scaled(160), scaled(33), TRUE);
@@ -1404,11 +1415,12 @@ private:
             category.find_first_of(L"|\r\n\t") != category.npos) {
             throw std::runtime_error("Enter a category name without | or control characters. Unsorted is reserved.");
         }
-        constexpr std::array conditions{"", "type", "code", "quality", "min_level", "max_level"};
+        constexpr std::array conditions{"", "type", "code", "quality", "min_level", "max_level", "profile", "item_version"};
         auto line = utf8(category) + " |";
         const auto start = line.size();
         for (std::size_t index = 1; index < conditions.size(); ++index) {
             auto value = trimmed(ruleFields_[index]);
+            if (index >= 6 && SendMessageW(ruleFields_[index], CB_GETCURSEL, 0, 0) <= 0) continue;
             if (index == 3) {
                 const auto quality = SendMessageW(ruleFields_[index], CB_GETCURSEL, 0, 0);
                 if (quality <= 0) continue;
@@ -3148,7 +3160,7 @@ private:
     bettermule::SaveBuffer previewedDestination_;
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{};
-    std::array<HWND, 6> ruleLabels_{}, ruleFields_{};
+    std::array<HWND, 8> ruleLabels_{}, ruleFields_{};
     HWND historyButton_{}, historyBack_{}, historyListLabel_{}, historyList_{}, historyOutLabel_{}, historyOut_{}, historyOutBrowse_{},
          historyExport_{}, historyOpenCopy_{}, historyStatus_{}, historyKindLabel_{}, historyKind_{};
     bool historyVisible_ = false;

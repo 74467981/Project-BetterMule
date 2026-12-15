@@ -95,6 +95,29 @@ def drop_sorting_schema(database):
         "ALTER TABLE deposits DROP COLUMN item_version;"
     )
 
+def restore_old_sorting_schema(database):
+    database.executescript("""
+        DROP VIEW sorted_archive;
+        ALTER TABLE sorting_rules DROP COLUMN era;
+        ALTER TABLE sorting_rules DROP COLUMN hardcore;
+        ALTER TABLE sorting_rules DROP COLUMN item_version;
+        CREATE VIEW sorted_archive AS
+            SELECT id, deposit_id, source_index, code, quality, level,
+                   coalesce((
+                       SELECT rule.category FROM sorting_rules AS rule
+                       WHERE (rule.code = '' OR rule.code = items.code)
+                         AND (rule.quality = 0 OR rule.quality = items.quality)
+                         AND items.level BETWEEN rule.min_level AND rule.max_level
+                         AND (rule.item_type = '' OR EXISTS (
+                             SELECT 1 FROM sorting_item_types AS type
+                             WHERE type.item_type = rule.item_type AND type.code = items.code
+                         ))
+                       ORDER BY rule.priority LIMIT 1
+                   ), 'Unsorted') AS category
+            FROM items
+            WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id);
+    """)
+
 
 def write_test_tables(path):
     path.mkdir()
@@ -413,7 +436,7 @@ def check_archive_withdrawal(executable, root):
         assert (destination / "saves" / patient.name).read_bytes() == expected
 
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
         assert db.execute("SELECT count(*) FROM items").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (2,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -925,7 +948,7 @@ def check_archive_sorting(executable, root):
                             'category="Spare" items=3', 'category="Unsorted" items=0']
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT id, record FROM items WHERE deposit_id=1 ORDER BY id").fetchall() == original_rows
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
 
     empty_save = root / "SortingWithdrawQA.d2s"
     empty_save.write_bytes(character(105, ()))
@@ -1310,6 +1333,7 @@ def check_gold_bank(executable, root):
 
     assert run("--archive-set-rules", database, rules, "--tables", tables).returncode == 0
     with closing(sqlite3.connect(database)) as db, db:
+        restore_old_sorting_schema(db)
         db.executescript("DROP TABLE gold_transfers; DROP TABLE gold_balances; "
                          "ALTER TABLE deposits DROP COLUMN item_version; PRAGMA user_version=5;")
     assert balance() == "balance=0"
@@ -1383,6 +1407,7 @@ def check_character_gold_bank(executable, root):
 
     assert run("--archive-set-rules", database, rules, "--tables", tables).returncode == 0
     with closing(sqlite3.connect(database)) as db, db:
+        restore_old_sorting_schema(db)
         db.executescript("ALTER TABLE deposits DROP COLUMN item_version; PRAGMA user_version=6;")
     assert transfer(stash, "1", "deposit", 25_000).returncode == 0
     assert transfer(hero, "wallet", "deposit", 1).returncode == 1
@@ -1548,12 +1573,13 @@ def check_legacy_archive(executable, root):
     data = ("--tables", tables)
     succeed("--archive-deposit", archive, expansion, "1", *data)
     with closing(sqlite3.connect(archive)) as db:
+        restore_old_sorting_schema(db)
         db.executescript("ALTER TABLE deposits DROP COLUMN item_version; PRAGMA user_version=7;")
     assert "archive items=1" in succeed("--archive-list", archive, "--item-version", "105")
     assert "batch=2 deposited=1" in succeed("--archive-deposit", archive, hero, "1", *data)
     assert "batch=3 deposited=1" in succeed("--archive-deposit-shared", archive, stash, "1", "1", *data)
     with closing(sqlite3.connect(archive)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
         assert db.execute("SELECT item_version FROM deposits ORDER BY id").fetchall() == [(105,), (99,), (99,)]
     rules = work / "rules.txt"
     rules.write_text("Equipment | quality=set\nGems | type=gem\n", encoding="ascii")
@@ -1605,6 +1631,44 @@ def check_legacy_archive(executable, root):
     )
     assert "archive items=1" in succeed("--archive-list", archive)
     assert hero.read_bytes() == hero_data and stash.read_bytes() == stash_data
+
+    scoped = work / "Scoped.sqlite3"
+    hardcore = work / "Hardcore.d2s"
+    hardcore.write_bytes(character(105, (compact_rune(105, stack=None),), era=2, hardcore=True))
+    rules.write_text("Old rule | code=r01\n", encoding="ascii")
+    succeed("--archive-set-rules", scoped, rules)
+    succeed("--archive-deposit", scoped, expansion, "1", *data)
+    succeed("--archive-deposit", scoped, hardcore, "1", *data)
+    succeed("--archive-deposit-shared", scoped, stash, "1", "2", *data)
+    with closing(sqlite3.connect(scoped)) as db:
+        restore_old_sorting_schema(db)
+        db.executescript("PRAGMA user_version=8;")
+    before_scope = scoped.read_bytes()
+    assert 'category="Old rule" items=3' in succeed("--archive-categories", scoped)
+    rules.write_text(
+        "Legacy | code=r01 profile=expansion-sc item_version=99\n"
+        "Hardcore | profile=expansion-hc\n"
+        "Modern | item_version=105\n"
+        "Other | *\n", encoding="ascii"
+    )
+    scoped_preview = succeed("--archive-preview-rules", scoped, rules)
+    assert scoped.read_bytes() == before_scope
+    for category in ("Legacy", "Hardcore", "Modern"):
+        assert f'category="{category}" items=1' in scoped_preview
+    succeed("--archive-set-rules", scoped, rules)
+    assert succeed("--archive-categories", scoped) == scoped_preview
+    more = work / "More.d2s"
+    more.write_bytes(character(99, (compact_rune(99),)))
+    succeed("--archive-deposit", scoped, more, "1", *data)
+    assert 'category="Legacy" items=2' in succeed("--archive-categories", scoped)
+    with closing(sqlite3.connect(scoped)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
+    saved_scope = scoped.read_bytes()
+    for condition in ("profile=classic", "item_version=100", "item_version=99 item_version=105"):
+        rules.write_text(f"Invalid | {condition}\n", encoding="ascii")
+        for operation in ("--archive-preview-rules", "--archive-set-rules"):
+            assert run(operation, scoped, rules).returncode == 1
+            assert scoped.read_bytes() == saved_scope
 
 
 def check_large_collection_workflow(executable, root):

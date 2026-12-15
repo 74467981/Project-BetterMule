@@ -160,7 +160,7 @@ int checkSchema(const Database& db, bool write)
     constexpr int applicationId = 0x424d554c; // BMUL
     const auto identity = readInteger(db, "PRAGMA application_id");
     const auto version = readInteger(db, "PRAGMA user_version");
-    constexpr int latestVersion = 8;
+    constexpr int latestVersion = 9;
     const bool supported = identity == applicationId && version >= 1 && version <= latestVersion;
     if (supported && (!write || version == latestVersion)) {
         return static_cast<int>(version);
@@ -234,21 +234,6 @@ int checkSchema(const Database& db, bool write)
             code TEXT NOT NULL,
             PRIMARY KEY (item_type, code)
         ) WITHOUT ROWID;
-        CREATE VIEW sorted_archive AS
-            SELECT id, deposit_id, source_index, code, quality, level,
-                   coalesce((
-                       SELECT rule.category FROM sorting_rules AS rule
-                       WHERE (rule.code = '' OR rule.code = items.code)
-                         AND (rule.quality = 0 OR rule.quality = items.quality)
-                         AND items.level BETWEEN rule.min_level AND rule.max_level
-                         AND (rule.item_type = '' OR EXISTS (
-                             SELECT 1 FROM sorting_item_types AS type
-                             WHERE type.item_type = rule.item_type AND type.code = items.code
-                         ))
-                       ORDER BY rule.priority LIMIT 1
-                   ), 'Unsorted') AS category
-            FROM items
-            WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id);
     )sql");
     if (version <= 5) db.execute(R"sql(
         CREATE TABLE gold_balances (
@@ -267,8 +252,32 @@ int checkSchema(const Database& db, bool write)
             deposit INTEGER NOT NULL CHECK(deposit IN (0, 1))
         );
     )sql");
-    db.execute("ALTER TABLE deposits ADD COLUMN item_version INTEGER NOT NULL DEFAULT 105 "
-               "CHECK(item_version IN (99, 105)); PRAGMA user_version = 8");
+    if (version <= 7) db.execute("ALTER TABLE deposits ADD COLUMN item_version INTEGER NOT NULL DEFAULT 105 "
+                                 "CHECK(item_version IN (99, 105))");
+    db.execute(R"sql(
+        DROP VIEW IF EXISTS sorted_archive;
+        ALTER TABLE sorting_rules ADD COLUMN era INTEGER NOT NULL DEFAULT 0 CHECK(era IN (0, 2, 3));
+        ALTER TABLE sorting_rules ADD COLUMN hardcore INTEGER NOT NULL DEFAULT 0 CHECK(hardcore IN (0, 1));
+        ALTER TABLE sorting_rules ADD COLUMN item_version INTEGER NOT NULL DEFAULT 0 CHECK(item_version IN (0, 99, 105));
+        CREATE VIEW sorted_archive AS
+            SELECT items.id, deposit_id, source_index, code, quality, level,
+                   coalesce((
+                       SELECT rule.category FROM sorting_rules AS rule
+                       WHERE (rule.code = '' OR rule.code = items.code)
+                         AND (rule.quality = 0 OR rule.quality = items.quality)
+                         AND items.level BETWEEN rule.min_level AND rule.max_level
+                         AND (rule.era = 0 OR (rule.era = deposits.era AND rule.hardcore = deposits.hardcore))
+                         AND (rule.item_version = 0 OR rule.item_version = deposits.item_version)
+                         AND (rule.item_type = '' OR EXISTS (
+                             SELECT 1 FROM sorting_item_types AS type
+                             WHERE type.item_type = rule.item_type AND type.code = items.code
+                         ))
+                       ORDER BY rule.priority LIMIT 1
+                   ), 'Unsorted') AS category
+            FROM items JOIN deposits ON deposits.id = items.deposit_id
+            WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = items.id);
+        PRAGMA user_version = 9;
+    )sql");
     return latestVersion;
 }
 
@@ -894,6 +903,17 @@ ArchiveRule parseArchiveRule(std::string_view line)
             rule.minLevel = parseItemLevel(value);
         } else if (key == "max_level") {
             rule.maxLevel = parseItemLevel(value);
+        } else if (key == "profile") {
+            if (value == "expansion-sc" || value == "expansion-hc") {
+                rule.profile = CharacterProfile{2, value == "expansion-hc"};
+            } else if (value == "warlock-sc" || value == "warlock-hc") {
+                rule.profile = CharacterProfile{3, value == "warlock-hc"};
+            } else {
+                throw std::runtime_error("Choose profile expansion-sc, expansion-hc, warlock-sc, or warlock-hc");
+            }
+        } else if (key == "item_version") {
+            if (value != "99" && value != "105") throw std::runtime_error("Choose item_version 99 or 105");
+            rule.itemVersion = value == "99" ? 99 : 105;
         } else {
             throw std::runtime_error("Unknown condition: " + key);
         }
@@ -904,12 +924,16 @@ ArchiveRule parseArchiveRule(std::string_view line)
 std::vector<ArchiveRule> readRules(const Database& db, int version)
 {
     if (version < 5) return {};
-    Statement query(db, "SELECT category, item_type, code, quality, min_level, max_level "
-                        "FROM sorting_rules ORDER BY priority");
+    const auto sql = std::string{"SELECT category, item_type, code, quality, min_level, max_level, "} +
+        (version >= 9 ? "era, hardcore, item_version" : "0, 0, 0") + " FROM sorting_rules ORDER BY priority";
+    Statement query(db, sql.c_str());
     std::vector<ArchiveRule> rules;
     while (query.next()) {
+        const auto era = static_cast<unsigned>(query.integer(6));
         rules.push_back({query.string(0), query.string(1), query.string(2), static_cast<unsigned>(query.integer(3)),
-                         static_cast<unsigned>(query.integer(4)), static_cast<unsigned>(query.integer(5))});
+                         static_cast<unsigned>(query.integer(4)), static_cast<unsigned>(query.integer(5)),
+                         era ? std::optional{CharacterProfile{era, query.integer(7) != 0}} : std::nullopt,
+                         static_cast<unsigned>(query.integer(8))});
     }
     return rules;
 }
@@ -962,6 +986,11 @@ std::string formatArchiveRules(std::span<const ArchiveRule> rules)
         }
         if (rule.minLevel != 0) result += " min_level=" + std::to_string(rule.minLevel);
         if (rule.maxLevel != 127) result += " max_level=" + std::to_string(rule.maxLevel);
+        if (rule.profile) {
+            result += rule.profile->era == 2 ? " profile=expansion-" : " profile=warlock-";
+            result += rule.profile->hardcore ? "hc" : "sc";
+        }
+        if (rule.itemVersion) result += " item_version=" + std::to_string(rule.itemVersion);
         if (result.size() == start) result += " *";
         result += "\r\n";
     }
@@ -979,6 +1008,10 @@ void validateArchiveRules(std::span<const ArchiveRule> rules, const GameTables* 
         }
         if (rule.minLevel > rule.maxLevel || rule.maxLevel > 127 || rule.quality > 9) {
             throw std::runtime_error("Invalid level or quality in category " + rule.category);
+        }
+        if ((rule.profile && rule.profile->era != 2 && rule.profile->era != 3) ||
+            (rule.itemVersion && rule.itemVersion != 99 && rule.itemVersion != 105)) {
+            throw std::runtime_error("Invalid profile or item version in category " + rule.category);
         }
         if (!rule.type.empty()) {
             if (!tables) throw std::runtime_error("Game tables are required for type rules in category " + rule.category);
@@ -1021,22 +1054,31 @@ ArchiveRulePreview previewArchiveRules(const std::filesystem::path& archive,
     Database db(archive, SQLITE_OPEN_READONLY);
     db.execute("BEGIN");
     const auto version = checkSchema(db, false);
-    Statement counts(db, detailed && version >= 5 ?
-        "SELECT code, quality, level, count(*), category FROM sorted_archive GROUP BY code, quality, level, category" :
-        version == 1 ?
-        "SELECT code, quality, level, count(*), 'Unsorted' FROM items GROUP BY code, quality, level" :
-        "SELECT code, quality, level, count(*), 'Unsorted' FROM items WHERE NOT EXISTS "
-        "(SELECT 1 FROM withdrawn_items WHERE item_id = items.id) GROUP BY code, quality, level");
+    const bool sorted = detailed && version >= 5;
+    std::string sql = "SELECT entry.code, entry.quality, entry.level, count(*), ";
+    sql += sorted ? "category" : "'Unsorted'";
+    sql += " AS current_category, deposits.era, deposits.hardcore, ";
+    sql += version >= 8 ? "deposits.item_version" : "105";
+    sql += sorted ? " AS save_version FROM sorted_archive AS entry" : " AS save_version FROM items AS entry";
+    sql += " JOIN deposits ON deposits.id = entry.deposit_id";
+    if (!sorted && version > 1)
+        sql += " WHERE NOT EXISTS (SELECT 1 FROM withdrawn_items WHERE item_id = entry.id)";
+    sql += " GROUP BY entry.code, entry.quality, entry.level, current_category, deposits.era, deposits.hardcore, save_version";
+    Statement counts(db, sql.c_str());
     ArchiveRulePreview result;
     while (counts.next()) {
         const auto code = counts.string(0);
         const auto quality = counts.integer(1);
         const auto level = counts.integer(2);
         const auto count = static_cast<std::size_t>(counts.integer(3));
+        const CharacterProfile profile{static_cast<unsigned>(counts.integer(5)), counts.integer(6) != 0};
+        const auto itemVersion = static_cast<unsigned>(counts.integer(7));
         const auto match = std::ranges::find_if(rules, [&](const ArchiveRule& rule) {
             return (rule.code.empty() || code == rule.code) &&
                 (rule.quality == 0 || quality == rule.quality) &&
                 level >= rule.minLevel && level <= rule.maxLevel &&
+                (!rule.profile || rule.profile == profile) &&
+                (rule.itemVersion == 0 || rule.itemVersion == itemVersion) &&
                 (rule.type.empty() || types.at(rule.type).contains(code));
         });
         const auto& category = match == rules.end() ? fallback : match->category;
@@ -1085,8 +1127,8 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
         throw std::runtime_error("Rules changed since you opened the editor. Copy your edits, then reopen the editor.");
     }
     db.execute("DELETE FROM sorting_rules; DELETE FROM sorting_item_types");
-    Statement insertRule(db, "INSERT INTO sorting_rules(category, item_type, code, quality, min_level, max_level) "
-                             "VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
+    Statement insertRule(db, "INSERT INTO sorting_rules(category, item_type, code, quality, min_level, max_level, "
+                             "era, hardcore, item_version) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)");
     Statement insertType(db, "INSERT INTO sorting_item_types(item_type, code) VALUES(?1, ?2)");
     std::unordered_set<std::string> loadedTypes;
     for (const auto& rule : rules) {
@@ -1096,6 +1138,9 @@ void setArchiveRules(const std::filesystem::path& archive, std::span<const Archi
         insertRule.bind(4, rule.quality);
         insertRule.bind(5, rule.minLevel);
         insertRule.bind(6, rule.maxLevel);
+        insertRule.bind(7, rule.profile ? rule.profile->era : 0);
+        insertRule.bind(8, rule.profile && rule.profile->hardcore);
+        insertRule.bind(9, rule.itemVersion);
         insertRule.next();
         insertRule.reset();
         if (!rule.type.empty() && loadedTypes.insert(rule.type).second) {

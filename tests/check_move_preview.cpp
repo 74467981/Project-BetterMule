@@ -20,6 +20,12 @@ int main()
 {
     INITCOMMONCONTROLSEX common{sizeof(common), ICC_LISTVIEW_CLASSES};
     assert(InitCommonControlsEx(&common));
+    std::istringstream ruleSource{"Legacy | code=r01 profile=expansion-hc item_version=99\nAny | *\n"};
+    const auto scopedRules = parseArchiveRules(ruleSource);
+    assert(scopedRules.front().profile == (CharacterProfile{2, true}));
+    assert(scopedRules.front().itemVersion == 99);
+    std::istringstream ruleRoundTrip{formatArchiveRules(scopedRules)};
+    assert(parseArchiveRules(ruleRoundTrip) == scopedRules);
     const std::vector<CollectionItem> allProfiles{
         {L"Example Ring", L"", L"rin", 7, true, {11, 42}},
         {L"Example Gloves", L"Example Set", L"lgl", 5, true, {}},
