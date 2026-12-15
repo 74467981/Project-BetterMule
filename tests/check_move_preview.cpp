@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include "collection_view.hpp"
 #include "move_dialog.hpp"
+#include "rule_edit.hpp"
 #include "rule_preview.hpp"
 #include "storage_interaction.hpp"
 #include "text_report.hpp"
@@ -26,6 +27,23 @@ int main()
     assert(scopedRules.front().itemVersion == 99);
     std::istringstream ruleRoundTrip{formatArchiveRules(scopedRules)};
     assert(parseArchiveRules(ruleRoundTrip) == scopedRules);
+    std::wstring draft = L"# Draft\r\nAll | *\r\n\r\n  # Keep this comment\r\nРуны | code=r01";
+    const auto originalDraft = draft;
+    const auto firstRule = draft.find(L"All");
+    const auto lastRule = draft.find(L"Руны");
+    assert(!moveRuleLine(draft, firstRule, firstRule, true));
+    assert(!moveRuleLine(draft, lastRule, lastRule, false));
+    assert(!moveRuleLine(draft, firstRule, lastRule + 1, false));
+    assert(!moveRuleLine(draft, 0, 0, false));
+    const auto up = moveRuleLine(draft, lastRule, draft.size(), true);
+    assert(up);
+    draft.replace(up->first, up->last - up->first, up->replacement);
+    assert(draft == L"# Draft\r\nРуны | code=r01\r\n\r\n  # Keep this comment\r\nAll | *");
+    assert(draft.substr(up->selectionStart, up->selectionEnd - up->selectionStart) == L"Руны | code=r01");
+    const auto down = moveRuleLine(draft, up->selectionStart, up->selectionEnd, false);
+    assert(down);
+    draft.replace(down->first, down->last - down->first, down->replacement);
+    assert(draft == originalDraft && down->selectionStart == lastRule && down->selectionEnd == draft.size());
     const std::vector<CollectionItem> allProfiles{
         {L"Example Ring", L"", L"rin", 7, true, {11, 42}},
         {L"Example Gloves", L"Example Set", L"lgl", 5, true, {}},

@@ -129,6 +129,8 @@ Choose **Import GoMule**. Enter the destination archive and a `.d2x` file or fol
 
 Open **Sorting rules**, enter a category and any conditions, then choose **Add rule**. The rule goes to the bottom of the editable draft. For example, enter `Runes` as the category and `rune` as the type code. Blank conditions match any value. Put specific rules first, since the first match sets the category.
 
+Place the cursor on a rule or select its line, then use **Move up** or **Move down** to change its priority. Comments and blank lines stay in place in the draft. Use **Preview categories** to check the new order, then **Apply rules** to save it to the archive.
+
 Choose **Preview categories** to compare the draft with the active rules. An arrow shows the current and draft totals when a category changes size. The footer counts how many items would change category. Select a category, then choose **Incoming by source** or **Outgoing by destination** under **Show** to see where each group of items comes from or goes. **Draft contents** shows all items that would be in the selected category. Categories that would lose all their items stay visible in the preview. Close the preview to return to the draft. Use **Apply rules** to save the draft for the current collection and future imports and deposits. Apply an empty draft to clear the rules. **Cancel edits** discards the draft. The CLI command `--archive-preview-rules` shows the category totals. [Command-line rules format](#sort-the-archive)
 
 In either movement view, double-click a row or select it and choose **Open related category**. The preview opens the source or destination in the opposite view and selects the same group of items there.

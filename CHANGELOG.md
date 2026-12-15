@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Move up and Move down controls in the desktop sorting rule editor.
+
 - Added profile and item-format sorting conditions with desktop selectors. Older archives upgrade on the next write and existing rules retain their original scope.
 
 - Enabled sorting by exact item code, quality and level without game tables, including rule previews and mixed-version archives.
