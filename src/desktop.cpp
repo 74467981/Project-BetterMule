@@ -533,7 +533,7 @@ private:
         withdrawalReport_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL);
         rulesButton_ = makeControl(0, L"BUTTON", L"Sorting rules", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, editRules);
-        rulesCancel_ = makeControl(0, L"BUTTON", L"Cancel edits", WS_TABSTOP | BS_PUSHBUTTON, cancelRules);
+        rulesCancel_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, cancelRules);
         rulesTablesLabel_ = makeControl(0, L"STATIC", L"D2R location", SS_LEFT);
         rulesTables_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, editRuleTables);
         SendMessageW(rulesTables_, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Only needed for type rules"));
@@ -1374,6 +1374,7 @@ private:
         if (path_.empty() || !browsing()) return;
         openedRuleText_ = bettermule::readArchiveRuleText(path_);
         SetWindowTextW(rulesText_, bettermule::desktop::ruleEditorText(wide(openedRuleText_)).c_str());
+        openedRuleDraft_ = readText(rulesText_);
         SetWindowTextW(rulesStatus_, L"");
         rulesVisible_ = true;
         showArchivePanel(true, L"Sorting rules");
@@ -1413,14 +1414,42 @@ private:
     void applyRules()
     {
         if (!rulesVisible_) return;
-        const auto text = bettermule::desktop::utf8(readText(rulesText_));
+        const auto draft = readText(rulesText_);
+        const auto text = bettermule::desktop::utf8(draft);
         std::istringstream input{text};
         const auto rules = bettermule::parseArchiveRules(input);
         const auto data = sortingRuleData(rules);
         bettermule::setArchiveRules(path_, text, data.get(), openedRuleText_);
         openedRuleText_ = text;
+        openedRuleDraft_ = draft;
         load(path_);
         closeRuleEditor();
+    }
+
+    bool confirmRuleEditorExit()
+    {
+        if (!rulesVisible_ || readText(rulesText_) == openedRuleDraft_) return true;
+        constexpr int apply = IDYES, discard = IDNO;
+        constexpr TASKDIALOG_BUTTON actions[]{
+            {apply, L"Apply rules"}, {discard, L"Discard edits"}, {IDCANCEL, L"Keep editing"}
+        };
+        TASKDIALOGCONFIG dialog{};
+        dialog.cbSize = sizeof(dialog);
+        dialog.hwndParent = window_;
+        dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+        dialog.pszWindowTitle = L"BetterMule";
+        dialog.pszMainInstruction = L"Sorting rules have unsaved edits.";
+        dialog.pButtons = actions;
+        dialog.cButtons = static_cast<UINT>(std::size(actions));
+        dialog.nDefaultButton = IDCANCEL;
+        int choice = IDCANCEL;
+        if (FAILED(TaskDialogIndirect(&dialog, &choice, nullptr, nullptr)))
+            throw std::runtime_error("Cannot show the unsaved rules dialog.");
+        if (choice == apply) {
+            applyRules();
+            return true;
+        }
+        return choice == discard;
     }
 
     void appendSortingRule()
@@ -3048,8 +3077,10 @@ private:
             case useMatchingPicks: useMatchingWithdrawalPicks(); return 0;
             case editRules: openRuleEditor(); return 0;
             case cancelRules:
-                closeRuleEditor();
-                load(path_);
+                if (confirmRuleEditorExit() && rulesVisible_) {
+                    closeRuleEditor();
+                    load(path_);
+                }
                 return 0;
             case saveRules: applyRules(); return 0;
             case appendRule: if (rulesVisible_) appendSortingRule(); return 0;
@@ -3189,7 +3220,7 @@ private:
             if (LOWORD(wParam) == WA_INACTIVE) resetGridHover();
             break;
         case WM_CLOSE:
-            if (importJob_.valid() || backupJob_.valid()) return 0;
+            if (importJob_.valid() || backupJob_.valid() || !confirmRuleEditorExit()) return 0;
             break;
         case WM_DESTROY:
             for (const auto storage : std::exchange(storageWindows_, {})) DestroyWindow(storage);
@@ -3257,6 +3288,7 @@ private:
     std::optional<ExportedCopy> lastGoldExport_;
     bool rulesVisible_ = false;
     std::string openedRuleText_;
+    std::wstring openedRuleDraft_;
     bool importVisible_ = false;
     bool withdrawVisible_ = false;
     bool renderingPage_ = false;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an unsaved edits prompt when leaving the sorting rules editor or closing BetterMule.
+
 - Added an Enable / disable control for individual sorting rules, with the disabled state preserved in rule text.
 
 - Saved sorting rule text in the archive, preserving comments, blank lines and formatting when the editor reopens.
