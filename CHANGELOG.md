@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an editable starter set of sorting rules for common loot types.
+
 - Added an unsaved edits prompt when leaving the sorting rules editor or closing BetterMule.
 
 - Added an Enable / disable control for individual sorting rules, with the disabled state preserved in rule text.

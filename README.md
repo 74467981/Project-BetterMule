@@ -129,6 +129,8 @@ Choose **Import GoMule**. Enter the destination archive and a `.d2x` file or fol
 
 Open **Sorting rules**, enter a category and any conditions, then choose **Add rule**. The rule goes to the bottom of the editable draft. For example, enter `Runes` as the category and `rune` as the type code. Blank conditions match any value. Put specific rules first, since the first match sets the category.
 
+Choose **Add starter rules** to add categories for runes, gems, jewelry, charms, sets, uniques, weapons, armor and potions. The editor places them before the first active `*` rule so an existing catch-all leaves room for the new categories. The starter rules use item types and require matching game tables. Preview the categories and apply the draft when ready.
+
 Place the cursor on a rule or select its line, then use **Move up** or **Move down** to change its priority. Comments and blank lines stay in place in the draft. Use **Preview categories** to check the new order, then **Apply rules** to save it to the archive.
 
 Use **Enable / disable** on a rule to pause it or restore it in the same position. Disabled rules start with `# disabled: ` and are skipped in previews and sorting. You can move them like active rules. Their state is preserved in the archive and exported files.

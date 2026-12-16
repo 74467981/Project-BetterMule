@@ -61,6 +61,15 @@ int main()
     assert(draft == L"# Draft\r\nРуны | code=r01\r\n\r\n  # Keep this comment\r\nAll | *");
     const auto indented = toggleRuleLine(L"\tRunes | *\r\n", 4, 4);
     assert(indented && indented->replacement == L"\t# disabled: Runes | *");
+    const std::wstring existingRules = L"Special | code=r01\r\n# disabled: Paused | *\r\nOther | *";
+    const auto starterEdit = insertStarterRules(existingRules);
+    assert(starterEdit && starterEdit->first == existingRules.find(L"Other"));
+    auto combinedRules = existingRules;
+    combinedRules.insert(starterEdit->first, starterEdit->replacement);
+    std::istringstream starterSource{utf8(combinedRules)};
+    const auto starter = parseArchiveRules(starterSource);
+    assert(starter.size() == 13 && starter.front().category == "Special" && starter.back().category == "Other");
+    assert(starter[1].type == "rune" && !insertStarterRules(combinedRules));
     const std::vector<CollectionItem> allProfiles{
         {L"Example Ring", L"", L"rin", 7, true, {11, 42}},
         {L"Example Gloves", L"Example Set", L"lgl", 5, true, {}},

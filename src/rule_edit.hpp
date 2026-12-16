@@ -85,6 +85,41 @@ inline RuleLine readRuleLine(std::wstring_view text, std::size_t first)
     return {first, last, newline == text.npos ? text.size() : newline + 1, body, body.find_first_not_of(L" \t")};
 }
 
+inline constexpr std::wstring_view starterRules =
+    L"Runes | type=rune\r\n"
+    L"Gems | type=gem\r\n"
+    L"Jewels | type=jewl\r\n"
+    L"Rings | type=ring\r\n"
+    L"Amulets | type=amul\r\n"
+    L"Charms | type=char\r\n"
+    L"Sets | quality=set\r\n"
+    L"Uniques | quality=unique\r\n"
+    L"Weapons | type=weap\r\n"
+    L"Armor | type=armo\r\n"
+    L"Potions | type=poti\r\n";
+
+inline std::optional<RuleTextEdit> insertStarterRules(std::wstring_view text)
+{
+    if (text.find(starterRules) != text.npos) return std::nullopt;
+    std::size_t position = 0;
+    while (position < text.size()) {
+        const auto line = readRuleLine(text, position);
+        const auto separator = line.body.find(L'|');
+        if (line.isRule() && !line.disabled() && separator != line.body.npos) {
+            const auto conditions = line.body.substr(separator + 1);
+            const auto first = conditions.find_first_not_of(L" \t");
+            if (first != conditions.npos && first == conditions.find_last_not_of(L" \t") &&
+                conditions[first] == L'*') break;
+        }
+        position = line.next;
+    }
+    std::wstring replacement;
+    if (position == text.size() && !text.empty() && text.back() != L'\n') replacement = L"\r\n";
+    const auto selectionStart = position + replacement.size();
+    replacement.append(starterRules);
+    return RuleTextEdit{position, position, std::move(replacement), selectionStart, selectionStart};
+}
+
 inline std::optional<RuleTextEdit> moveRuleLine(std::wstring_view text, std::size_t selectionStart,
                                                  std::size_t selectionEnd, bool earlier)
 {
