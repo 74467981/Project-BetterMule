@@ -44,6 +44,23 @@ int main()
     assert(down);
     draft.replace(down->first, down->last - down->first, down->replacement);
     assert(draft == originalDraft && down->selectionStart == lastRule && down->selectionEnd == draft.size());
+    assert(!toggleRuleLine(draft, 0, 0));
+    assert(!toggleRuleLine(draft, firstRule, lastRule + 1));
+    const auto disabled = toggleRuleLine(draft, lastRule, lastRule);
+    assert(disabled);
+    draft.replace(disabled->first, disabled->last - disabled->first, disabled->replacement);
+    assert(draft.ends_with(L"# disabled: Руны | code=r01"));
+    std::istringstream activeRules{utf8(draft)};
+    assert(parseArchiveRules(activeRules).size() == 1);
+    const auto moveDisabled = moveRuleLine(draft, disabled->selectionStart, disabled->selectionEnd, true);
+    assert(moveDisabled);
+    draft.replace(moveDisabled->first, moveDisabled->last - moveDisabled->first, moveDisabled->replacement);
+    const auto enabled = toggleRuleLine(draft, moveDisabled->selectionStart, moveDisabled->selectionEnd);
+    assert(enabled);
+    draft.replace(enabled->first, enabled->last - enabled->first, enabled->replacement);
+    assert(draft == L"# Draft\r\nРуны | code=r01\r\n\r\n  # Keep this comment\r\nAll | *");
+    const auto indented = toggleRuleLine(L"\tRunes | *\r\n", 4, 4);
+    assert(indented && indented->replacement == L"\t# disabled: Runes | *");
     const std::vector<CollectionItem> allProfiles{
         {L"Example Ring", L"", L"rin", 7, true, {11, 42}},
         {L"Example Gloves", L"Example Set", L"lgl", 5, true, {}},

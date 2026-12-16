@@ -54,41 +54,55 @@ inline std::wstring readRuleDraft(const std::filesystem::path& path)
     return draft;
 }
 
-struct RuleMoveEdit {
+struct RuleTextEdit {
     std::size_t first, last;
     std::wstring replacement;
     std::size_t selectionStart, selectionEnd;
 };
 
-inline std::optional<RuleMoveEdit> moveRuleLine(std::wstring_view text, std::size_t selectionStart,
+inline constexpr std::wstring_view disabledRulePrefix = L"# disabled: ";
+
+struct RuleLine {
+    std::size_t first, last, next;
+    std::wstring_view body;
+    std::size_t content;
+
+    bool contains(std::size_t start, std::size_t end) const
+    {
+        return start >= first && start <= last && end <= next;
+    }
+
+    bool disabled() const { return content != body.npos && body.substr(content).starts_with(disabledRulePrefix); }
+    bool isRule() const { return content != body.npos && (body[content] != L'#' || disabled()); }
+};
+
+inline RuleLine readRuleLine(std::wstring_view text, std::size_t first)
+{
+    const auto newline = text.find(L'\n', first);
+    auto last = newline == text.npos ? text.size() : newline;
+    if (last > first && text[last - 1] == L'\r') --last;
+    const auto body = text.substr(first, last - first);
+    return {first, last, newline == text.npos ? text.size() : newline + 1, body, body.find_first_not_of(L" \t")};
+}
+
+inline std::optional<RuleTextEdit> moveRuleLine(std::wstring_view text, std::size_t selectionStart,
                                                  std::size_t selectionEnd, bool earlier)
 {
-    struct Line {
-        std::size_t first, last;
-    };
-    const auto swap = [&](Line top, Line bottom, bool selectTop) {
-        const auto topText = text.substr(top.first, top.last - top.first);
-        const auto bottomText = text.substr(bottom.first, bottom.last - bottom.first);
+    const auto swap = [&](RuleLine top, RuleLine bottom, bool selectTop) {
         const auto middle = text.substr(top.last, bottom.first - top.last);
-        std::wstring replacement{bottomText};
+        std::wstring replacement{bottom.body};
         replacement.append(middle);
-        replacement.append(topText);
-        const auto start = selectTop ? top.first : top.first + bottomText.size() + middle.size();
-        return RuleMoveEdit{top.first, bottom.last, std::move(replacement), start,
-                            start + (selectTop ? bottomText.size() : topText.size())};
+        replacement.append(top.body);
+        const auto start = selectTop ? top.first : top.first + bottom.body.size() + middle.size();
+        return RuleTextEdit{top.first, bottom.last, std::move(replacement), start,
+                            start + (selectTop ? bottom.body.size() : top.body.size())};
     };
-    std::optional<Line> previous, selected;
+    std::optional<RuleLine> previous, selected;
     for (std::size_t first = 0; first < text.size();) {
-        const auto newline = text.find(L'\n', first);
-        const auto next = newline == text.npos ? text.size() : newline + 1;
-        auto last = newline == text.npos ? next : newline;
-        if (last > first && text[last - 1] == L'\r') --last;
-        const auto line = text.substr(first, last - first);
-        const auto content = line.find_first_not_of(L" \t");
-        if (content != line.npos && line[content] != L'#') {
-            const Line current{first, last};
+        const auto current = readRuleLine(text, first);
+        if (current.isRule()) {
             if (selected) return swap(*selected, current, false);
-            if (selectionStart >= first && selectionStart <= last && selectionEnd <= next) {
+            if (current.contains(selectionStart, selectionEnd)) {
                 if (earlier) {
                     if (previous) return swap(*previous, current, true);
                     return std::nullopt;
@@ -97,9 +111,22 @@ inline std::optional<RuleMoveEdit> moveRuleLine(std::wstring_view text, std::siz
             }
             previous = current;
         }
-        first = next;
+        first = current.next;
     }
     return std::nullopt;
+}
+
+inline std::optional<RuleTextEdit> toggleRuleLine(std::wstring_view text, std::size_t selectionStart,
+                                                 std::size_t selectionEnd)
+{
+    const auto newline = selectionStart == 0 ? text.npos : text.rfind(L'\n', selectionStart - 1);
+    const auto line = readRuleLine(text, newline == text.npos ? 0 : newline + 1);
+    if (!line.contains(selectionStart, selectionEnd) || !line.isRule()) return std::nullopt;
+    std::wstring replacement{line.body};
+    if (line.disabled()) replacement.erase(line.content, disabledRulePrefix.size());
+    else replacement.insert(line.content, disabledRulePrefix);
+    const auto end = line.first + replacement.size();
+    return RuleTextEdit{line.first, line.last, std::move(replacement), line.first, end};
 }
 
 } // namespace bettermule::desktop

@@ -131,6 +131,8 @@ Open **Sorting rules**, enter a category and any conditions, then choose **Add r
 
 Place the cursor on a rule or select its line, then use **Move up** or **Move down** to change its priority. Comments and blank lines stay in place in the draft. Use **Preview categories** to check the new order, then **Apply rules** to save it to the archive.
 
+Use **Enable / disable** on a rule to pause it or restore it in the same position. Disabled rules start with `# disabled: ` and are skipped in previews and sorting. You can move them like active rules. Their state is preserved in the archive and exported files.
+
 Use **Export…** to save the current draft as a new UTF-8 `.txt` file. **Import…** loads a rule file into the editor and replaces the current draft. You can undo that replacement with **Ctrl+Z**. The rule order, comments and blank lines are preserved in the file. Imported rules take effect only after **Apply rules**. The same file format works with the command-line inspector.
 
 Applying rules also saves their text in the archive, so comments and blank lines return when you reopen the editor. Older archives display their existing rules in the default format until rules are saved again.

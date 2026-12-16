@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an Enable / disable control for individual sorting rules, with the disabled state preserved in rule text.
+
 - Saved sorting rule text in the archive, preserving comments, blank lines and formatting when the editor reopens.
 
 - Added UTF-8 import and export of sorting rule drafts from the desktop editor.
