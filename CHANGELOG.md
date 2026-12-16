@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a Hide empty switch for archive categories in the current game profile.
+
 - Added inversion of selection marks across all filtered archive results.
 
 - Added an editable starter set of sorting rules for common loot types.

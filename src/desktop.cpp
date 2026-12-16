@@ -58,7 +58,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks,
                chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput,
                browseGoldOutput, openGoldCopy, archiveData, moveRuleUp, moveRuleDown, importRuleDraft, exportRuleDraft,
-               toggleRule, addStarterRules };
+               toggleRule, addStarterRules, hideEmptyCategories };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -352,10 +352,9 @@ public:
             }
         }
         picks_.swap(retained);
-        const auto current = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
         auto selected = categories.begin();
-        if (sameArchive && current != LB_ERR) {
-            selected = std::ranges::find(categories, categoryNames_[static_cast<std::size_t>(current)]);
+        if (sameArchive) {
+            selected = std::ranges::find(categories, categoryNames_[selectedCategory()]);
         }
         const auto selection = selected == categories.end() ? 0 : selected - categories.begin();
         resetGridHover();
@@ -366,12 +365,13 @@ public:
         categoryNames_ = std::move(categories);
         EnableWindow(refresh_, TRUE);
         EnableWindow(categories_, TRUE);
+        EnableWindow(hideEmptyCategories_, TRUE);
         EnableWindow(search_, TRUE);
         EnableWindow(browseProfile_, TRUE);
         EnableWindow(clearFilters_, TRUE);
         SetWindowTextW(pathEntry_, path_.c_str());
         if (!sameArchive) resetFilters();
-        refreshCategoryCounts(static_cast<WPARAM>(selection));
+        refreshCategoryCounts(static_cast<std::size_t>(selection));
         populateProperties(std::move(keys), sameArchive);
         EnableWindow(rulesButton_, TRUE);
         EnableWindow(historyButton_, TRUE);
@@ -429,6 +429,8 @@ private:
         pathEntry_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, archivePath);
         SendMessageW(pathEntry_, EM_SETLIMITTEXT, 32767, 0);
         categoryLabel_ = makeControl(0, L"STATIC", L"Categories", SS_LEFT);
+        hideEmptyCategories_ = makeControl(0, L"BUTTON", L"Hide empty", WS_TABSTOP | BS_AUTOCHECKBOX | WS_DISABLED,
+                                           hideEmptyCategories);
         categories_ = makeControl(WS_EX_CLIENTEDGE, L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | WS_DISABLED |
                                   LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, categoryList);
         searchLabel_ = makeControl(0, L"STATIC", L"Search", SS_LEFT);
@@ -663,7 +665,7 @@ private:
         const auto nextFont = makeFont(16, FW_NORMAL);
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
         for (const auto control : {open_, refresh_, importButton_, characterButton_, archiveDataButton_,
-                                    pathLabel_, pathEntry_, categoryLabel_, categories_,
+                                    pathLabel_, pathEntry_, categoryLabel_, hideEmptyCategories_, categories_,
                                     searchLabel_, search_, browseProfile_, items_, grid_, viewChoice_,
                                     qualityFilter_, status_, markStatus_, previous_, next_, pagePicks_,
                                     sourceLabel_, source_,
@@ -735,7 +737,8 @@ private:
         MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
         MoveWindow(previewImport_, right - scaled(276), scaled(190), scaled(122), scaled(34), TRUE);
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
-        place(categoryLabel_, 22, 117, scaled(205), scaled(24));
+        place(categoryLabel_, 22, 117, scaled(92), scaled(24));
+        place(hideEmptyCategories_, 120, 111, scaled(108), scaled(28));
         place(categories_, 22, 147, scaled(206), tableBottom - scaled(147 + 300));
         MoveWindow(archiveDataButton_, scaled(22), tableBottom - scaled(290), scaled(206), scaled(31), TRUE);
         MoveWindow(backupButton_, scaled(22), tableBottom - scaled(253), scaled(206), scaled(31), TRUE);
@@ -995,7 +998,7 @@ private:
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
-        for (const auto control : {categoryLabel_, categories_, searchLabel_, search_, browseProfile_, markStatus_,
+        for (const auto control : {categoryLabel_, hideEmptyCategories_, categories_, searchLabel_, search_, browseProfile_, markStatus_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_, qualityFilter_}) {
             ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
@@ -2088,7 +2091,15 @@ private:
         return profileChoices[index == CB_ERR ? 0 : static_cast<std::size_t>(index)];
     }
 
-    void refreshCategoryCounts(WPARAM selected)
+    std::size_t selectedCategory() const
+    {
+        const auto item = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
+        if (item == LB_ERR) return 0;
+        const auto category = SendMessageW(categories_, LB_GETITEMDATA, item, 0);
+        return category == LB_ERR ? 0 : static_cast<std::size_t>(category);
+    }
+
+    void refreshCategoryCounts(std::size_t selected)
     {
         const auto& profile = currentBrowseProfile();
         std::vector<std::size_t> counts(categoryNames_.size());
@@ -2103,11 +2114,21 @@ private:
         counts[0] = profileItemCount_;
         SendMessageW(categories_, WM_SETREDRAW, FALSE, 0);
         SendMessageW(categories_, LB_RESETCONTENT, 0, 0);
+        const bool hideEmpty = SendMessageW(hideEmptyCategories_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        shownEmptyCategory_.reset();
+        LRESULT selectedItem = 0;
         for (std::size_t i = 0; i < categoryNames_.size(); ++i) {
+            if (hideEmpty && i != 0 && counts[i] == 0) {
+                if (i != selected) continue;
+                shownEmptyCategory_ = i;
+            }
             const auto label = (i == 0 ? L"All items" : categoryNames_[i]) + L"  (" + std::to_wstring(counts[i]) + L")";
-            SendMessageW(categories_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            const auto item = SendMessageW(categories_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            if (item < 0) continue;
+            SendMessageW(categories_, LB_SETITEMDATA, item, i);
+            if (i == selected) selectedItem = item;
         }
-        SendMessageW(categories_, LB_SETCURSEL, selected, 0);
+        SendMessageW(categories_, LB_SETCURSEL, selectedItem, 0);
         SendMessageW(categories_, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(categories_, nullptr, TRUE);
     }
@@ -2200,7 +2221,7 @@ private:
             pinned_.pop_back();
         }
         updatingFilters_ = true;
-        SendMessageW(categories_, LB_SETCURSEL, category - categoryNames_.begin(), 0);
+        refreshCategoryCounts(static_cast<std::size_t>(category - categoryNames_.begin()));
         SendMessageW(qualityFilter_, CB_SETCURSEL, saved.quality, 0);
         SendMessageW(propertyFilter_, CB_SETCURSEL, selected, 0);
         SetWindowTextW(search_, wide(saved.query).c_str());
@@ -2225,7 +2246,7 @@ private:
         const bool saving = command == saveFilter;
         ArchiveFilter draft;
         if (saving) {
-            const auto category = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
+            const auto category = selectedCategory();
             draft = {key, utf8(categoryNames_.at(category)), utf8(trimmed(search_)),
                      static_cast<int>(SendMessageW(qualityFilter_, CB_GETCURSEL, 0, 0)), currentRanges()};
         }
@@ -2307,7 +2328,7 @@ private:
         std::ranges::transform(query, query.begin(), [](wchar_t ch) {
             return static_cast<wchar_t>(std::towlower(ch));
         });
-        const auto selection = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
+        const auto selection = selectedCategory();
         const auto quality = SendMessageW(qualityFilter_, CB_GETCURSEL, 0, 0);
         const auto& profile = currentBrowseProfile();
         const auto* property = selectedProperty();
@@ -2334,7 +2355,7 @@ private:
         for (std::size_t index = 0; index < rows_.size(); ++index) {
             auto& row = rows_[index];
             if (!profile.includes(row.profile)) continue;
-            if (selection > 0 && static_cast<std::size_t>(selection) != row.category) continue;
+            if (selection != 0 && selection != row.category) continue;
             if (quality > 0 && static_cast<unsigned>(quality - 1) != row.quality) continue;
             if (row.searchName.find(query) == std::wstring::npos &&
                 row.cells[0].find(query) == std::wstring::npos && row.cells[5] != query) continue;
@@ -3146,13 +3167,21 @@ private:
                 SetFocus(backupButton_);
                 return 0;
             case startBackup: beginBackup(); return 0;
-            case categoryList: if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) filter(); return 0;
+            case categoryList:
+                if (browsing() && HIWORD(wParam) == LBN_SELCHANGE) {
+                    if (shownEmptyCategory_ && *shownEmptyCategory_ != selectedCategory())
+                        refreshCategoryCounts(selectedCategory());
+                    filter();
+                }
+                return 0;
+            case hideEmptyCategories:
+                if (browsing() && !path_.empty()) refreshCategoryCounts(selectedCategory());
+                return 0;
             case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case archiveQuality: if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) filter(); return 0;
             case browseProfile:
                 if (browsing() && !showingSubset() && HIWORD(wParam) == CBN_SELCHANGE) {
-                    const auto category = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
-                    refreshCategoryCounts(category == LB_ERR ? 0 : static_cast<WPARAM>(category));
+                    refreshCategoryCounts(selectedCategory());
                     filter();
                 }
                 return 0;
@@ -3247,7 +3276,7 @@ private:
         return DefWindowProcW(window_, message, wParam, lParam);
     }
 
-    HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{},
+    HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{}, hideEmptyCategories_{},
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, markStatus_{}, previous_{}, next_{}, pagePicks_{};
     HWND grid_{}, viewChoice_{}, qualityFilter_{}, browseProfile_{};
     HWND propertyFilter_{}, minLabel_{}, minValue_{}, maxLabel_{}, maxValue_{}, clearFilters_{};
@@ -3330,6 +3359,7 @@ private:
     UINT dpi_ = 96;
     fs::path path_;
     std::vector<std::wstring> categoryNames_;
+    std::optional<std::size_t> shownEmptyCategory_;
     std::vector<HWND> storageWindows_;
     std::vector<Row> rows_;
     std::vector<std::size_t> visible_;
