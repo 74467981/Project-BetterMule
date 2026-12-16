@@ -228,6 +228,10 @@ int main()
     static_assert(!writableSharedTab({0, 68, 1, 99, 0, true}));
     static_assert(!writableSharedTab({0, 68, 1, 99, 1, false}));
     static_assert(!writableSharedTab({0, 68, 2, 99, 0, false}));
+    static_assert(writableSharedTab({0, 68, 1, 99, 0, false}, {2, true}));
+    static_assert(!writableSharedTab({0, 68, 1, 99, 0, false}, {3, false}));
+    static_assert(!writableSharedTab({0, 68, 2, 105, 1, false}, {2, false}));
+    static_assert(writableSharedTab({0, 68, 2, 105, 1, false}, {3, false}));
     ItemPress press{{25, 30}, 42};
     assert(!press.moved({25, 30}, 0, 0) && !press.moved({28, 33}, 4, 4));
     assert(press.moved({21, 30}, 4, 4) && press.moved({25, 30}, 4, 4));

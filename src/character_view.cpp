@@ -1568,16 +1568,24 @@ private:
             if (pending_ || loadedPath_.empty() || readPath(file_) != loadedPath_) return FALSE;
             auto& destination = *reinterpret_cast<StorageWithdrawalDestination*>(lParam);
             if (snapshot_) {
-                destination = {loadedPath_, 0, snapshot_->tableDirectory};
+                destination = {loadedPath_, 0, snapshot_->tableDirectory, transferableCharacterProfile(snapshot_->bytes),
+                               snapshot_->version};
                 return TRUE;
             }
             if (!shared_) return FALSE;
-            const auto first = std::ranges::find_if(shared_->tabs, writableSharedTab);
+            CharacterProfile profile;
+            try {
+                profile = sharedStashProfile(utf8(loadedPath_.filename().wstring()));
+            } catch (const std::runtime_error&) {
+                return FALSE;
+            }
+            const auto writable = [profile](const StashTab& tab) { return writableSharedTab(tab, profile); };
+            const auto first = std::ranges::find_if(shared_->tabs, writable);
             if (first == shared_->tabs.end()) return FALSE;
             const auto current = selectedSharedTab();
-            const auto preferred = current < shared_->tabs.size() && writableSharedTab(shared_->tabs[current])
+            const auto preferred = current < shared_->tabs.size() && writable(shared_->tabs[current])
                 ? current : static_cast<std::size_t>(first - shared_->tabs.begin());
-            destination = {loadedPath_, preferred + 1, shared_->tableDirectory};
+            destination = {loadedPath_, preferred + 1, shared_->tableDirectory, profile, shared_->tabs[preferred].version};
             return TRUE;
         }
         case WM_NOTIFY: {

@@ -237,16 +237,21 @@ TransferResult takeStackItem(SaveBytes character, SaveBytes stash, const StashTa
 
 } // namespace
 
-std::string_view expectedStashName(SaveBytes character)
+CharacterProfile transferableCharacterProfile(SaveBytes character)
 {
     if (validateCharacterHeader(character) == 99) {
         constexpr std::size_t legacyFlags = 36;
         if (character.size() <= legacyFlags || (character[legacyFlags] & 0x22) != 0x20) {
             throw std::runtime_error("Legacy shared stash transfers require an offline Expansion character");
         }
-        return stashName({2, (character[legacyFlags] & 0x04) != 0});
+        return {2, (character[legacyFlags] & 0x04) != 0};
     }
-    return stashName(offlineCharacterProfile(character));
+    return offlineCharacterProfile(character);
+}
+
+std::string_view expectedStashName(SaveBytes character)
+{
+    return stashName(transferableCharacterProfile(character));
 }
 
 CharacterProfile sharedStashProfile(std::string_view filename)

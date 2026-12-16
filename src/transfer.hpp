@@ -47,6 +47,7 @@ struct SharedStackExtraction {
 };
 
 std::string_view expectedStashName(SaveBytes character);
+CharacterProfile transferableCharacterProfile(SaveBytes character);
 CharacterProfile sharedStashProfile(std::string_view filename);
 TransferResult transferItem(SaveBytes character, SaveBytes stash,
                             TransferDirection direction, std::size_t tabNumber,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the profile, item format and number of matching marks beside open withdrawal destinations.
+
 - Show item format totals in the withdrawal batch review and clear marks by profile and format.
 
 - Added a v99 and v105 format filter for archive browsing and category counts.

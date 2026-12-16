@@ -42,6 +42,12 @@ struct CharacterProfile {
     bool operator==(const CharacterProfile&) const = default;
 };
 
+constexpr bool writableSharedTab(const StashTab& tab, CharacterProfile profile)
+{
+    return writableSharedTab(tab) && (tab.version != 99 || profile.era == 2) &&
+           (tab.type != 1 || profile.era == 3);
+}
+
 struct SharedGoldTab {
     std::size_t number;
     std::size_t offset;

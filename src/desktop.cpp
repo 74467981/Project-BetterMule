@@ -1626,26 +1626,40 @@ private:
     {
         if (!withdrawVisible_ || pendingWithdrawal_ || picks_.empty()) return;
         using bettermule::desktop::StorageWithdrawalDestination;
-        std::vector<StorageWithdrawalDestination> opened;
+        struct OpenDestination {
+            StorageWithdrawalDestination storage;
+            std::size_t matches = 0;
+        };
+        const auto counts = markedProfileCounts();
+        std::vector<OpenDestination> opened;
         for (const auto storage : storageWindows_) {
             StorageWithdrawalDestination candidate;
             if (SendMessageW(storage, bettermule::desktop::storageWithdrawalDestination, 0,
                              reinterpret_cast<LPARAM>(&candidate))) {
-                opened.push_back(std::move(candidate));
+                std::size_t matches = 0;
+                if (const auto profile = counts.find(profileName(candidate.profile)); profile != counts.end()) {
+                    if (const auto format = profile->second.find(candidate.itemVersion); format != profile->second.end())
+                        matches = format->second;
+                }
+                opened.push_back({std::move(candidate), matches});
             }
         }
 
         constexpr UINT browse = 1, firstSave = 2;
         UINT choice = browse;
         if (!opened.empty()) {
+            std::ranges::stable_sort(opened, std::greater{}, &OpenDestination::matches);
             const auto menu = CreatePopupMenu();
             if (!menu) throw std::runtime_error("Cannot show the destination save menu.");
             AppendMenuW(menu, MF_STRING, browse, L"Browse for a save…");
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             for (std::size_t i = 0; i < opened.size(); ++i) {
-                auto label = opened[i].file.filename().wstring();
-                if (opened[i].preferredTab) label += L" · Tab " + std::to_wstring(opened[i].preferredTab);
-                label += L"  (" + opened[i].file.parent_path().wstring() + L")";
+                const auto& [storage, matches] = opened[i];
+                auto label = storage.file.filename().wstring();
+                if (storage.preferredTab) label += L" · Tab " + std::to_wstring(storage.preferredTab);
+                label += L" · " + withdrawalFormatLabel({storage.profile, storage.itemVersion}) +
+                    L" · " + std::to_wstring(matches) + (matches == 1 ? L" match" : L" matches");
+                label += L"  (" + storage.file.parent_path().wstring() + L")";
                 for (auto part = label.find(L'&'); part != label.npos; part = label.find(L'&', part + 2))
                     label.insert(part, 1, L'&');
                 AppendMenuW(menu, MF_STRING, firstSave + i, label.c_str());
@@ -1661,7 +1675,7 @@ private:
         if (choice == browse) {
             destination.file = bettermule::desktop::chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
         } else if (choice >= firstSave && choice - firstSave < opened.size()) {
-            destination = std::move(opened[choice - firstSave]);
+            destination = std::move(opened[choice - firstSave].storage);
         }
         if (destination.file.empty()) return;
         if (!bettermule::desktop::isStoragePath(destination.file))
@@ -1696,8 +1710,7 @@ private:
         SendMessageW(withdrawalTab_, CB_RESETCONTENT, 0, 0);
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto& tab = tabs[index];
-            if (!bettermule::writableSharedTab(tab)) continue;
-            if ((tab.type == 1 && profile.era != 3) || (tab.version == 99 && profile.era != 2)) continue;
+            if (!bettermule::writableSharedTab(tab, profile)) continue;
             withdrawalTabs_.push_back({index + 1, tab.version});
             const auto label = L"Tab " + std::to_wstring(index + 1) + (tab.type == 1 ? L" · Rune and gem stacks" : L"");
             SendMessageW(withdrawalTab_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
@@ -1763,8 +1776,7 @@ private:
         const auto slot = target == 3 ? CharacterDestination::cube : target == 1 ?
             CharacterDestination::personalStash : CharacterDestination::inventory;
         const auto version = bettermule::validateCharacterHeader(bytes);
-        const auto profile = version == 99 ? bettermule::sharedStashProfile(bettermule::expectedStashName(bytes)) :
-                                            bettermule::offlineCharacterProfile(bytes);
+        const auto profile = bettermule::transferableCharacterProfile(bytes);
         return {file, std::move(bytes), static_cast<std::int64_t>(slot), false, {profile, version}};
     }
 
@@ -2967,9 +2979,9 @@ private:
     std::map<std::wstring_view, std::map<unsigned, std::size_t>> markedProfileCounts() const
     {
         std::map<std::wstring_view, std::map<unsigned, std::size_t>> counts;
-        for (const auto index : visible_) {
-            const auto& row = rows_[index];
-            if (picks_.contains(row.id)) ++counts[profileName(row.profile)][row.itemVersion];
+        for (const auto id : picks_) {
+            const auto row = std::ranges::lower_bound(rows_, id, {}, &Row::id);
+            if (row != rows_.end() && row->id == id) ++counts[profileName(row->profile)][row->itemVersion];
         }
         return counts;
     }

@@ -413,8 +413,7 @@ ArchiveBatch depositSnapshot(const std::filesystem::path& archive, const std::st
 std::pair<CharacterProfile, unsigned> characterItemFormat(SaveBytes character)
 {
     const auto version = validateCharacterHeader(character);
-    const auto profile = version == 99 ? sharedStashProfile(expectedStashName(character))
-                                       : offlineCharacterProfile(character);
+    const auto profile = transferableCharacterProfile(character);
     return {profile, version};
 }
 

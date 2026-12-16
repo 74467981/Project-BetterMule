@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "save_format.hpp"
+
 #include <windows.h>
 #include <commdlg.h>
 #include <shobjidl.h>
@@ -65,6 +67,8 @@ struct StorageWithdrawalDestination {
     std::filesystem::path file;
     std::size_t preferredTab = 0;
     std::filesystem::path tableDirectory;
+    CharacterProfile profile{};
+    unsigned itemVersion = 0;
 };
 
 struct StorageOpenRequest {
