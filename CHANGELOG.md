@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a v99 and v105 format filter for archive browsing and category counts.
+
 - Added a Hide empty switch for archive categories in the current game profile.
 
 - Added inversion of selection marks across all filtered archive results.

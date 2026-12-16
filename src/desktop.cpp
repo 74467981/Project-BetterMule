@@ -58,7 +58,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks,
                chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput,
                browseGoldOutput, openGoldCopy, archiveData, moveRuleUp, moveRuleDown, importRuleDraft, exportRuleDraft,
-               toggleRule, addStarterRules, hideEmptyCategories };
+               toggleRule, addStarterRules, hideEmptyCategories, browseFormat };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -368,6 +368,7 @@ public:
         EnableWindow(hideEmptyCategories_, TRUE);
         EnableWindow(search_, TRUE);
         EnableWindow(browseProfile_, TRUE);
+        EnableWindow(formatFilter_, TRUE);
         EnableWindow(clearFilters_, TRUE);
         SetWindowTextW(pathEntry_, path_.c_str());
         if (!sameArchive) resetFilters();
@@ -440,6 +441,10 @@ private:
         for (const auto& choice : profileChoices)
             SendMessageW(browseProfile_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.label));
         SendMessageW(browseProfile_, CB_SETCURSEL, 0, 0);
+        formatFilter_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_DISABLED | CBS_DROPDOWNLIST, browseFormat);
+        for (const auto label : {L"Any format", L"v99", L"v105"})
+            SendMessageW(formatFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        SendMessageW(formatFilter_, CB_SETCURSEL, 0, 0);
         qualityFilter_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, archiveQuality);
         SendMessageW(qualityFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Any quality"));
         for (const auto label : qualityNames) SendMessageW(qualityFilter_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
@@ -666,7 +671,7 @@ private:
         const auto nextTitle = makeFont(29, FW_SEMIBOLD);
         for (const auto control : {open_, refresh_, importButton_, characterButton_, archiveDataButton_,
                                     pathLabel_, pathEntry_, categoryLabel_, hideEmptyCategories_, categories_,
-                                    searchLabel_, search_, browseProfile_, items_, grid_, viewChoice_,
+                                    searchLabel_, search_, browseProfile_, formatFilter_, items_, grid_, viewChoice_,
                                     qualityFilter_, status_, markStatus_, previous_, next_, pagePicks_,
                                     sourceLabel_, source_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
@@ -726,7 +731,8 @@ private:
         MoveWindow(open_, right - scaled(241), scaled(19), scaled(146), scaled(34), TRUE);
         MoveWindow(refresh_, right - scaled(86), scaled(19), scaled(86), scaled(34), TRUE);
         place(pathLabel_, 22, 70, scaled(92), scaled(25));
-        place(pathEntry_, 122, 62, right - scaled(122), scaled(31));
+        place(pathEntry_, 122, 62, right - scaled(252), scaled(31));
+        MoveWindow(formatFilter_, right - scaled(122), scaled(62), scaled(122), scaled(124), TRUE);
         place(sourceLabel_, 22, 116, scaled(168), scaled(25));
         place(source_, 193, 108, right - scaled(193), scaled(31));
         place(tablesLabel_, 22, 158, scaled(168), scaled(25));
@@ -998,7 +1004,8 @@ private:
                                     goldButton_, backupButton_}) {
             ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
         }
-        for (const auto control : {categoryLabel_, hideEmptyCategories_, categories_, searchLabel_, search_, browseProfile_, markStatus_,
+        for (const auto control : {categoryLabel_, hideEmptyCategories_, categories_, searchLabel_, search_, browseProfile_,
+                                    formatFilter_, markStatus_,
                                     pin_, pinnedMenu_, filterName_, filterLoad_, filterSave_, filterDelete_,
                                     propertyFilter_, minLabel_, minValue_, maxLabel_, maxValue_, clearFilters_, qualityFilter_}) {
             ShowWindow(control, visible && !showingSubset() ? SW_SHOW : SW_HIDE);
@@ -2078,6 +2085,7 @@ private:
         SendMessageW(categories_, LB_SETCURSEL, 0, 0);
         SendMessageW(qualityFilter_, CB_SETCURSEL, 0, 0);
         SendMessageW(browseProfile_, CB_SETCURSEL, 0, 0);
+        SendMessageW(formatFilter_, CB_SETCURSEL, 0, 0);
         SendMessageW(propertyFilter_, CB_SETCURSEL, 0, 0);
         updatingFilters_ = true;
         SetWindowTextW(search_, L"");
@@ -2091,6 +2099,13 @@ private:
         return profileChoices[index == CB_ERR ? 0 : static_cast<std::size_t>(index)];
     }
 
+    unsigned currentBrowseFormat() const
+    {
+        constexpr std::array versions{0u, 99u, 105u};
+        const auto index = SendMessageW(formatFilter_, CB_GETCURSEL, 0, 0);
+        return index == CB_ERR ? 0 : versions[static_cast<std::size_t>(index)];
+    }
+
     std::size_t selectedCategory() const
     {
         const auto item = SendMessageW(categories_, LB_GETCURSEL, 0, 0);
@@ -2102,11 +2117,12 @@ private:
     void refreshCategoryCounts(std::size_t selected)
     {
         const auto& profile = currentBrowseProfile();
+        const auto format = currentBrowseFormat();
         std::vector<std::size_t> counts(categoryNames_.size());
         profileItemCount_ = 0;
         unreadable_ = 0;
         for (const auto& row : rows_) {
-            if (!profile.includes(row.profile)) continue;
+            if (!profile.includes(row.profile) || (format && row.itemVersion != format)) continue;
             ++profileItemCount_;
             ++counts[row.category];
             if (row.unreadable) ++unreadable_;
@@ -2331,6 +2347,7 @@ private:
         const auto selection = selectedCategory();
         const auto quality = SendMessageW(qualityFilter_, CB_GETCURSEL, 0, 0);
         const auto& profile = currentBrowseProfile();
+        const auto format = currentBrowseFormat();
         const auto* property = selectedProperty();
         const auto count = L"Pinned (" + std::to_wstring(pinned_.size()) + L") ▾";
         SetWindowTextW(pinnedMenu_, count.c_str());
@@ -2354,7 +2371,7 @@ private:
         percent_ = compare && bettermule::desktop::propertyLabel(ranges.back().key).ends_with(L" (%)");
         for (std::size_t index = 0; index < rows_.size(); ++index) {
             auto& row = rows_[index];
-            if (!profile.includes(row.profile)) continue;
+            if (!profile.includes(row.profile) || (format && row.itemVersion != format)) continue;
             if (selection != 0 && selection != row.category) continue;
             if (quality > 0 && static_cast<unsigned>(quality - 1) != row.quality) continue;
             if (row.searchName.find(query) == std::wstring::npos &&
@@ -2598,7 +2615,11 @@ private:
                 (copyLookup_ ? L"Copies of " + copyLookup_->name :
                  reviewingBatch() ? L"Withdrawal batch" : L"Filtered results (all pages)") +
                 L" · " + count + L"\r\n");
-            if (!showingSubset()) append(std::wstring{currentBrowseProfile().label} + L"\r\n");
+            if (!showingSubset()) {
+                auto scope = std::wstring{currentBrowseProfile().label};
+                if (const auto format = currentBrowseFormat()) scope += L" · v" + std::to_wstring(format);
+                append(scope + L"\r\n");
+            }
             append(L"\r\n");
             for (const auto index : visible_) append(itemVisual(rows_[index]).detailText() + L"\r\n\r\n");
         });
@@ -3180,6 +3201,7 @@ private:
             case searchBox: if (browsing() && HIWORD(wParam) == EN_CHANGE) filter(); return 0;
             case archiveQuality: if (browsing() && HIWORD(wParam) == CBN_SELCHANGE) filter(); return 0;
             case browseProfile:
+            case browseFormat:
                 if (browsing() && !showingSubset() && HIWORD(wParam) == CBN_SELCHANGE) {
                     refreshCategoryCounts(selectedCategory());
                     filter();
@@ -3278,7 +3300,7 @@ private:
 
     HWND window_{}, title_{}, open_{}, refresh_{}, pathLabel_{}, pathEntry_{}, categoryLabel_{}, hideEmptyCategories_{},
          categories_{}, searchLabel_{}, search_{}, items_{}, status_{}, markStatus_{}, previous_{}, next_{}, pagePicks_{};
-    HWND grid_{}, viewChoice_{}, qualityFilter_{}, browseProfile_{};
+    HWND grid_{}, viewChoice_{}, qualityFilter_{}, browseProfile_{}, formatFilter_{};
     HWND propertyFilter_{}, minLabel_{}, minValue_{}, maxLabel_{}, maxValue_{}, clearFilters_{};
     HWND pin_{}, pinnedMenu_{}, filterName_{}, filterLoad_{}, filterSave_{}, filterDelete_{};
     std::vector<ArchiveFilter> savedFilters_;
