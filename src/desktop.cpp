@@ -490,8 +490,8 @@ private:
         report_ = makeControl(0, L"BUTTON", L"Item report…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportReport);
         collectionReport_ = makeControl(0, L"BUTTON", L"Collection…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, exportCollection);
         reviewLabel_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
-        reviewProfiles_ = makeControl(0, L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
-        clearProfilePicks_ = makeControl(0, L"BUTTON", L"Clear profile…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+        reviewProfiles_ = makeControl(0, L"EDIT", L"", WS_TABSTOP | ES_MULTILINE | ES_READONLY | WS_VSCROLL);
+        clearProfilePicks_ = makeControl(0, L"BUTTON", L"Clear group…", WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
                                          clearProfilePicks);
         subsetPropertyLabel_ = makeControl(0, L"STATIC", L"Compare by", SS_LEFT);
         subsetProperty_ = makeControl(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, compareSubset);
@@ -2423,11 +2423,11 @@ private:
             status = std::to_wstring(picks_.size()) + L" selected";
             if (visible_.size() > size) status += L" · Items " + std::to_wstring(firstVisible_ + 1) + L"–" + std::to_wstring(end);
             std::wstring summary;
-            std::size_t group = 0;
-            for (const auto& [profile, count] : markedProfileCounts()) {
-                if (group != 0) summary += group == 2 ? L"\r\n" : L"     |     ";
-                summary += std::wstring{profile} + L"  " + std::to_wstring(count);
-                ++group;
+            for (const auto& [profile, formats] : markedProfileCounts()) {
+                if (!summary.empty()) summary += L"\r\n";
+                summary += profile;
+                for (const auto& [format, count] : formats)
+                    summary += L"   ·   v" + std::to_wstring(format) + L"  (" + std::to_wstring(count) + L")";
             }
             SetWindowTextW(reviewProfiles_, summary.c_str());
         } else {
@@ -2964,12 +2964,12 @@ private:
         }
     }
 
-    std::map<std::wstring_view, std::size_t> markedProfileCounts() const
+    std::map<std::wstring_view, std::map<unsigned, std::size_t>> markedProfileCounts() const
     {
-        std::map<std::wstring_view, std::size_t> counts;
+        std::map<std::wstring_view, std::map<unsigned, std::size_t>> counts;
         for (const auto index : visible_) {
             const auto& row = rows_[index];
-            if (picks_.contains(row.id)) ++counts[profileName(row.profile)];
+            if (picks_.contains(row.id)) ++counts[profileName(row.profile)][row.itemVersion];
         }
         return counts;
     }
@@ -2982,21 +2982,33 @@ private:
         if (counts.empty()) return;
         const auto menu = CreatePopupMenu();
         if (!menu) throw std::runtime_error("Cannot show profiles for this batch.");
-        UINT command = 1;
-        for (const auto& [profile, count] : counts) {
-            const auto label = std::wstring{profile} + L" (" + std::to_wstring(count) + L")";
-            AppendMenuW(menu, MF_STRING, command++, label.c_str());
+        std::vector<std::pair<std::wstring_view, unsigned>> groups;
+        const auto append = [&](std::wstring_view profile, unsigned format, std::size_t count) {
+            groups.emplace_back(profile, format);
+            auto label = std::wstring{profile};
+            if (format) label += L" · v" + std::to_wstring(format);
+            else label += L" · All formats";
+            label += L" (" + std::to_wstring(count) + L")";
+            AppendMenuW(menu, MF_STRING, groups.size(), label.c_str());
+        };
+        for (const auto& [profile, formats] : counts) {
+            if (formats.size() > 1) {
+                std::size_t total = 0;
+                for (const auto& entry : formats) total += entry.second;
+                append(profile, 0, total);
+            }
+            for (const auto& [format, count] : formats) append(profile, format, count);
         }
         RECT anchor{};
         GetWindowRect(clearProfilePicks_, &anchor);
         const auto choice = TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
                                            anchor.right, anchor.bottom, 0, window_, nullptr);
         DestroyMenu(menu);
-        if (choice <= 0 || static_cast<std::size_t>(choice) > counts.size()) return;
-        const auto profile = std::next(counts.begin(), choice - 1)->first;
+        if (choice <= 0 || static_cast<std::size_t>(choice) > groups.size()) return;
+        const auto [profile, format] = groups[choice - 1];
         for (const auto index : visible_) {
             const auto& row = rows_[index];
-            if (profile == profileName(row.profile)) picks_.erase(row.id);
+            if (profile == profileName(row.profile) && (!format || row.itemVersion == format)) picks_.erase(row.id);
         }
         filter(firstVisible_);
         if (picks_.empty()) SetFocus(reviewPicks_);
