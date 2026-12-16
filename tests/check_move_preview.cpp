@@ -253,14 +253,22 @@ int main()
     for (std::size_t i = 0; i < archiveRows.size(); ++i) archiveRows[i].id = i + 1;
     for (std::size_t i = 0; i < results.size(); ++i) results[i] = results.size() - i;
     std::set<std::size_t> marks{1, 104};
-    assert(setArchiveResultMarks(marks, archiveRows, std::span{results}.first(100), true) == 100);
+    using Mark = ArchiveMarkAction;
+    assert(setArchiveResultMarks(marks, archiveRows, std::span{results}.first(100), Mark::select).added == 100);
     assert(marks.size() == 102 && !marks.contains(2) && !marks.contains(3));
-    assert(setArchiveResultMarks(marks, archiveRows, results, true) == 2);
+    assert(setArchiveResultMarks(marks, archiveRows, results, Mark::select).added == 2);
     assert(marks.size() == 104 && marks.contains(2) && marks.contains(3));
-    assert(setArchiveResultMarks(marks, archiveRows, results, true) == 0);
-    assert(setArchiveResultMarks(marks, archiveRows, results, false) == 102);
-    assert(setArchiveResultMarks(marks, archiveRows, results, false) == 0);
+    assert(setArchiveResultMarks(marks, archiveRows, results, Mark::select).added == 0);
+    assert(setArchiveResultMarks(marks, archiveRows, results, Mark::clear).removed == 102);
+    assert(setArchiveResultMarks(marks, archiveRows, results, Mark::clear).removed == 0);
     assert((marks == std::set<std::size_t>{1, 104}));
+    marks.insert(2);
+    marks.insert(103);
+    const auto inverted = setArchiveResultMarks(marks, archiveRows, results, Mark::invert);
+    assert(inverted.added == 100 && inverted.removed == 2 && marks.size() == 102);
+    assert(marks.contains(1) && marks.contains(104) && !marks.contains(2) && !marks.contains(103));
+    const auto restored = setArchiveResultMarks(marks, archiveRows, results, Mark::invert);
+    assert(restored.added == 2 && restored.removed == 100 && (marks == std::set<std::size_t>{1, 2, 103, 104}));
 
     const auto root = fs::temp_directory_path() /
         ("BetterMule-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

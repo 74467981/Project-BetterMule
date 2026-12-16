@@ -94,7 +94,7 @@ Paste an archive path into **Archive file** and choose **Open file**. The archiv
 
 Use **Select page** to mark the current page of filtered results in either view. Once every item on that page is selected, **Clear page** clears those marks. Selections from other pages and filters stay in the batch. **Review batch** shows every selected item together, with totals by profile across all pages. The **Profile** column in list view shows the mode for each item. Click a card or uncheck a row to remove its mark. Use **Clear profile…** to clear every mark for one profile across all pages. **Back to results** restores the filters and browsing position.
 
-Open the arrow next to **Select page** to select all results or clear their marks across all pages. These actions use the current filters and keep marks on items outside the results. The sidebar counts marks inside the current results and shows when other marked items are outside the filters.
+Open the arrow next to **Select page** to select all results, clear their marks, or invert the marks across all pages. Inverting selects each unmarked result and clears each marked result. Use it to mark a few exceptions, then select the remaining items. These actions use the current filters and keep marks on items outside the results. The sidebar counts marks inside the current results and shows when other marked items are outside the filters.
 
 Use **Item report…** to save a UTF-8 text report of all filtered results, including other pages. In **Review batch**, it exports the entire withdrawal batch instead. Each entry includes the item name, code, quality, level, category, archive ID, profile and decoded properties where available. Choose a new filename to keep earlier reports.
 

@@ -2446,16 +2446,17 @@ private:
     void changePagePicks()
     {
         if (!browsing() || !rangeError_.empty() || firstVisible_ >= pageEnd()) return;
-        setResultMarks(firstVisible_, pageEnd(), !pageIsPicked());
+        using bettermule::desktop::ArchiveMarkAction;
+        setResultMarks(firstVisible_, pageEnd(), pageIsPicked() ? ArchiveMarkAction::clear : ArchiveMarkAction::select);
     }
 
-    void setResultMarks(std::size_t first, std::size_t end, bool marked)
+    void setResultMarks(std::size_t first, std::size_t end, bettermule::desktop::ArchiveMarkAction action)
     {
         const auto changed = bettermule::desktop::setArchiveResultMarks(
-            picks_, rows_, std::span{visible_}.subspan(first, end - first), marked);
+            picks_, rows_, std::span{visible_}.subspan(first, end - first), action);
         if (!showingSubset()) {
-            if (marked) matchingPicks_ += changed;
-            else matchingPicks_ -= changed;
+            matchingPicks_ += changed.added;
+            matchingPicks_ -= changed.removed;
         }
         if (reviewingBatch()) {
             filter(firstVisible_);
@@ -2489,9 +2490,13 @@ private:
         const auto clearLabel = L"Clear marks in results (" + std::to_wstring(selected) + L")";
         const auto menu = CreatePopupMenu();
         if (!menu) throw std::runtime_error("Cannot show selection actions.");
-        constexpr UINT mark = 1, clear = 2;
+        constexpr UINT mark = 1, clear = 2, invert = 3;
         AppendMenuW(menu, MF_STRING | (selected == total ? MF_GRAYED : 0), mark, markLabel.c_str());
         AppendMenuW(menu, MF_STRING | (selected == 0 ? MF_GRAYED : 0), clear, clearLabel.c_str());
+        if (!reviewingBatch()) {
+            const auto invertLabel = L"Invert marks in results (" + std::to_wstring(total - selected) + L" selected)";
+            AppendMenuW(menu, MF_STRING, invert, invertLabel.c_str());
+        }
         RECT anchor{};
         GetWindowRect(pagePicks_, &anchor);
         SendMessageW(pagePicks_, BCM_SETDROPDOWNSTATE, TRUE, 0);
@@ -2499,7 +2504,12 @@ private:
                                            anchor.right, anchor.bottom, 0, window_, nullptr);
         SendMessageW(pagePicks_, BCM_SETDROPDOWNSTATE, FALSE, 0);
         DestroyMenu(menu);
-        if (choice == mark || choice == clear) setResultMarks(0, visible_.size(), choice == mark);
+        using bettermule::desktop::ArchiveMarkAction;
+        switch (choice) {
+            case mark: setResultMarks(0, total, ArchiveMarkAction::select); break;
+            case clear: setResultMarks(0, total, ArchiveMarkAction::clear); break;
+            case invert: setResultMarks(0, total, ArchiveMarkAction::invert); break;
+        }
     }
 
     std::size_t gridColumns() const

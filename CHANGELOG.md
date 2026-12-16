@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added inversion of selection marks across all filtered archive results.
+
 - Added an editable starter set of sorting rules for common loot types.
 
 - Added an unsaved edits prompt when leaving the sorting rules editor or closing BetterMule.

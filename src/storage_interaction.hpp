@@ -61,14 +61,22 @@ std::size_t markStoredItems(Tiles& tiles, std::optional<unsigned> grid)
     return added;
 }
 
+enum class ArchiveMarkAction { select, clear, invert };
+
+struct ArchiveMarkChanges {
+    std::size_t added = 0, removed = 0;
+};
+
 template<typename Rows>
-std::size_t setArchiveResultMarks(std::set<std::size_t>& marks, const Rows& rows,
-                                  std::span<const std::size_t> results, bool marked)
+ArchiveMarkChanges setArchiveResultMarks(std::set<std::size_t>& marks, const Rows& rows,
+                                         std::span<const std::size_t> results, ArchiveMarkAction action)
 {
-    std::size_t changed = 0;
+    ArchiveMarkChanges changed;
     for (const auto index : results) {
         const auto id = rows[index].id;
-        changed += marked ? marks.insert(id).second : marks.erase(id);
+        const auto removed = action == ArchiveMarkAction::select ? 0 : marks.erase(id);
+        changed.removed += removed;
+        if (action != ArchiveMarkAction::clear && !removed) changed.added += marks.insert(id).second;
     }
     return changed;
 }
