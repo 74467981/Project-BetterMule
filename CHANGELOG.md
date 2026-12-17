@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let mixed withdrawal selections use only matching runes and gems for Warlock stack tabs.
+
 - Show the profile, item format and number of matching marks beside open withdrawal destinations.
 
 - Show item format totals in the withdrawal batch review and clear marks by profile and format.

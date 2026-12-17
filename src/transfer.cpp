@@ -365,9 +365,7 @@ SaveBuffer fillStacks(SaveBytes stash, const StashTab& tab, SaveBytes body, cons
     std::map<std::string, Group> groups;
     for (const auto& record : records) {
         const auto item = readArchivedItem(record, &tables);
-        const auto layout = tables.item(item.code);
-        if (!item.compact || !canPlaceArchiveItem(item) || item.stackSize || !layout ||
-            !layout->advancedStackable || layout->questItem || !runeOrGem(item.code, tables)) {
+        if (!canAddToSharedStack(item, tables)) {
             throw std::runtime_error("Only stackable runes and gems belong here. Choose a writable normal tab for " +
                                      item.code);
         }
@@ -531,6 +529,13 @@ SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNu
     writeLittleEndian(std::span{edited}.subspan(list.countOffset, 2),
                      list.declaredCount - static_cast<unsigned>(indices.size()));
     return {body, std::move(list), replaceStashContents(stash, tab, edited)};
+}
+
+bool canAddToSharedStack(const ItemRecord& item, const GameTables& tables)
+{
+    const auto layout = tables.item(item.code);
+    return item.compact && canPlaceArchiveItem(item) && !item.stackSize && layout &&
+           layout->advancedStackable && !layout->questItem && runeOrGem(item.code, tables);
 }
 
 bool canExtractSharedStack(const ItemRecord& item, const GameTables* tables)

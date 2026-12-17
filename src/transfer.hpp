@@ -62,6 +62,7 @@ SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNu
                                                std::span<const std::size_t> indices, const GameTables* tables,
                                                unsigned version = 105);
 bool canExtractSharedStack(const ItemRecord& item, const GameTables* tables);
+bool canAddToSharedStack(const ItemRecord& item, const GameTables& tables);
 SharedStackExtraction extractSharedStack(SaveBytes stash, std::size_t tabNumber, std::size_t itemNumber,
                                          std::size_t quantity, const GameTables* tables);
 
