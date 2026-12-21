@@ -442,7 +442,7 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
         const auto size = readSize(item, tables);
         const auto cell = grid.reserveFirstFit(size);
         if (!cell) {
-            throw std::runtime_error("Destination has no contiguous space for all selected items");
+            throw WithdrawalSpaceError("Destination has no contiguous space for all selected items");
         }
         if (preview) {
             placement.incoming.push_back({item.code, cell->x, cell->y, size.width, size.height});

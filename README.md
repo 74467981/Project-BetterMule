@@ -153,6 +153,8 @@ Use **Choose save…** to select a loaded character or shared stash from the ope
 
 Choose **Preview placement** to check the whole batch before withdrawing. For ordinary tabs and character storage, the grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
 
+If the selected ordinary shared stash tab has insufficient space, **Preview placement** checks the other writable ordinary tabs of the same format in tab order. When one fits the batch, BetterMule selects that tab and shows the placement. **Withdraw items** uses the tab currently selected in the panel.
+
 If the batch contains items from other profiles or save versions, the withdrawal panel shows how many match and lists the other groups. Choose **Use matching items** to preview and withdraw only the compatible items for this destination. The other items stay marked. After the export, enter the next destination and a new export folder, or return to the archive to review the remaining marks.
 
 For a Warlock shared stash, choose **Tab N · Rune and gem stacks** to return loose runes and gems together. In a mixed selection, **Use matching items** keeps equipment and other excluded items marked for another destination. **Preview placement** shows current, incoming and final counts. Missing stacks are created automatically. BetterMule rejects a withdrawal if a stack would exceed [99 units](https://www.theamazonbasin.com/wiki/index.php/Reign_of_the_Warlock). This requires v105 tables with `AdvancedStashStackable`.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preview the first ordinary shared stash tab that fits the full withdrawal batch when the selected ordinary tab has insufficient space.
+
 - Select an ordinary shared stash tab when continuing from the last export and the remaining matching items need ordinary storage.
 
 - Added the last withdrawal export to the destination menu for the next batch.

@@ -4,6 +4,7 @@
 
 #include "save_format.hpp"
 #include <array>
+#include <stdexcept>
 
 namespace bettermule {
 
@@ -33,6 +34,11 @@ struct WithdrawalPreview {
     std::array<unsigned, 10> occupied{};
     std::vector<WithdrawalPlacement> incoming;
     std::vector<StackChange> stacks;
+};
+
+class WithdrawalSpaceError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
 };
 
 struct SharedStashExtraction {

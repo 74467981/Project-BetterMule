@@ -1915,6 +1915,34 @@ private:
         SetFocus(withdrawalPreview_);
     }
 
+    bettermule::WithdrawalPreview previewWithdrawalPlacement(WithdrawalTarget& target,
+        const std::vector<std::size_t>& ids, const bettermule::GameTables& tables)
+    {
+        const auto previewTab = [&](std::int64_t slot) {
+            return bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(), slot,
+                target.shared, ids, &tables);
+        };
+        try {
+            return previewTab(target.slot);
+        } catch (const bettermule::WithdrawalSpaceError&) {
+            if (!target.shared || target.stacks) throw;
+            for (std::size_t index = 0; index < withdrawalTabs_.size(); ++index) {
+                const auto& tab = withdrawalTabs_[index];
+                const auto slot = static_cast<std::int64_t>(tab.number);
+                if (tab.stacks || tab.version != target.format.version || slot == target.slot) continue;
+                try {
+                    auto preview = previewTab(slot);
+                    SendMessageW(withdrawalTab_, CB_SETCURSEL, index, 0);
+                    target.slot = slot;
+                    return preview;
+                } catch (const std::runtime_error&) {
+                    // This tab cannot accept the batch. Keep looking for a complete placement.
+                }
+            }
+            throw;
+        }
+    }
+
     void showWithdrawalPreview()
     {
         if (!withdrawVisible_ || pendingWithdrawal_ || picks_.empty()) return;
@@ -1926,8 +1954,8 @@ private:
         const auto kept = picks_.size() - selection.ids.size();
         const auto requested = selection.ids.size();
         if (!data) data = loadWithdrawalTables(target);
-        auto preview = bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(), target.slot,
-            target.shared, std::move(selection.ids), &*data);
+        const auto originalSlot = target.slot;
+        auto preview = previewWithdrawalPlacement(target, selection.ids, *data);
         const auto count = preview.incoming.size();
         auto report = std::to_wstring(count) + (count == 1 ? L" item fits." : L" items fit.") +
             L"\r\nGray cells are occupied. Blue cells show incoming items.\r\n\r\n";
@@ -1952,6 +1980,10 @@ private:
         previewedDestination_ = std::move(target.bytes);
         withdrawalPlacement_ = std::move(preview);
         if (kept) report.insert(0, std::to_wstring(kept) + L" stay marked for another destination.\r\n");
+        if (target.slot != originalSlot) {
+            report.insert(0, L"Tab " + std::to_wstring(originalSlot) + L" has insufficient space. Tab " +
+                std::to_wstring(target.slot) + L" selected for this batch.\r\n");
+        }
         report.insert(0, withdrawalFormatLabel(target.format) + L"\r\n");
         SetWindowTextW(withdrawalReport_, report.c_str());
         layout();
