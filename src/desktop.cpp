@@ -1629,20 +1629,31 @@ private:
         struct OpenDestination {
             StorageWithdrawalDestination storage;
             std::size_t matches = 0;
+            bool lastExport = false;
         };
         const auto counts = markedProfileCounts();
         std::vector<OpenDestination> opened;
+        const auto append = [&](StorageWithdrawalDestination candidate, bool lastExport) {
+            std::size_t matches = 0;
+            if (const auto profile = counts.find(profileName(candidate.profile)); profile != counts.end()) {
+                if (const auto format = profile->second.find(candidate.itemVersion); format != profile->second.end())
+                    matches = format->second;
+            }
+            opened.push_back({std::move(candidate), matches, lastExport});
+        };
+        std::error_code fileError;
+        if (lastWithdrawalExport_ && fs::is_regular_file(lastWithdrawalExport_->file, fileError))
+            append(*lastWithdrawalExport_, true);
         for (const auto storage : storageWindows_) {
             StorageWithdrawalDestination candidate;
-            if (SendMessageW(storage, bettermule::desktop::storageWithdrawalDestination, 0,
-                             reinterpret_cast<LPARAM>(&candidate))) {
-                std::size_t matches = 0;
-                if (const auto profile = counts.find(profileName(candidate.profile)); profile != counts.end()) {
-                    if (const auto format = profile->second.find(candidate.itemVersion); format != profile->second.end())
-                        matches = format->second;
-                }
-                opened.push_back({std::move(candidate), matches});
+            if (!SendMessageW(storage, bettermule::desktop::storageWithdrawalDestination, 0,
+                              reinterpret_cast<LPARAM>(&candidate))) continue;
+            if (!opened.empty() && opened.front().lastExport &&
+                fs::equivalent(opened.front().storage.file, candidate.file, fileError)) {
+                opened.front().storage = std::move(candidate);
+                continue;
             }
+            append(std::move(candidate), false);
         }
 
         constexpr UINT browse = 1, firstSave = 2;
@@ -1654,8 +1665,9 @@ private:
             AppendMenuW(menu, MF_STRING, browse, L"Browse for a save…");
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             for (std::size_t i = 0; i < opened.size(); ++i) {
-                const auto& [storage, matches] = opened[i];
-                auto label = storage.file.filename().wstring();
+                const auto& [storage, matches, lastExport] = opened[i];
+                auto label = lastExport ? L"Last export · " + storage.file.filename().wstring() :
+                                          storage.file.filename().wstring();
                 if (storage.preferredTab) label += L" · Tab " + std::to_wstring(storage.preferredTab);
                 label += L" · " + withdrawalFormatLabel({storage.profile, storage.itemVersion}) +
                     L" · " + std::to_wstring(matches) + (matches == 1 ? L" match" : L" matches");
@@ -1936,12 +1948,16 @@ private:
                 throw std::runtime_error("The destination changed. Preview the placement again.");
             }
             if (!data) data = loadWithdrawalTables(*target);
+            bettermule::desktop::StorageWithdrawalDestination destination{
+                {}, target->shared ? static_cast<std::size_t>(target->slot) : 0,
+                readPath(withdrawalTables_), target->format.profile, target->format.version
+            };
             pendingWithdrawal_ = target->shared
                 ? bettermule::withdrawSharedItems(path_, target->bytes, target->file.filename(), target->slot,
                                                   selection.ids, &*data)
                 : bettermule::withdrawCharacterItems(path_, target->bytes, target->file.filename(),
                     static_cast<bettermule::CharacterDestination>(target->slot), selection.ids, &*data);
-            pendingWithdrawalTab_ = target->shared ? static_cast<std::size_t>(target->slot) : 0;
+            pendingWithdrawalDestination_ = std::move(destination);
             for (const auto id : selection.ids) picks_.erase(id);
             clearWithdrawalFeedback();
             EnableWindow(withdrawalPreview_, FALSE);
@@ -1957,7 +1973,8 @@ private:
             return;
         }
         const auto batch = *pendingWithdrawal_;
-        lastWithdrawalExport_ = ExportedCopy{exported, readPath(withdrawalTables_), pendingWithdrawalTab_};
+        pendingWithdrawalDestination_.file = exported;
+        lastWithdrawalExport_ = std::move(pendingWithdrawalDestination_);
         ShowWindow(withdrawalOpenCopy_, SW_SHOW);
         resetWithdrawal();
         load(path_);
@@ -1971,7 +1988,7 @@ private:
             SetWindowTextW(withdrawalFile_, L"");
             SetFocus(withdrawalFile_);
             message += L"\r\n\r\n" + std::to_wstring(picks_.size()) +
-                L" still marked. Enter the next destination and export folder.";
+                L" still marked. Choose the last export or another destination, then enter a new export folder.";
         }
         SetWindowTextW(withdrawalReport_, message.c_str());
     }
@@ -1979,7 +1996,7 @@ private:
     void resetWithdrawal()
     {
         pendingWithdrawal_.reset();
-        pendingWithdrawalTab_ = 0;
+        pendingWithdrawalDestination_ = {};
         withdrawalProfileScope_.reset();
         for (const auto control : {withdrawalFile_, withdrawalChooseFile_, withdrawalTables_, withdrawalTablesBrowse_, withdrawalTarget_, withdrawalTab_,
                                     withdrawalReadTabs_}) EnableWindow(control, TRUE);
@@ -1990,7 +2007,8 @@ private:
     void openLastWithdrawalCopy()
     {
         if (!withdrawVisible_ || !lastWithdrawalExport_) return;
-        openExportedCopy(*lastWithdrawalExport_);
+        const auto& saved = *lastWithdrawalExport_;
+        openExportedCopy({saved.file, saved.tableDirectory, saved.preferredTab});
     }
 
     void beginImport(bool preview)
@@ -3422,8 +3440,8 @@ private:
     std::set<std::size_t> picks_;
     std::size_t matchingPicks_ = 0;
     std::optional<bettermule::ArchiveBatch> pendingWithdrawal_;
-    std::size_t pendingWithdrawalTab_ = 0;
-    std::optional<ExportedCopy> lastWithdrawalExport_;
+    bettermule::desktop::StorageWithdrawalDestination pendingWithdrawalDestination_;
+    std::optional<bettermule::desktop::StorageWithdrawalDestination> lastWithdrawalExport_;
     bettermule::SaveBuffer loadedWithdrawalStash_;
     std::vector<WithdrawalTab> withdrawalTabs_;
     std::future<bettermule::GoMuleImportReport> importJob_;

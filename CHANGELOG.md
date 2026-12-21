@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the last withdrawal export to the destination menu for the next batch.
+
 - Let mixed withdrawal selections use only matching runes and gems for Warlock stack tabs.
 
 - Show the profile, item format and number of matching marks beside open withdrawal destinations.
