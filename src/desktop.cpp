@@ -1819,6 +1819,10 @@ private:
         const bool hadPlacement = withdrawalPlacement_.has_value();
         withdrawalPlacement_.reset();
         previewedDestination_.clear();
+        if (!previewedPartialIds_.empty()) {
+            previewedPartialIds_.clear();
+            SetWindowTextW(withdrawalRun_, L"Withdraw items");
+        }
         mismatchedWithdrawalProfile_.reset();
         ShowWindow(withdrawalUseMatching_, SW_HIDE);
         SetWindowTextW(withdrawalReport_, L"Preview placement to check the selected destination.");
@@ -1939,7 +1943,10 @@ private:
                     // This tab cannot accept the batch. Keep looking for a complete placement.
                 }
             }
-            throw;
+            auto partial = bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(),
+                target.slot, true, ids, &tables, true);
+            if (partial.incoming.empty()) throw;
+            return partial;
         }
     }
 
@@ -1951,14 +1958,16 @@ private:
         auto data = stackWithdrawalTables(target);
         auto selection = withdrawalSelection(target.format, data ? &*data : nullptr);
         if (!checkWithdrawalFormat(target.format, selection)) return;
-        const auto kept = picks_.size() - selection.ids.size();
         const auto requested = selection.ids.size();
         if (!data) data = loadWithdrawalTables(target);
         const auto originalSlot = target.slot;
         auto preview = previewWithdrawalPlacement(target, selection.ids, *data);
         const auto count = preview.incoming.size();
-        auto report = std::to_wstring(count) + (count == 1 ? L" item fits." : L" items fit.") +
-            L"\r\nGray cells are occupied. Blue cells show incoming items.\r\n\r\n";
+        const bool partial = preview.stacks.empty() && count < requested;
+        const auto kept = picks_.size() - (partial ? count : requested);
+        auto report = partial ? L"Only " + std::to_wstring(count) + L" of " + std::to_wstring(requested) +
+            L" fit on this tab." : std::to_wstring(count) + (count == 1 ? L" item fits." : L" items fit.");
+        report += L"\r\nGray cells are occupied. Blue cells show incoming items.\r\n\r\n";
         if (!preview.stacks.empty()) {
             report = std::to_wstring(requested) + (requested == 1 ? L" item · " : L" items · ") +
                 std::to_wstring(preview.stacks.size()) + (preview.stacks.size() == 1 ? L" stack" : L" stacks") +
@@ -1978,8 +1987,14 @@ private:
                 L" × " + std::to_wstring(item.height) + L"\r\n";
         }
         previewedDestination_ = std::move(target.bytes);
+        if (partial) {
+            for (const auto& item : preview.incoming) previewedPartialIds_.push_back(selection.ids.at(item.recordIndex));
+            const auto label = L"Withdraw " + std::to_wstring(count) + L" that fit";
+            SetWindowTextW(withdrawalRun_, label.c_str());
+        }
         withdrawalPlacement_ = std::move(preview);
-        if (kept) report.insert(0, std::to_wstring(kept) + L" stay marked for another destination.\r\n");
+        if (kept) report.insert(0, std::to_wstring(kept) + (kept == 1 ?
+            L" item stays marked for another destination.\r\n" : L" items stay marked for another destination.\r\n"));
         if (target.slot != originalSlot) {
             report.insert(0, L"Tab " + std::to_wstring(originalSlot) + L" has insufficient space. Tab " +
                 std::to_wstring(target.slot) + L" selected for this batch.\r\n");
@@ -2007,6 +2022,13 @@ private:
             if (withdrawalPlacement_ && target->bytes != previewedDestination_) {
                 clearWithdrawalFeedback();
                 throw std::runtime_error("The destination changed. Preview the placement again.");
+            }
+            if (!previewedPartialIds_.empty()) {
+                if (!std::ranges::includes(selection.ids, previewedPartialIds_)) {
+                    clearWithdrawalFeedback();
+                    throw std::runtime_error("The marked items changed. Preview the placement again.");
+                }
+                selection.ids = previewedPartialIds_;
             }
             if (!data) data = loadWithdrawalTables(*target);
             bettermule::desktop::StorageWithdrawalDestination destination{
@@ -3459,6 +3481,7 @@ private:
     std::optional<WithdrawalFormat> mismatchedWithdrawalProfile_;
     std::optional<WithdrawalFormat> withdrawalProfileScope_;
     bettermule::SaveBuffer previewedDestination_;
+    std::vector<std::size_t> previewedPartialIds_;
     HWND rulesButton_{}, rulesCancel_{}, rulesTablesLabel_{}, rulesTables_{}, rulesText_{},
          rulesHelp_{}, rulesSave_{}, rulesStatus_{}, rulesAppend_{}, rulesPreview_{}, ruleUp_{}, ruleDown_{},
          ruleImport_{}, ruleExport_{}, ruleToggle_{}, ruleStarter_{};

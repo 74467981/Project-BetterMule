@@ -20,6 +20,7 @@ struct TransferResult {
 struct WithdrawalPlacement {
     std::string code;
     unsigned x, y, width, height;
+    std::size_t recordIndex;
 };
 
 inline constexpr unsigned advancedStackLimit = 99;
@@ -63,7 +64,8 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
                                WithdrawalPreview* preview = nullptr, unsigned version = 105);
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
                                             std::size_t tabNumber, const GameTables* tables,
-                                            WithdrawalPreview* preview = nullptr, unsigned version = 105);
+                                            WithdrawalPreview* preview = nullptr, unsigned version = 105,
+                                            bool allowPartialPreview = false);
 SharedStashExtraction extractSharedStashItems(SaveBytes stash, std::size_t tabNumber,
                                                std::span<const std::size_t> indices, const GameTables* tables,
                                                unsigned version = 105);

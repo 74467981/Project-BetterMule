@@ -155,13 +155,15 @@ Choose **Preview placement** to check the whole batch before withdrawing. For or
 
 If the selected ordinary shared stash tab has insufficient space, **Preview placement** checks the other writable ordinary tabs of the same format in tab order. When one fits the batch, BetterMule selects that tab and shows the placement. **Withdraw items** uses the tab currently selected in the panel.
 
+If no ordinary tab fits the whole batch, the preview shows which items fit on the currently selected tab. **Withdraw N that fit** exports those items and leaves the rest marked in the archive. Choose another tab and preview again to check a different placement.
+
 If the batch contains items from other profiles or save versions, the withdrawal panel shows how many match and lists the other groups. Choose **Use matching items** to preview and withdraw only the compatible items for this destination. The other items stay marked. After the export, enter the next destination and a new export folder, or return to the archive to review the remaining marks.
 
 For a Warlock shared stash, choose **Tab N · Rune and gem stacks** to return loose runes and gems together. In a mixed selection, **Use matching items** keeps equipment and other excluded items marked for another destination. **Preview placement** shows current, incoming and final counts. Missing stacks are created automatically. BetterMule rejects a withdrawal if a stack would exceed [99 units](https://www.theamazonbasin.com/wiki/index.php/Reign_of_the_Warlock). This requires v105 tables with `AdvancedStashStackable`.
 
 A mixed withdrawal matched D2SSharp byte for byte. In an isolated offline session, D2R 3.0.91735 displayed four Um runes after adding two to an existing stack, one El rune and two Chipped Amethysts in newly created stacks. BetterMule read the same quantities from the file D2R wrote on **Save and Exit**.
 
-**Withdraw items** places the batch in the destination and exports the edited save in the new folder's `saves` directory. The whole batch must fit and match the destination's era and mode. If the destination changed after preview, reload it and preview again. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
+The withdrawal places the confirmed items in the destination and exports the edited save in the new folder's `saves` directory. Those items must fit and match the destination's era and mode. If the destination changed after preview, reload it and preview again. If export fails after the archive records the withdrawal, choose a new folder and click **Retry export**.
 
 In the withdrawal panel or **Item history**, use **Choose parent…** to pick an existing folder. BetterMule fills in a new subfolder name, adding a number if needed. You can edit the path before exporting. The subfolder is created when the copy is saved.
 

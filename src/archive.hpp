@@ -189,9 +189,11 @@ ArchiveBatch withdrawCharacterItems(const std::filesystem::path& archive, SaveBy
 ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes stash,
                                  const std::filesystem::path& filename, std::size_t tab,
                                  std::vector<std::size_t> ids, const GameTables* tables);
+// Preview placement record indexes refer to the IDs in ascending order.
 WithdrawalPreview previewArchiveWithdrawal(const std::filesystem::path& archive, SaveBytes save,
                                            const std::filesystem::path& filename, std::int64_t destination,
-                                           bool shared, std::vector<std::size_t> ids, const GameTables* tables);
+                                           bool shared, std::vector<std::size_t> ids, const GameTables* tables,
+                                           bool allowPartialPreview = false);
 std::string readArchiveRuleText(const std::filesystem::path& archive);
 std::vector<ArchiveRule> parseArchiveRules(std::istream& input);
 std::string formatArchiveRules(std::span<const ArchiveRule> rules);

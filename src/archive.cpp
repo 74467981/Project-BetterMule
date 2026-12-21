@@ -703,7 +703,7 @@ namespace {
 ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
                            const std::filesystem::path& filename, std::int64_t destination,
                            bool shared, std::vector<std::size_t> ids, const GameTables* tables,
-                           WithdrawalPreview* preview = nullptr)
+                           WithdrawalPreview* preview = nullptr, bool allowPartialPreview = false)
 {
     const auto name = checkedFilename(filename, !shared);
     const auto [profile, itemVersion] = [&]() -> std::pair<CharacterProfile, unsigned> {
@@ -774,7 +774,8 @@ ArchiveBatch withdrawItems(const std::filesystem::path& archive, SaveBytes save,
         find.reset();
     }
 
-    const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables, preview, itemVersion)
+    const auto edited = shared ? insertArchivedItemsInSharedStash(save, records, destination, tables, preview,
+                                                                 itemVersion, allowPartialPreview)
         : insertArchivedItems(save, records, static_cast<CharacterDestination>(destination), tables, preview, itemVersion);
     if (preview) return {};
     Statement withdrawal(db, "INSERT INTO withdrawals(filename, original, edited, selection, destination, shared) "
@@ -822,7 +823,8 @@ ArchiveBatch withdrawSharedItems(const std::filesystem::path& archive, SaveBytes
 
 WithdrawalPreview previewArchiveWithdrawal(const std::filesystem::path& archive, SaveBytes save,
                                            const std::filesystem::path& filename, std::int64_t destination,
-                                           bool shared, std::vector<std::size_t> ids, const GameTables* tables)
+                                           bool shared, std::vector<std::size_t> ids, const GameTables* tables,
+                                           bool allowPartialPreview)
 {
     if (destination <= 0 ||
         (!shared && destination != static_cast<int>(CharacterDestination::inventory) &&
@@ -831,7 +833,7 @@ WithdrawalPreview previewArchiveWithdrawal(const std::filesystem::path& archive,
         throw std::runtime_error("Invalid withdrawal destination");
     }
     WithdrawalPreview preview;
-    withdrawItems(archive, save, filename, destination, shared, std::move(ids), tables, &preview);
+    withdrawItems(archive, save, filename, destination, shared, std::move(ids), tables, &preview, allowPartialPreview);
     return preview;
 }
 

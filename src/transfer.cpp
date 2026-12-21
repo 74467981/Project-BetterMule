@@ -423,7 +423,8 @@ SaveBuffer fillStacks(SaveBytes stash, const StashTab& tab, SaveBytes body, cons
 
 SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
                            std::span<const SaveBuffer> records, unsigned page,
-                           bool shared, const GameTables* tables, WithdrawalPreview* preview, unsigned version)
+                           bool shared, const GameTables* tables, WithdrawalPreview* preview, unsigned version,
+                           bool allowPartialPreview = false)
 {
     if (records.size() > std::numeric_limits<std::uint16_t>::max() - list.declaredCount) {
         throw std::runtime_error("Destination item count is at the format limit");
@@ -434,7 +435,8 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
 
     SaveBuffer edited;
     if (!preview) edited.assign(destination.begin(), destination.begin() + list.endOffset);
-    for (const auto& record : records) {
+    for (std::size_t index = 0; index < records.size(); ++index) {
+        const auto& record = records[index];
         const auto item = readArchivedItem(record, tables, version);
         if (!canPlaceArchiveItem(item)) {
             throw std::runtime_error("Archived item position or stack is unsupported: " + item.code);
@@ -442,10 +444,11 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
         const auto size = readSize(item, tables);
         const auto cell = grid.reserveFirstFit(size);
         if (!cell) {
+            if (preview && allowPartialPreview) continue;
             throw WithdrawalSpaceError("Destination has no contiguous space for all selected items");
         }
         if (preview) {
-            placement.incoming.push_back({item.code, cell->x, cell->y, size.width, size.height});
+            placement.incoming.push_back({item.code, cell->x, cell->y, size.width, size.height, index});
             continue;
         }
         auto placed = record;
@@ -488,7 +491,7 @@ SaveBuffer insertArchivedItems(SaveBytes character, std::span<const SaveBuffer> 
 
 SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const SaveBuffer> records,
                                             std::size_t tabNumber, const GameTables* tables, WithdrawalPreview* preview,
-                                            unsigned version)
+                                            unsigned version, bool allowPartialPreview)
 {
     const auto tab = selectedStashTab(stash, tabNumber);
     const bool stacks = version == transferVersion && writableStackTab(tab);
@@ -498,7 +501,7 @@ SaveBuffer insertArchivedItemsInSharedStash(SaveBytes stash, std::span<const Sav
     const auto list = readStashItems(body, version, tables);
     requireComplete(list, "Shared stash tab");
     if (stacks) return fillStacks(stash, tab, body, list, records, *tables, preview);
-    auto edited = fillFromArchive(body, list, records, stashPage, true, tables, preview, version);
+    auto edited = fillFromArchive(body, list, records, stashPage, true, tables, preview, version, allowPartialPreview);
     return preview ? SaveBuffer{} : replaceStashContents(stash, tab, edited);
 }
 
