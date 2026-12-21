@@ -155,7 +155,7 @@ Choose **Preview placement** to check the whole batch before withdrawing. For or
 
 If the selected ordinary shared stash tab has insufficient space, **Preview placement** checks the other writable ordinary tabs of the same format in tab order. When one fits the batch, BetterMule selects that tab and shows the placement. **Withdraw items** uses the tab currently selected in the panel.
 
-If no ordinary tab fits the whole batch, the preview shows which items fit on the currently selected tab. **Withdraw N that fit** exports those items and leaves the rest marked in the archive. Choose another tab and preview again to check a different placement.
+If no ordinary tab fits the whole batch, the preview selects the writable ordinary tab of the same format that fits the most items. It keeps the current tab when it ties for the most space for this batch. **Withdraw N that fit** exports the items shown and leaves the rest marked in the archive.
 
 If the batch contains items from other profiles or save versions, the withdrawal panel shows how many match and lists the other groups. Choose **Use matching items** to preview and withdraw only the compatible items for this destination. The other items stay marked. After the export, enter the next destination and a new export folder, or return to the archive to review the remaining marks.
 

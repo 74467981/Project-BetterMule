@@ -1922,32 +1922,36 @@ private:
     bettermule::WithdrawalPreview previewWithdrawalPlacement(WithdrawalTarget& target,
         const std::vector<std::size_t>& ids, const bettermule::GameTables& tables)
     {
+        const bool compareTabs = target.shared && !target.stacks;
         const auto previewTab = [&](std::int64_t slot) {
             return bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(), slot,
-                target.shared, ids, &tables);
+                target.shared, ids, &tables, compareTabs);
         };
-        try {
-            return previewTab(target.slot);
-        } catch (const bettermule::WithdrawalSpaceError&) {
-            if (!target.shared || target.stacks) throw;
-            for (std::size_t index = 0; index < withdrawalTabs_.size(); ++index) {
-                const auto& tab = withdrawalTabs_[index];
-                const auto slot = static_cast<std::int64_t>(tab.number);
-                if (tab.stacks || tab.version != target.format.version || slot == target.slot) continue;
-                try {
-                    auto preview = previewTab(slot);
-                    SendMessageW(withdrawalTab_, CB_SETCURSEL, index, 0);
-                    target.slot = slot;
-                    return preview;
-                } catch (const std::runtime_error&) {
-                    // This tab cannot accept the batch. Keep looking for a complete placement.
-                }
+        auto best = previewTab(target.slot);
+        if (!compareTabs || best.incoming.size() == ids.size()) return best;
+
+        std::optional<std::size_t> bestTab;
+        for (std::size_t index = 0; index < withdrawalTabs_.size(); ++index) {
+            const auto& tab = withdrawalTabs_[index];
+            const auto slot = static_cast<std::int64_t>(tab.number);
+            if (tab.stacks || tab.version != target.format.version || slot == target.slot) continue;
+            try {
+                auto preview = previewTab(slot);
+                if (preview.incoming.size() <= best.incoming.size()) continue;
+                best = std::move(preview);
+                bestTab = index;
+                if (best.incoming.size() == ids.size()) break;
+            } catch (const std::runtime_error&) {
+                // Skip alternate tabs that cannot be previewed.
             }
-            auto partial = bettermule::previewArchiveWithdrawal(path_, target.bytes, target.file.filename(),
-                target.slot, true, ids, &tables, true);
-            if (partial.incoming.empty()) throw;
-            return partial;
         }
+        if (best.incoming.empty())
+            throw bettermule::WithdrawalSpaceError("No matching ordinary tab has room for any of the selected items");
+        if (bestTab) {
+            SendMessageW(withdrawalTab_, CB_SETCURSEL, *bestTab, 0);
+            target.slot = static_cast<std::int64_t>(withdrawalTabs_[*bestTab].number);
+        }
+        return best;
     }
 
     void showWithdrawalPreview()
@@ -1996,8 +2000,8 @@ private:
         if (kept) report.insert(0, std::to_wstring(kept) + (kept == 1 ?
             L" item stays marked for another destination.\r\n" : L" items stay marked for another destination.\r\n"));
         if (target.slot != originalSlot) {
-            report.insert(0, L"Tab " + std::to_wstring(originalSlot) + L" has insufficient space. Tab " +
-                std::to_wstring(target.slot) + L" selected for this batch.\r\n");
+            report.insert(0, L"Tab " + std::to_wstring(target.slot) + L" fits more items than Tab " +
+                std::to_wstring(originalSlot) + L" and was selected for this batch.\r\n");
         }
         report.insert(0, withdrawalFormatLabel(target.format) + L"\r\n");
         SetWindowTextW(withdrawalReport_, report.c_str());
