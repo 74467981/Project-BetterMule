@@ -1698,7 +1698,8 @@ private:
         if (_wcsicmp(destination.file.extension().c_str(), L".d2i") == 0) {
             SendMessageW(withdrawalTarget_, CB_SETCURSEL, 2, 0);
             showSharedWithdrawalControls();
-            readWithdrawalTabs(destination.preferredTab);
+            const bool lastExport = choice >= firstSave && opened[choice - firstSave].lastExport;
+            readWithdrawalTabs(destination.preferredTab, lastExport);
         } else {
             if (current == 2) SendMessageW(withdrawalTarget_, CB_SETCURSEL, 0, 0);
             showSharedWithdrawalControls();
@@ -1711,7 +1712,7 @@ private:
         }
     }
 
-    void readWithdrawalTabs(std::size_t preferredTab = 0)
+    void readWithdrawalTabs(std::size_t preferredTab = 0, bool continuingExport = false)
     {
         clearWithdrawalFeedback();
         withdrawalProfileScope_.reset();
@@ -1729,15 +1730,31 @@ private:
             SendMessageW(withdrawalTab_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         loadedWithdrawalStash_ = std::move(bytes);
-        const auto preferred = std::ranges::find(withdrawalTabs_, preferredTab, &WithdrawalTab::number);
-        SendMessageW(withdrawalTab_, CB_SETCURSEL, preferred == withdrawalTabs_.end() ? 0 :
-                     static_cast<WPARAM>(preferred - withdrawalTabs_.begin()), 0);
+        auto selected = std::ranges::find(withdrawalTabs_, preferredTab, &WithdrawalTab::number);
+        bool switchedToOrdinaryTab = false;
+        if (continuingExport && selected != withdrawalTabs_.end() && selected->stacks) {
+            const auto normal = std::ranges::find_if(withdrawalTabs_, [version = selected->version](const WithdrawalTab& tab) {
+                return !tab.stacks && tab.version == version;
+            });
+            if (normal != withdrawalTabs_.end() && remainingItemsNeedOrdinaryTab({profile, selected->version})) {
+                selected = normal;
+                switchedToOrdinaryTab = true;
+            }
+        }
+        SendMessageW(withdrawalTab_, CB_SETCURSEL, selected == withdrawalTabs_.end() ? 0 :
+                     static_cast<WPARAM>(selected - withdrawalTabs_.begin()), 0);
         if (!withdrawalTabs_.empty()) {
             const auto target = readWithdrawalTarget();
             if (!target.stacks && !checkWithdrawalFormat(target.format, withdrawalSelection(target.format))) return;
         }
-        const auto report = std::wstring{profileName(profile)} + L"\r\n" +
-            (withdrawalTabs_.empty() ? L"No writable tabs in this save." : L"Choose a shared stash tab.");
+        std::wstring report = std::wstring{profileName(profile)} + L"\r\n";
+        if (switchedToOrdinaryTab) {
+            report += L"Tab " + std::to_wstring(selected->number) +
+                L" selected. The remaining items for this save require an ordinary tab.\r\n"
+                L"Preview placement to check available room.";
+        } else {
+            report += withdrawalTabs_.empty() ? L"No writable tabs in this save." : L"Choose a shared stash tab.";
+        }
         SetWindowTextW(withdrawalReport_, report.c_str());
     }
 
@@ -1832,6 +1849,18 @@ private:
             }
         }
         return selection;
+    }
+
+    bool remainingItemsNeedOrdinaryTab(WithdrawalFormat format) const
+    {
+        if (withdrawalSelection(format).ids.empty()) return false;
+        try {
+            const auto tables = bettermule::desktop::loadGameTables(readPath(withdrawalTables_), format.version);
+            return withdrawalSelection(format, &tables).ids.empty();
+        } catch (const std::runtime_error&) {
+            // Keep the previous tab when eligibility is unknown. Preview reports the underlying error.
+            return false;
+        }
     }
 
     bool checkWithdrawalFormat(WithdrawalFormat format, const WithdrawalSelection& selection)

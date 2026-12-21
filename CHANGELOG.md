@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Select an ordinary shared stash tab when continuing from the last export and the remaining matching items need ordinary storage.
+
 - Added the last withdrawal export to the destination menu for the next batch.
 
 - Let mixed withdrawal selections use only matching runes and gems for Warlock stack tabs.

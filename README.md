@@ -165,7 +165,7 @@ In the withdrawal panel or **Item history**, use **Choose parent…** to pick an
 
 After a successful withdrawal, **Open last export** opens the new copy in a BetterMule storage window. A newly opened shared stash copy starts on the tab that received the items. The window title shows **Exported copy** and the export folder name to distinguish copies of the same save.
 
-If items are still marked, **Choose save… → Last export** uses the new copy directly for the next withdrawal. For a shared stash, choose another tab if the remaining items need one. Export the next batch to a new folder.
+If items are still marked, **Choose save… → Last export** uses the new copy directly for the next withdrawal. When the selected tab is a rune and gem stack tab and the remaining items that match this save all need ordinary storage, BetterMule selects the first writable ordinary tab of the same format, if available. You can change the tab and preview placement before exporting the next batch to a new folder.
 
 Open **Item history** and choose **Withdrawals** or **Deposits** to recover a save copy. Each list shows its own batch numbers, filenames, destinations or sources, and item counts. Select a row, enter a new export folder, then click **Export save copy**. This publishes the recorded copy with no changes to the archive. **Open last export** opens it in BetterMule and selects the recorded shared tab when applicable. Deposits from characters, normal shared tabs, and rune or gem stacks all have recoverable copies. GoMule imports preserve their sources and produce no edited save. The command-line equivalents are `--archive-export-withdrawal` and `--archive-export`.
 
