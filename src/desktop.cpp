@@ -58,7 +58,7 @@ enum Control { openArchive = 101, refreshArchive, categoryList, searchBox, itemL
                exportCollection, compareSubset, browseProfile, useMatchingPicks, clearProfilePicks,
                chooseWithdrawalFile, openWithdrawalCopy, openHistoryCopy, browseWithdrawalOutput, browseHistoryOutput,
                browseGoldOutput, openGoldCopy, archiveData, moveRuleUp, moveRuleDown, importRuleDraft, exportRuleDraft,
-               toggleRule, addStarterRules, hideEmptyCategories, browseFormat };
+               toggleRule, addStarterRules, hideEmptyCategories, browseFormat, continueWithdrawal };
 constexpr UINT_PTR importTimer = 1;
 constexpr UINT_PTR backupTimer = 2;
 constexpr UINT refreshPickReview = WM_APP + 5;
@@ -513,6 +513,7 @@ private:
                                     importResults);
         withdrawalBack_ = makeControl(0, L"BUTTON", L"Back to archive", WS_TABSTOP | BS_PUSHBUTTON, withdrawPane);
         withdrawalOpenCopy_ = makeControl(0, L"BUTTON", L"Open last export", WS_TABSTOP | BS_PUSHBUTTON, openWithdrawalCopy);
+        withdrawalContinue_ = makeControl(0, L"BUTTON", L"Use last export", WS_TABSTOP | BS_PUSHBUTTON, continueWithdrawal);
         withdrawalFileLabel_ = makeControl(0, L"STATIC", L"Destination save", SS_LEFT);
         withdrawalFile_ = makeControl(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, withdrawFile);
         withdrawalChooseFile_ = makeControl(0, L"BUTTON", L"Choose save…", WS_TABSTOP | BS_PUSHBUTTON, chooseWithdrawalFile);
@@ -679,7 +680,7 @@ private:
                                     subsetPropertyLabel_, subsetProperty_,
                                     tablesLabel_, tables_, tablesBrowse_, profileLabel_, profile_, previewImport_, runImport_, importReport_, withdraw_,
                                     clearPicks_, reviewPicks_, reviewLabel_, reviewProfiles_, clearProfilePicks_,
-                                    report_, collectionReport_, withdrawalBack_, withdrawalOpenCopy_,
+                                    report_, collectionReport_, withdrawalBack_, withdrawalOpenCopy_, withdrawalContinue_,
                                     withdrawalFileLabel_, withdrawalFile_, withdrawalChooseFile_, withdrawalTablesLabel_,
                                     withdrawalTables_, withdrawalTablesBrowse_, withdrawalOutLabel_, withdrawalOut_,
                                     withdrawalOutBrowse_, withdrawalTargetLabel_,
@@ -795,6 +796,7 @@ private:
 
         MoveWindow(withdrawalBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
         MoveWindow(withdrawalOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34), TRUE);
+        MoveWindow(withdrawalContinue_, right - scaled(478), scaled(19), scaled(156), scaled(34), TRUE);
         place(withdrawalFileLabel_, 22, 116, scaled(168), scaled(25));
         place(withdrawalFile_, 193, 108, right - scaled(319), scaled(31));
         MoveWindow(withdrawalChooseFile_, right - scaled(118), scaled(108), scaled(118), scaled(31), TRUE);
@@ -1586,6 +1588,7 @@ private:
         withdrawVisible_ = visible;
         lastWithdrawalExport_.reset();
         ShowWindow(withdrawalOpenCopy_, SW_HIDE);
+        ShowWindow(withdrawalContinue_, SW_HIDE);
         withdrawalProfileScope_.reset();
         clearWithdrawalFeedback();
         showBrowser(!visible);
@@ -1683,22 +1686,27 @@ private:
             DestroyMenu(menu);
         }
 
-        StorageWithdrawalDestination destination;
         if (choice == browse) {
+            StorageWithdrawalDestination destination;
             destination.file = bettermule::desktop::chooseFile(window_, L"D2R saves (*.d2s;*.d2i)\0*.d2s;*.d2i\0");
+            if (!destination.file.empty()) selectWithdrawalDestination(destination, false);
         } else if (choice >= firstSave && choice - firstSave < opened.size()) {
-            destination = std::move(opened[choice - firstSave].storage);
+            const auto& selected = opened[choice - firstSave];
+            selectWithdrawalDestination(selected.storage, true, selected.lastExport);
         }
-        if (destination.file.empty()) return;
+    }
+
+    void selectWithdrawalDestination(const bettermule::desktop::StorageWithdrawalDestination& destination,
+                                     bool useDestinationTables, bool lastExport = false)
+    {
         if (!bettermule::desktop::isStoragePath(destination.file))
             throw std::runtime_error("Choose a character (.d2s) or shared stash (.d2i) file.");
         SetWindowTextW(withdrawalFile_, destination.file.c_str());
-        if (choice != browse) SetWindowTextW(withdrawalTables_, destination.tableDirectory.c_str());
+        if (useDestinationTables) SetWindowTextW(withdrawalTables_, destination.tableDirectory.c_str());
         const auto current = SendMessageW(withdrawalTarget_, CB_GETCURSEL, 0, 0);
         if (_wcsicmp(destination.file.extension().c_str(), L".d2i") == 0) {
             SendMessageW(withdrawalTarget_, CB_SETCURSEL, 2, 0);
             showSharedWithdrawalControls();
-            const bool lastExport = choice >= firstSave && opened[choice - firstSave].lastExport;
             readWithdrawalTabs(destination.preferredTab, lastExport);
         } else {
             if (current == 2) SendMessageW(withdrawalTarget_, CB_SETCURSEL, 0, 0);
@@ -2051,6 +2059,7 @@ private:
             for (const auto control : {withdrawalFile_, withdrawalChooseFile_, withdrawalTables_, withdrawalTablesBrowse_, withdrawalTarget_, withdrawalTab_,
                                         withdrawalReadTabs_}) EnableWindow(control, FALSE);
             SetWindowTextW(withdrawalRun_, L"Retry export");
+            ShowWindow(withdrawalContinue_, SW_HIDE);
         }
         fs::path exported;
         try {
@@ -2065,6 +2074,7 @@ private:
         ShowWindow(withdrawalOpenCopy_, SW_SHOW);
         resetWithdrawal();
         load(path_);
+        ShowWindow(withdrawalContinue_, picks_.empty() ? SW_HIDE : SW_SHOW);
         auto message = L"Withdrawal " + std::to_wstring(batch.batch) + L" exported " +
             std::to_wstring(batch.count) + (batch.count == 1 ? L" item.\r\n" : L" items.\r\n") + exported.wstring();
         EnableWindow(withdrawalRun_, !picks_.empty());
@@ -2073,9 +2083,9 @@ private:
         EnableWindow(withdrawalOutBrowse_, !picks_.empty());
         if (!picks_.empty()) {
             SetWindowTextW(withdrawalFile_, L"");
-            SetFocus(withdrawalFile_);
+            SetFocus(withdrawalContinue_);
             message += L"\r\n\r\n" + std::to_wstring(picks_.size()) +
-                L" still marked. Choose the last export or another destination, then enter a new export folder.";
+                L" still marked. Use last export to continue in this copy, or choose another save.";
         }
         SetWindowTextW(withdrawalReport_, message.c_str());
     }
@@ -2096,6 +2106,22 @@ private:
         if (!withdrawVisible_ || !lastWithdrawalExport_) return;
         const auto& saved = *lastWithdrawalExport_;
         openExportedCopy({saved.file, saved.tableDirectory, saved.preferredTab});
+    }
+
+    void continueLastWithdrawal()
+    {
+        if (!withdrawVisible_ || pendingWithdrawal_ || picks_.empty() || !lastWithdrawalExport_) return;
+        const auto& saved = *lastWithdrawalExport_;
+        std::error_code fileError;
+        if (!fs::is_regular_file(saved.file, fileError))
+            throw std::runtime_error("The last export is unavailable. Choose a destination save.");
+        selectWithdrawalDestination(saved, true, true);
+        if (readPath(withdrawalOut_).empty()) {
+            const auto parent = saved.file.parent_path().parent_path().parent_path();
+            const auto folder = bettermule::desktop::suggestExportFolder(parent, L"BetterMule-withdrawal");
+            SetWindowTextW(withdrawalOut_, folder.c_str());
+        }
+        SetFocus(IsWindowVisible(withdrawalUseMatching_) ? withdrawalUseMatching_ : withdrawalPreview_);
     }
 
     void beginImport(bool preview)
@@ -3241,6 +3267,7 @@ private:
                 if (goldVisible_ && lastGoldExport_) openExportedCopy(*lastGoldExport_);
                 return 0;
             case openWithdrawalCopy: openLastWithdrawalCopy(); return 0;
+            case continueWithdrawal: continueLastWithdrawal(); return 0;
             case browseRuleTables: bettermule::desktop::browseGameFolder(window_, rulesTables_); return 0;
             case withdrawPane: showWithdrawalPane(!withdrawVisible_); return 0;
             case togglePagePicks: changePagePicks(); return 0;
@@ -3476,7 +3503,7 @@ private:
     HWND characterButton_{}, archiveDataButton_{}, importButton_{}, sourceLabel_{}, source_{}, tablesLabel_{}, tables_{},
          profileLabel_{}, profile_{}, previewImport_{}, runImport_{}, importReport_{};
     HWND withdraw_{}, clearPicks_{}, reviewPicks_{}, reviewLabel_{}, reviewProfiles_{}, report_{}, collectionReport_{}, withdrawalBack_{},
-         withdrawalFileLabel_{}, withdrawalFile_{}, withdrawalChooseFile_{}, withdrawalOpenCopy_{},
+         withdrawalFileLabel_{}, withdrawalFile_{}, withdrawalChooseFile_{}, withdrawalOpenCopy_{}, withdrawalContinue_{},
          withdrawalTablesLabel_{}, withdrawalTables_{}, withdrawalOutLabel_{}, withdrawalOut_{}, withdrawalOutBrowse_{},
          withdrawalTargetLabel_{}, withdrawalTarget_{}, withdrawalTab_{}, withdrawalReadTabs_{},
          withdrawalRun_{}, withdrawalReport_{}, withdrawalPreview_{}, withdrawalGrid_{}, withdrawalUseMatching_{};

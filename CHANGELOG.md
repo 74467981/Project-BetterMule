@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added **Use last export** to continue a partial withdrawal and suggest a new folder beside the previous export.
+
 - Select the ordinary shared stash tab that fits the most items when the whole withdrawal batch cannot fit on one tab.
 
 - Preview and withdraw the items that fit on the selected ordinary shared stash tab when no ordinary tab fits the full batch. Other items stay marked for the next export.
