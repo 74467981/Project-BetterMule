@@ -153,6 +153,8 @@ Use **Choose save…** to select a loaded character or shared stash from the ope
 
 Choose **Preview placement** to check the whole batch before withdrawing. For ordinary tabs and character storage, the grid shows occupied cells in gray and incoming items in blue. The accompanying list names each item and gives its position. The preview reads the archive and save without changing them.
 
+When placing items in archive order leaves some without room, BetterMule also tries placing larger items first. This can leave the small gaps available for runes and other one-cell items.
+
 If the selected ordinary shared stash tab has insufficient space, **Preview placement** checks the other writable ordinary tabs of the same format in tab order. When one fits the batch, BetterMule selects that tab and shows the placement. **Withdraw items** uses the tab currently selected in the panel.
 
 If no ordinary tab fits the whole batch, the preview selects the writable ordinary tab of the same format that fits the most items. It keeps the current tab when it ties for the most space for this batch. **Withdraw N that fit** exports the items shown and leaves the rest marked in the archive.

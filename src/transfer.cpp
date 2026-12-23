@@ -8,6 +8,7 @@
 #include <cctype>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -430,31 +431,75 @@ SaveBuffer fillFromArchive(SaveBytes destination, const ItemList& list,
         throw std::runtime_error("Destination item count is at the format limit");
     }
     const auto height = page == stashPage ? stashHeight : inventoryHeight;
-    Grid grid(list, page, height, shared, tables, page == cubePage ? 3 : gridWidth);
+    const Grid grid(list, page, height, shared, tables, page == cubePage ? 3 : gridWidth);
     auto placement = preview ? grid.preview() : WithdrawalPreview{};
 
-    SaveBuffer edited;
-    if (!preview) edited.assign(destination.begin(), destination.begin() + list.endOffset);
-    for (std::size_t index = 0; index < records.size(); ++index) {
-        const auto& record = records[index];
-        const auto item = readArchivedItem(record, tables, version);
+    struct IncomingItem {
+        std::string code;
+        ItemSize size;
+        bool clearEquipment;
+    };
+    std::vector<IncomingItem> incoming;
+    incoming.reserve(records.size());
+    for (const auto& record : records) {
+        auto item = readArchivedItem(record, tables, version);
         if (!canPlaceArchiveItem(item)) {
             throw std::runtime_error("Archived item position or stack is unsupported: " + item.code);
         }
         const auto size = readSize(item, tables);
-        const auto cell = grid.reserveFirstFit(size);
-        if (!cell) {
-            if (preview && allowPartialPreview) continue;
-            throw WithdrawalSpaceError("Destination has no contiguous space for all selected items");
+        incoming.push_back({std::move(item.code), size, item.mode != storedMode});
+    }
+
+    struct Arrangement {
+        std::vector<std::optional<Cell>> cells;
+        std::size_t count = 0;
+    };
+    const auto arrange = [&](std::span<const std::size_t> order) {
+        auto available = grid;
+        Arrangement result{std::vector<std::optional<Cell>>(incoming.size())};
+        for (const auto index : order) {
+            auto& cell = result.cells[index];
+            cell = available.reserveFirstFit(incoming[index].size);
+            if (cell) ++result.count;
         }
+        return result;
+    };
+    std::vector<std::size_t> order(incoming.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    auto best = arrange(order);
+    if (best.count < records.size()) {
+        auto largestFirst = order;
+        std::ranges::stable_sort(largestFirst, std::greater{}, [&](std::size_t index) {
+            const auto size = incoming[index].size;
+            return size.width * size.height;
+        });
+        auto alternate = arrange(largestFirst);
+        if (alternate.count > best.count) {
+            best = std::move(alternate);
+            if (preview && allowPartialPreview && best.count < records.size()) {
+                // A confirmed subset starts in archive order. Reproduce that layout when it fits.
+                std::erase_if(order, [&](std::size_t index) { return !best.cells[index]; });
+                auto confirmed = arrange(order);
+                if (confirmed.count == best.count) best = std::move(confirmed);
+            }
+        }
+    }
+    if (best.count < records.size() && !(preview && allowPartialPreview)) {
+        throw WithdrawalSpaceError("Destination has no contiguous space for all selected items");
+    }
+
+    SaveBuffer edited;
+    if (!preview) edited.assign(destination.begin(), destination.begin() + list.endOffset);
+    for (std::size_t index = 0; index < records.size(); ++index) {
+        const auto& cell = best.cells[index];
+        if (!cell) continue;
+        const auto& item = incoming[index];
         if (preview) {
-            placement.incoming.push_back({item.code, cell->x, cell->y, size.width, size.height, index});
+            placement.incoming.push_back({item.code, cell->x, cell->y, item.size.width, item.size.height, index});
             continue;
         }
-        auto placed = record;
-        if (item.mode != storedMode) {
-            clearEquipmentPosition(placed);
-        }
+        auto placed = records[index];
+        if (item.clearEquipment) clearEquipmentPosition(placed);
         placeItem(placed, page, *cell);
         edited.insert(edited.end(), placed.begin(), placed.end());
     }

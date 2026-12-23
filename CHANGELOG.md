@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Try placing larger items first when the original placement leaves part of a withdrawal batch without room.
+
 - Added **Use last export** to continue a partial withdrawal and suggest a new folder beside the previous export.
 
 - Select the ordinary shared stash tab that fits the most items when the whole withdrawal batch cannot fit on one tab.

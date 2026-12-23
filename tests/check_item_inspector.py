@@ -456,6 +456,47 @@ def check_archive_withdrawal(executable, root):
         assert db.execute("SELECT count(*) FROM withdrawn_items").fetchone() == (0,)
 
 
+def check_fragmented_stash_withdrawal(executable, root):
+    folder = root / "fragmented-stash"
+    folder.mkdir()
+    database = folder / "archive.sqlite3"
+    hero = folder / "Donor.d2s"
+    stash = folder / "ModernSharedStashSoftCoreV2.d2i"
+    rune = compact_rune(105, page=5, x=3, y=0, stack=None)
+    cap = extended_armor(sockets=0, filled=0)
+    hero.write_bytes(character(105, [rune, cap]))
+    occupied = [
+        compact_rune(105, x=x, y=y, stack=None)
+        for y in range(10) for x in range(10)
+        if (x >= 2 or y >= 2) and (x, y) != (9, 9)
+    ]
+    original = stash_tab(0, 105, item_list(*occupied))
+    stash.write_bytes(original)
+
+    def run(*arguments):
+        return subprocess.run([executable, *arguments], capture_output=True, text=True, timeout=10)
+
+    options = ("--tables", root / "tables")
+    deposited = run("--archive-deposit", database, hero, "1,2", *options)
+    assert deposited.returncode == 0, deposited.stderr
+    before = database.read_bytes()
+    args = (database, stash, "1", "1,2", *options)
+    preview = run("--archive-preview-withdrawal-shared", *args)
+    assert preview.returncode == 0, preview.stderr
+    assert "item=r01 x=9 y=9 size=1x1" in preview.stdout
+    assert "item=cap x=0 y=0 size=2x2" in preview.stdout
+    assert database.read_bytes() == before and stash.read_bytes() == original
+
+    withdrawn = run("--archive-withdraw-shared", *args)
+    assert withdrawn.returncode == 0, withdrawn.stderr
+    output = folder / "export"
+    exported = run("--archive-export-withdrawal", database, "1", output)
+    assert exported.returncode == 0, exported.stderr
+    expected = item_list(*occupied, compact_rune(105, x=9, y=9, stack=None), cap)
+    assert (output / "saves" / stash.name).read_bytes() == stash_tab(0, 105, expected)
+    assert stash.read_bytes() == original
+
+
 def check_shared_archive_withdrawal(executable, root):
     database = root / "shared-archive.sqlite3"
     hero = root / "stash-donor.d2s"
@@ -1829,6 +1870,7 @@ def main():
         check_archive_backup(executable, root)
         check_archive_withdrawal(executable, root)
         check_shared_archive_withdrawal(executable, root)
+        check_fragmented_stash_withdrawal(executable, root)
         check_gomule_import(executable, root)
         check_archive_sorting(executable, root)
         check_archive_properties(executable, root)
