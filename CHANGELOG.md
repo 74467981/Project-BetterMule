@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a Russian user guide to the repository and the portable Windows ZIP.
+
 - Try placing larger items first when the original placement leaves part of a withdrawal batch without room.
 
 - Added **Use last export** to continue a partial withdrawal and suggest a new folder beside the previous export.

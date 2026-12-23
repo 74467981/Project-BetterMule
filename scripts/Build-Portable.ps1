@@ -39,7 +39,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $revision = Invoke-BuildTool git @('rev-parse', 'HEAD')
     Invoke-BuildTool git @('diff', '--quiet', 'HEAD', '--', 'src', 'scripts', 'patches', 'README.md',
-        'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+        'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'USER_GUIDE.ru.md')
     $cascDependency = 'build/casc-native/libcasc.a'
     if (-not (Test-Path -LiteralPath $cascDependency -PathType Leaf)) {
         throw 'Build the pinned static CascLib dependency first. See README.md.'
@@ -66,7 +66,7 @@ try {
         $zip = [IO.Compression.ZipFile]::Open($pending, [IO.Compression.ZipArchiveMode]::Create)
         try {
             foreach ($file in @('build/BetterMule.exe', 'build/bettermule-inspect.exe', 'README.md',
-                'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+                'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'USER_GUIDE.ru.md')) {
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                     $zip, (Resolve-Path -LiteralPath $file).Path, (Split-Path -Leaf $file))
             }

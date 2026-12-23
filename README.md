@@ -2,6 +2,8 @@
 
 BetterMule is a standalone offline item manager in development for Diablo II: Resurrected on Windows. The goal is to replace GoMule for day-to-day collection management, with automatic sorting and a graphical workflow for importing, browsing, and moving items.
 
+[Руководство пользователя на русском](USER_GUIDE.ru.md)
+
 ## Current milestone
 
 The C++ command-line inspector checks character saves and lists shared stash tabs. With `--items`, it reads the declared item count and supported compact records such as runes, gems, and potions. With matching game tables it also reads v99 and v105 equipment, affix stat values, and socket contents. It stops that list at the first unhandled record and reports how many entries it decoded. Inspection opens saves read-only.
@@ -27,7 +29,7 @@ The Windows desktop preview opens an existing BetterMule archive or imports a Go
 
 ## Portable Windows preview
 
-Extract the entire Windows x64 ZIP to a folder where you can write files and open `BetterMule.exe`. The package targets 64-bit Windows 10 and 11. It includes the command-line inspector, changelog, license, third-party notices and the source revision in `BUILD.txt`. D2R game tables and artwork are read from your local installation or supplied folders.
+Extract the entire Windows x64 ZIP to a folder where you can write files and open `BetterMule.exe`. The package targets 64-bit Windows 10 and 11. It includes the Russian user guide, command-line inspector, changelog, license, third-party notices and the source revision in `BUILD.txt`. D2R game tables and artwork are read from your local installation or supplied folders.
 
 On first use, open a copy of an offline character or stash. Leave **D2R location** blank to try automatic detection. If the game is elsewhere, click **Browse** beside **D2R location**, select the folder containing `D2R.exe`, and choose **Load preview**.
 
@@ -373,6 +375,13 @@ Rules that use only exact item codes, quality, item level, profile, format or `*
 Blank lines and lines beginning with `#` are ignored. Unmatched items appear in `Unsorted`. Use `Other | *` as the last rule to give those items a custom category. Loading a new file replaces all rules in that archive. Loading an empty file clears them. Categories use the existing item IDs for withdrawals, and their counts exclude items already withdrawn.
 
 ## Roadmap
+
+### First public beta
+
+1. Run the desktop workflow on a test collection, from GoMule import and sorting to withdrawals and history recovery.
+2. Reopen exported v99 and v105 saves in the corresponding D2R versions, save in-game, and check the item records again.
+3. Review the user guide against the packaged app and include it in the ZIP.
+4. Tag the release and publish the Windows ZIP, SHA-256 and supported-format notes on GitHub.
 
 1. Verify native save formats and test item transfers on copies in D2R.
 2. Build the internal archive and recoverable transfers to and from offline saves.
