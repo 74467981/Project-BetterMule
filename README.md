@@ -12,7 +12,7 @@ The equipment check moved a 1×4 runeword staff with two socketed runes between 
 
 The internal SQLite archive accepts batches from character saves and writable shared stash tabs. It can withdraw batches to a character's inventory, cube, personal stash, ordinary shared tabs, or Warlock rune and gem stacks. It stores complete item records and edited save snapshots. A withdrawal of two socketed items into a v105 shared stash matched D2SSharp byte for byte. D2R build 3.0.91735 displayed both items on the selected shared page in an isolated offline session.
 
-Archive sorting uses virtual categories. One rule can collect runes, gems, or an entire family of equipment across the whole archive. Rule updates apply to the existing collection and future imports and deposits.
+Each collection is stored in one SQLite archive. Sorting rules organize its items into virtual categories that grow as items are added. One rule can collect runes, gems, or an entire family of equipment across the collection. Rule updates apply to existing items and future imports and deposits. Game-format copies are created on demand when you withdraw items for a character or shared stash.
 
 The automated release check imports 10,240 items from 32 synthetic GoMule stashes, applies sorting rules, and reopens the saves exported to a character, the fifth shared page, and the Warlock rune and gem stacks. It checks the remaining category totals, repeated imports, and the original files. The check runs through the command-line inspector without starting D2R.
 
@@ -377,14 +377,14 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 1. Verify native save formats and test item transfers on copies in D2R.
 2. Build the internal archive and recoverable transfers to and from offline saves.
 3. Add folder-wide GoMule import and rule-based sorting in the internal archive.
-4. Bring the offline workflow into the desktop app. Add character inventory, equipment, cube, personal and shared stash grids, including Warlock tabs. Support multi-select, batch deposit into sorting, preview of item placement, recoverable withdrawals, and visible undo or recovery options. Keep numbered storage files out of the daily workflow and add game-format overflow export.
+4. Bring the offline workflow into the desktop app. Add character inventory, equipment, cube, personal and shared stash grids, including Warlock tabs. Support multi-select, batch deposit into sorting, preview of item placement, recoverable withdrawals, and visible undo or recovery options.
 5. Extend automatic local D2R artwork with a Classic profile, unique and set item variants, and detailed item tooltips. Keep game artwork outside the source repository and releases.
 6. Track the remaining GoMule workflows through release testing. GoMule includes project-based collections, an all-item view, a clipboard and gold bank, backup history, and Flavie reporting. GoMule lists DropCalc as a separate companion tool. [GoMule project overview](https://gomule.sourceforge.io/) · [D2R fork feature list](https://github.com/pairofdocs/gomule-d2r/tree/main/gomule#readme).
 
 | Workflow | BetterMule status |
 |---|---|
 | Character and stash management | Direct v99 and v105 batch moves between characters, between a character and shared storage, and between tabs of one stash. v105 also supports rune and gem stacks. Equipment, belt, corpse and mercenary views are read-only. |
-| Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles and game-format overflow export remain. |
+| Collection and projects | Rule-sorted internal archive, v105 GoMule import and saved desktop searches with multiple numeric conditions. Project profiles remain. |
 | Save history | Copy-only exports, item history for deposits and withdrawals, and on-demand archive backups. Automatic backup retention remains. |
 | Gold and reports | Gold bank with separate profile balances and recoverable exports. Text reports for save views and archive results, plus unique and set collection progress by profile from the loaded game tables. |
 
