@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verified the v105 archive withdrawal to personal and shared storage through an offline **Save and Exit** in D2R 3.0.91735.
+
 - Added a Russian user guide to the repository and the portable Windows ZIP.
 
 - Try placing larger items first when the original placement leaves part of a withdrawal batch without room.

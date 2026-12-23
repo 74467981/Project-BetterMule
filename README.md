@@ -261,6 +261,8 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Isrc -static -DUNICODE -D_UNICO
 
 ### In-game release checks
 
+The beta candidate was checked in D2R 3.0.91735 with an isolated v105 profile. BetterMule deposited two socketed items into its archive, then exported one to the character's personal stash and the other to shared page 5. After **Save and Exit**, BetterMule read both items at the expected positions with the same decoded properties and socket contents. The v99 candidate exports also passed the inspector checks. A fresh in-game v99 round trip remains pending.
+
 Use an offline test profile with its own save directory. A minimal unpacked mod can isolate the profile without changing game data. For example, put a `modinfo.json` containing `{"name":"bmqa","savepath":"bmqa"}` in `mods/bmqa/bmqa.mpq` under the game installation and launch with `-mod bmqa -txt`. Put only test copies in the game's Saved Games folder under `mods/bmqa`, preserving the shared stash filename. Before pressing **Play**, verify the offline list shows only the intended test character. [D2R mod setup guide](https://eezstreet.github.io/d2rdoc/guides/getting-started.html)
 
 ## Experimental single-item transfer
