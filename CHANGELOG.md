@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.1
+
+- Published the first public Windows x64 beta with the user guide and a SHA-256 checksum.
+
+- Verified that D2R 3.0.91735 opens and converts exported v99 Expansion saves to v105 while preserving the checked items.
 
 - Verified the v105 archive withdrawal to personal and shared storage through an offline **Save and Exit** in D2R 3.0.91735.
 

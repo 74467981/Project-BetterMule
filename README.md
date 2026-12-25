@@ -2,7 +2,7 @@
 
 BetterMule is a standalone offline item manager in development for Diablo II: Resurrected on Windows. The goal is to replace GoMule for day-to-day collection management, with automatic sorting and a graphical workflow for importing, browsing, and moving items.
 
-[Руководство пользователя на русском](USER_GUIDE.ru.md)
+[Download BetterMule 0.1.0 Beta 1 for Windows x64](https://github.com/74467981/Project-BetterMule/releases/tag/v0.1.0-beta.1) · [Руководство пользователя на русском](USER_GUIDE.ru.md)
 
 ## Current milestone
 
@@ -261,7 +261,9 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Isrc -static -DUNICODE -D_UNICO
 
 ### In-game release checks
 
-The beta candidate was checked in D2R 3.0.91735 with an isolated v105 profile. BetterMule deposited two socketed items into its archive, then exported one to the character's personal stash and the other to shared page 5. After **Save and Exit**, BetterMule read both items at the expected positions with the same decoded properties and socket contents. The v99 candidate exports also passed the inspector checks. A fresh in-game v99 round trip remains pending.
+Beta 1 was checked in D2R 3.0.91735 with an isolated v105 profile. BetterMule deposited two socketed items into its archive, then exported one to the character's personal stash and the other to shared page 5. After **Save and Exit**, BetterMule read both items at the expected positions with the same decoded properties and socket contents.
+
+D2R 3.0.91735 also opened a v99 Expansion character and shared stash exported by BetterMule and rewrote both as v105. The exported armor and rune kept their positions and properties, and both files retained their item counts. A fresh round trip on the older D2R 1.5.73090 build remains pending.
 
 Use an offline test profile with its own save directory. A minimal unpacked mod can isolate the profile without changing game data. For example, put a `modinfo.json` containing `{"name":"bmqa","savepath":"bmqa"}` in `mods/bmqa/bmqa.mpq` under the game installation and launch with `-mod bmqa -txt`. Put only test copies in the game's Saved Games folder under `mods/bmqa`, preserving the shared stash filename. Before pressing **Play**, verify the offline list shows only the intended test character. [D2R mod setup guide](https://eezstreet.github.io/d2rdoc/guides/getting-started.html)
 
@@ -380,10 +382,7 @@ Blank lines and lines beginning with `#` are ignored. Unmatched items appear in 
 
 ### First public beta
 
-1. Run the desktop workflow on a test collection, from GoMule import and sorting to withdrawals and history recovery.
-2. Reopen exported v99 and v105 saves in the corresponding D2R versions, save in-game, and check the item records again.
-3. Review the user guide against the packaged app and include it in the ZIP.
-4. Tag the release and publish the Windows ZIP, SHA-256 and supported-format notes on GitHub.
+Beta 1 includes the portable Windows ZIP, SHA-256 and compatibility notes. The user guide ships in the ZIP. Release checks covered GoMule import, sorting, withdrawal, history recovery and in-game compatibility as described above. [Beta 1 release](https://github.com/74467981/Project-BetterMule/releases/tag/v0.1.0-beta.1)
 
 1. Verify native save formats and test item transfers on copies in D2R.
 2. Build the internal archive and recoverable transfers to and from offline saves.
