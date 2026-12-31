@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.2
+
+- Fixed stale button and panel images left behind when resizing the main archive window.
+
 ## 0.1.0-beta.1
 
 - Published the first public Windows x64 beta with the user guide and a SHA-256 checksum.

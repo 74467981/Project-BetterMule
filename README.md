@@ -2,7 +2,7 @@
 
 BetterMule is a standalone offline item manager in development for Diablo II: Resurrected on Windows. The goal is to replace GoMule for day-to-day collection management, with automatic sorting and a graphical workflow for importing, browsing, and moving items.
 
-[Download BetterMule 0.1.0 Beta 1 for Windows x64](https://github.com/74467981/Project-BetterMule/releases/tag/v0.1.0-beta.1) · [Руководство пользователя на русском](USER_GUIDE.ru.md)
+[Download BetterMule for Windows x64](https://github.com/74467981/Project-BetterMule/releases) · [Руководство пользователя на русском](USER_GUIDE.ru.md)
 
 ## Current milestone
 

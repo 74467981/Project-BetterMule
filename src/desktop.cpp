@@ -723,107 +723,109 @@ private:
         const int tableLeft = scaled(248);
         const int tableTop = scaled(222);
         const int tableBottom = std::max(tableTop, static_cast<int>(area.bottom) - scaled(51));
-        const auto place = [this](HWND control, int x, int y, int width, int height) {
-            MoveWindow(control, scaled(x), scaled(y), std::max(0, width), std::max(0, height), TRUE);
+        struct ChildPosition {
+            HWND control;
+            int x, y, width, height;
+        };
+        std::vector<ChildPosition> positions;
+        positions.reserve(128);
+        const auto move = [&](HWND control, int x, int y, int width, int height) {
+            positions.push_back({control, x, y, std::max(0, width), std::max(0, height)});
+        };
+        const auto place = [&](HWND control, int x, int y, int width, int height) {
+            move(control, scaled(x), scaled(y), width, height);
         };
         place(title_, 22, 14, scaled(historyVisible_ ? 340 : 220), scaled(42));
-        MoveWindow(characterButton_, right - scaled(558), scaled(19), scaled(150), scaled(34), TRUE);
-        MoveWindow(importButton_, right - scaled(398), scaled(19), scaled(148), scaled(34), TRUE);
-        MoveWindow(open_, right - scaled(241), scaled(19), scaled(146), scaled(34), TRUE);
-        MoveWindow(refresh_, right - scaled(86), scaled(19), scaled(86), scaled(34), TRUE);
+        move(characterButton_, right - scaled(558), scaled(19), scaled(150), scaled(34));
+        move(importButton_, right - scaled(398), scaled(19), scaled(148), scaled(34));
+        move(open_, right - scaled(241), scaled(19), scaled(146), scaled(34));
+        move(refresh_, right - scaled(86), scaled(19), scaled(86), scaled(34));
         place(pathLabel_, 22, 70, scaled(92), scaled(25));
         place(pathEntry_, 122, 62, right - scaled(252), scaled(31));
-        MoveWindow(formatFilter_, right - scaled(122), scaled(62), scaled(122), scaled(124), TRUE);
+        move(formatFilter_, right - scaled(122), scaled(62), scaled(122), scaled(124));
         place(sourceLabel_, 22, 116, scaled(168), scaled(25));
         place(source_, 193, 108, right - scaled(193), scaled(31));
         place(tablesLabel_, 22, 158, scaled(168), scaled(25));
         place(tables_, 193, 150, right - scaled(294), scaled(31));
-        MoveWindow(tablesBrowse_, right - scaled(92), scaled(150), scaled(92), scaled(31), TRUE);
+        move(tablesBrowse_, right - scaled(92), scaled(150), scaled(92), scaled(31));
         place(profileLabel_, 22, 200, scaled(168), scaled(25));
         place(profile_, 193, 192, scaled(243), scaled(156));
-        MoveWindow(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34), TRUE);
-        MoveWindow(previewImport_, right - scaled(276), scaled(190), scaled(122), scaled(34), TRUE);
+        move(runImport_, right - scaled(146), scaled(190), scaled(146), scaled(34));
+        move(previewImport_, right - scaled(276), scaled(190), scaled(122), scaled(34));
         place(importReport_, 22, 238, right - scaled(22), static_cast<int>(area.bottom) - scaled(261));
         place(categoryLabel_, 22, 117, scaled(92), scaled(24));
         place(hideEmptyCategories_, 120, 111, scaled(108), scaled(28));
         place(categories_, 22, 147, scaled(206), tableBottom - scaled(147 + 300));
-        MoveWindow(archiveDataButton_, scaled(22), tableBottom - scaled(290), scaled(206), scaled(31), TRUE);
-        MoveWindow(backupButton_, scaled(22), tableBottom - scaled(253), scaled(206), scaled(31), TRUE);
-        MoveWindow(goldButton_, scaled(22), tableBottom - scaled(216), scaled(206), scaled(31), TRUE);
-        MoveWindow(historyButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31), TRUE);
-        MoveWindow(report_, scaled(22), tableBottom - scaled(142), scaled(100), scaled(31), TRUE);
-        MoveWindow(collectionReport_, scaled(128), tableBottom - scaled(142), scaled(100), scaled(31), TRUE);
-        MoveWindow(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31), TRUE);
-        MoveWindow(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31), TRUE);
-        MoveWindow(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31), TRUE);
-        MoveWindow(clearPicks_, scaled(132), tableBottom - scaled(31), scaled(96), scaled(31), TRUE);
+        move(archiveDataButton_, scaled(22), tableBottom - scaled(290), scaled(206), scaled(31));
+        move(backupButton_, scaled(22), tableBottom - scaled(253), scaled(206), scaled(31));
+        move(goldButton_, scaled(22), tableBottom - scaled(216), scaled(206), scaled(31));
+        move(historyButton_, scaled(22), tableBottom - scaled(179), scaled(206), scaled(31));
+        move(report_, scaled(22), tableBottom - scaled(142), scaled(100), scaled(31));
+        move(collectionReport_, scaled(128), tableBottom - scaled(142), scaled(100), scaled(31));
+        move(rulesButton_, scaled(22), tableBottom - scaled(105), scaled(206), scaled(31));
+        move(withdraw_, scaled(22), tableBottom - scaled(68), scaled(206), scaled(31));
+        move(reviewPicks_, scaled(22), tableBottom - scaled(31), scaled(104), scaled(31));
+        move(clearPicks_, scaled(132), tableBottom - scaled(31), scaled(96), scaled(31));
         place(reviewLabel_, 248, 117, right - scaled(364), scaled(23));
         place(reviewProfiles_, 248, 141, right - scaled(248), scaled(44));
         place(subsetPropertyLabel_, 248, 191, scaled(95), scaled(24));
         place(subsetProperty_, 346, 186, std::min(scaled(326), right - scaled(499)), scaled(310));
-        MoveWindow(clearProfilePicks_, right - scaled(145), scaled(183), scaled(145), scaled(31), TRUE);
+        move(clearProfilePicks_, right - scaled(145), scaled(183), scaled(145), scaled(31));
         place(searchLabel_, 248, 116, scaled(52), scaled(25));
         place(search_, 304, 107, right - scaled(304 + 412), scaled(31));
-        MoveWindow(browseProfile_, right - scaled(404), scaled(107), scaled(182), scaled(180), TRUE);
-        MoveWindow(qualityFilter_, right - scaled(214), scaled(107), scaled(112), scaled(260), TRUE);
-        MoveWindow(viewChoice_, right - scaled(94), scaled(107), scaled(94), scaled(31), TRUE);
+        move(browseProfile_, right - scaled(404), scaled(107), scaled(182), scaled(180));
+        move(qualityFilter_, right - scaled(214), scaled(107), scaled(112), scaled(260));
+        move(viewChoice_, right - scaled(94), scaled(107), scaled(94), scaled(31));
         place(propertyFilter_, 248, 147, right - scaled(248 + 324), scaled(340));
-        SendMessageW(propertyFilter_, CB_SETDROPPEDWIDTH, scaled(335), 0);
-        MoveWindow(minLabel_, right - scaled(314), scaled(151), scaled(32), scaled(24), TRUE);
-        MoveWindow(minValue_, right - scaled(280), scaled(145), scaled(66), scaled(31), TRUE);
-        MoveWindow(maxLabel_, right - scaled(206), scaled(151), scaled(34), scaled(24), TRUE);
-        MoveWindow(maxValue_, right - scaled(170), scaled(145), scaled(66), scaled(31), TRUE);
-        MoveWindow(clearFilters_, right - scaled(96), scaled(145), scaled(96), scaled(31), TRUE);
+        move(minLabel_, right - scaled(314), scaled(151), scaled(32), scaled(24));
+        move(minValue_, right - scaled(280), scaled(145), scaled(66), scaled(31));
+        move(maxLabel_, right - scaled(206), scaled(151), scaled(34), scaled(24));
+        move(maxValue_, right - scaled(170), scaled(145), scaled(66), scaled(31));
+        move(clearFilters_, right - scaled(96), scaled(145), scaled(96), scaled(31));
         place(pin_, 248, 183, scaled(60), scaled(31));
         place(pinnedMenu_, 314, 183, scaled(110), scaled(31));
         place(filterName_, 432, 185, right - scaled(628), scaled(265));
-        MoveWindow(filterLoad_, right - scaled(190), scaled(183), scaled(56), scaled(31), TRUE);
-        MoveWindow(filterSave_, right - scaled(128), scaled(183), scaled(56), scaled(31), TRUE);
-        MoveWindow(filterDelete_, right - scaled(66), scaled(183), scaled(66), scaled(31), TRUE);
-        MoveWindow(items_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop, TRUE);
-        MoveWindow(grid_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop, TRUE);
-        const auto capacity = gridColumns() * gridRows();
-        if (gridCapacity_ != capacity) {
-            gridCapacity_ = capacity;
-            if (!listView_ && browsing() && !path_.empty()) showPage(firstVisible_);
-        }
-        MoveWindow(status_, tableLeft, tableBottom + scaled(13), std::max(0, right - tableLeft - scaled(319)),
-                   scaled(24), TRUE);
-        MoveWindow(markStatus_, scaled(22), tableBottom + scaled(6), scaled(206), scaled(42), TRUE);
-        MoveWindow(pagePicks_, right - scaled(313), tableBottom + scaled(10), scaled(136), scaled(30), TRUE);
-        MoveWindow(previous_, right - scaled(168), tableBottom + scaled(10), scaled(84), scaled(30), TRUE);
-        MoveWindow(next_, right - scaled(75), tableBottom + scaled(10), scaled(75), scaled(30), TRUE);
+        move(filterLoad_, right - scaled(190), scaled(183), scaled(56), scaled(31));
+        move(filterSave_, right - scaled(128), scaled(183), scaled(56), scaled(31));
+        move(filterDelete_, right - scaled(66), scaled(183), scaled(66), scaled(31));
+        move(items_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop);
+        move(grid_, tableLeft, tableTop, std::max(0, right - tableLeft), tableBottom - tableTop);
+        move(status_, tableLeft, tableBottom + scaled(13), std::max(0, right - tableLeft - scaled(319)),
+                   scaled(24));
+        move(markStatus_, scaled(22), tableBottom + scaled(6), scaled(206), scaled(42));
+        move(pagePicks_, right - scaled(313), tableBottom + scaled(10), scaled(136), scaled(30));
+        move(previous_, right - scaled(168), tableBottom + scaled(10), scaled(84), scaled(30));
+        move(next_, right - scaled(75), tableBottom + scaled(10), scaled(75), scaled(30));
 
-        MoveWindow(withdrawalBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
-        MoveWindow(withdrawalOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34), TRUE);
-        MoveWindow(withdrawalContinue_, right - scaled(478), scaled(19), scaled(156), scaled(34), TRUE);
+        move(withdrawalBack_, right - scaled(146), scaled(19), scaled(146), scaled(34));
+        move(withdrawalOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34));
+        move(withdrawalContinue_, right - scaled(478), scaled(19), scaled(156), scaled(34));
         place(withdrawalFileLabel_, 22, 116, scaled(168), scaled(25));
         place(withdrawalFile_, 193, 108, right - scaled(319), scaled(31));
-        MoveWindow(withdrawalChooseFile_, right - scaled(118), scaled(108), scaled(118), scaled(31), TRUE);
+        move(withdrawalChooseFile_, right - scaled(118), scaled(108), scaled(118), scaled(31));
         place(withdrawalTablesLabel_, 22, 158, scaled(168), scaled(25));
         place(withdrawalTables_, 193, 150, right - scaled(294), scaled(31));
-        MoveWindow(withdrawalTablesBrowse_, right - scaled(92), scaled(150), scaled(92), scaled(31), TRUE);
+        move(withdrawalTablesBrowse_, right - scaled(92), scaled(150), scaled(92), scaled(31));
         place(withdrawalOutLabel_, 22, 200, scaled(168), scaled(25));
         place(withdrawalOut_, 193, 192, right - scaled(329), scaled(31));
-        MoveWindow(withdrawalOutBrowse_, right - scaled(128), scaled(192), scaled(128), scaled(31), TRUE);
+        move(withdrawalOutBrowse_, right - scaled(128), scaled(192), scaled(128), scaled(31));
         place(withdrawalTargetLabel_, 22, 242, scaled(168), scaled(25));
         place(withdrawalTarget_, 193, 234, scaled(168), scaled(122));
         place(withdrawalReadTabs_, 370, 234, scaled(146), scaled(30));
         place(withdrawalTab_, 524, 234, std::min(scaled(260), right - scaled(524)), scaled(260));
         place(withdrawalUseMatching_, 22, 277, scaled(184), scaled(32));
-        MoveWindow(withdrawalPreview_, right - scaled(303), scaled(277), scaled(148), scaled(32), TRUE);
-        MoveWindow(withdrawalRun_, right - scaled(146), scaled(277), scaled(146), scaled(32), TRUE);
+        move(withdrawalPreview_, right - scaled(303), scaled(277), scaled(148), scaled(32));
+        move(withdrawalRun_, right - scaled(146), scaled(277), scaled(146), scaled(32));
         const auto reportHeight = static_cast<int>(area.bottom) - scaled(344);
         const auto gridWidth = withdrawalPlacement_ ? scaled(320) : 0;
         place(withdrawalReport_, 22, 321, right - scaled(22) - gridWidth, reportHeight);
-        MoveWindow(withdrawalGrid_, right - gridWidth + scaled(12), scaled(321),
-                   std::max(0, gridWidth - scaled(12)), reportHeight, TRUE);
-        ShowWindow(withdrawalGrid_, withdrawVisible_ && withdrawalPlacement_ ? SW_SHOW : SW_HIDE);
+        move(withdrawalGrid_, right - gridWidth + scaled(12), scaled(321),
+                   std::max(0, gridWidth - scaled(12)), reportHeight);
 
-        MoveWindow(rulesCancel_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
+        move(rulesCancel_, right - scaled(146), scaled(19), scaled(146), scaled(34));
         place(rulesTablesLabel_, 22, 116, scaled(168), scaled(25));
         place(rulesTables_, 193, 108, right - scaled(294), scaled(31));
-        MoveWindow(rulesTablesBrowse_, right - scaled(92), scaled(108), scaled(92), scaled(31), TRUE);
+        move(rulesTablesBrowse_, right - scaled(92), scaled(108), scaled(92), scaled(31));
         constexpr std::array ruleWidths{150, 100, 100, 114, 68, 68};
         int ruleX = 22;
         for (std::size_t index = 0; index < ruleWidths.size(); ++index) {
@@ -841,34 +843,30 @@ private:
         place(ruleImport_, 595, 233, scaled(85), scaled(30));
         place(ruleExport_, 688, 233, scaled(85), scaled(30));
         place(rulesHelp_, 22, 271, right - scaled(332), scaled(24));
-        MoveWindow(ruleStarter_, right - scaled(300), scaled(263), scaled(146), scaled(30), TRUE);
-        MoveWindow(ruleToggle_, right - scaled(146), scaled(263), scaled(146), scaled(30), TRUE);
+        move(ruleStarter_, right - scaled(300), scaled(263), scaled(146), scaled(30));
+        move(ruleToggle_, right - scaled(146), scaled(263), scaled(146), scaled(30));
         place(rulesText_, 22, 297, right - scaled(22), tableBottom - scaled(382));
-        MoveWindow(rulesStatus_, scaled(22), tableBottom - scaled(74), right - scaled(194), scaled(107), TRUE);
-        MoveWindow(rulesPreview_, right - scaled(160), tableBottom - scaled(74), scaled(160), scaled(33), TRUE);
-        MoveWindow(rulesSave_, right - scaled(160), tableBottom - scaled(33), scaled(160), scaled(33), TRUE);
+        move(rulesStatus_, scaled(22), tableBottom - scaled(74), right - scaled(194), scaled(107));
+        move(rulesPreview_, right - scaled(160), tableBottom - scaled(74), scaled(160), scaled(33));
+        move(rulesSave_, right - scaled(160), tableBottom - scaled(33), scaled(160), scaled(33));
 
-        MoveWindow(historyBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
-        MoveWindow(historyOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34), TRUE);
+        move(historyBack_, right - scaled(146), scaled(19), scaled(146), scaled(34));
+        move(historyOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34));
         place(historyKindLabel_, 22, 114, scaled(95), scaled(25));
         place(historyKind_, 122, 108, scaled(210), scaled(115));
         place(historyListLabel_, 22, 150, scaled(220), scaled(25));
         place(historyList_, 22, 176, right - scaled(22), tableBottom - scaled(252));
-        MoveWindow(historyOutLabel_, scaled(22), tableBottom - scaled(60), scaled(168), scaled(25), TRUE);
-        MoveWindow(historyOut_, scaled(193), tableBottom - scaled(67), right - scaled(485), scaled(31), TRUE);
-        MoveWindow(historyOutBrowse_, right - scaled(284), tableBottom - scaled(67), scaled(128), scaled(31), TRUE);
-        MoveWindow(historyExport_, right - scaled(146), tableBottom - scaled(67), scaled(146), scaled(31), TRUE);
-        MoveWindow(historyStatus_, scaled(22), tableBottom - scaled(23), right - scaled(22), scaled(66), TRUE);
-        ListView_SetColumnWidth(historyList_, 0, scaled(83));
-        ListView_SetColumnWidth(historyList_, 1, right - scaled(371));
-        ListView_SetColumnWidth(historyList_, 2, scaled(178));
-        ListView_SetColumnWidth(historyList_, 3, scaled(66));
+        move(historyOutLabel_, scaled(22), tableBottom - scaled(60), scaled(168), scaled(25));
+        move(historyOut_, scaled(193), tableBottom - scaled(67), right - scaled(485), scaled(31));
+        move(historyOutBrowse_, right - scaled(284), tableBottom - scaled(67), scaled(128), scaled(31));
+        move(historyExport_, right - scaled(146), tableBottom - scaled(67), scaled(146), scaled(31));
+        move(historyStatus_, scaled(22), tableBottom - scaled(23), right - scaled(22), scaled(66));
 
-        MoveWindow(goldBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
-        MoveWindow(goldOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34), TRUE);
+        move(goldBack_, right - scaled(146), scaled(19), scaled(146), scaled(34));
+        move(goldOpenCopy_, right - scaled(312), scaled(19), scaled(156), scaled(34));
         place(goldFileLabel_, 22, 116, scaled(168), scaled(25));
         place(goldFile_, 193, 108, right - scaled(349), scaled(31));
-        MoveWindow(goldRead_, right - scaled(146), scaled(108), scaled(146), scaled(31), TRUE);
+        move(goldRead_, right - scaled(146), scaled(108), scaled(146), scaled(31));
         place(goldTabLabel_, 22, 158, scaled(168), scaled(25));
         place(goldTab_, 193, 150, scaled(225), scaled(210));
         place(goldBalanceLabel_, 434, 158, scaled(108), scaled(25));
@@ -879,19 +877,47 @@ private:
         place(goldWithdraw_, 522, 192, scaled(156), scaled(31));
         place(goldOutLabel_, 22, 242, scaled(168), scaled(25));
         place(goldOut_, 193, 234, right - scaled(329), scaled(31));
-        MoveWindow(goldOutBrowse_, right - scaled(128), scaled(234), scaled(128), scaled(31), TRUE);
+        move(goldOutBrowse_, right - scaled(128), scaled(234), scaled(128), scaled(31));
         place(goldHistoryLabel_, 22, 284, scaled(168), scaled(25));
         place(goldHistory_, 193, 276, right - scaled(359), scaled(240));
-        MoveWindow(goldRecover_, right - scaled(156), scaled(276), scaled(156), scaled(31), TRUE);
+        move(goldRecover_, right - scaled(156), scaled(276), scaled(156), scaled(31));
         place(goldStatus_, 22, 327, right - scaled(22), static_cast<int>(area.bottom) - scaled(344));
 
-        MoveWindow(backupBack_, right - scaled(146), scaled(19), scaled(146), scaled(34), TRUE);
+        move(backupBack_, right - scaled(146), scaled(19), scaled(146), scaled(34));
         place(backupFolderLabel_, 22, 116, scaled(168), scaled(25));
         place(backupFolder_, 193, 108, right - scaled(349), scaled(31));
-        MoveWindow(backupRun_, right - scaled(146), scaled(108), scaled(146), scaled(31), TRUE);
+        move(backupRun_, right - scaled(146), scaled(108), scaled(146), scaled(31));
         place(backupStatus_, 22, 158, right - scaled(22), static_cast<int>(area.bottom) - scaled(175));
 
+        constexpr UINT positionFlags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOREDRAW;
+        auto batch = BeginDeferWindowPos(static_cast<int>(positions.size()));
+        for (const auto& position : positions) {
+            if (!batch) break;
+            batch = DeferWindowPos(batch, position.control, nullptr, position.x, position.y,
+                                   position.width, position.height, positionFlags);
+        }
+        if (!batch || !EndDeferWindowPos(batch)) {
+            for (const auto& position : positions) {
+                SetWindowPos(position.control, nullptr, position.x, position.y,
+                             position.width, position.height, positionFlags);
+            }
+        }
+
+        SendMessageW(propertyFilter_, CB_SETDROPPEDWIDTH, scaled(335), 0);
+        ShowWindow(withdrawalGrid_, withdrawVisible_ && withdrawalPlacement_ ? SW_SHOW : SW_HIDE);
+        const auto capacity = gridColumns() * gridRows();
+        if (gridCapacity_ != capacity) {
+            gridCapacity_ = capacity;
+            if (!listView_ && browsing() && !path_.empty()) showPage(firstVisible_);
+        }
+        ListView_SetColumnWidth(historyList_, 0, scaled(83));
+        ListView_SetColumnWidth(historyList_, 1, right - scaled(371));
+        ListView_SetColumnWidth(historyList_, 2, scaled(178));
+        ListView_SetColumnWidth(historyList_, 3, scaled(66));
         layoutListColumns();
+
+        // Repaint the final layout, including the parent area that moved controls exposed.
+        RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     }
 
     void layoutListColumns()
